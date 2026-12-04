@@ -12,3 +12,8 @@ export function getTier() {
   if (s) try { s.setItem(KEY, t); } catch {}
   return t;
 }
+// Field grid (S1+). Density samples sit at origin + (i,j,k) * VOX; negative = air.
+export const VOX = 0.5;
+export const S1_DIMS = [96, 48, 64]; // 48 x 24 x 32 m test grid around the hall
+export const S1_ORIGIN = [-24.13, -4.13, -16.13]; // off-lattice: flat layout faces never lie on a sample plane
+export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
