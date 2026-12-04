@@ -1,0 +1,22 @@
+export const say = (t) => {
+  const m = document.getElementById('m');
+  m.textContent = t;
+  m.style.display = 'flex';
+};
+// Returns {device, ctx, format} or null (message shown).
+export async function initGPU(canvas) {
+  const gpu = navigator.gpu;
+  const ad = gpu && (await gpu.requestAdapter());
+  if (!ad) return say('This needs a WebGPU browser (Chrome/Edge)');
+  const device = await ad.requestDevice();
+  device.lost.then((i) => say('GPU device lost: ' + (i.message || i.reason)));
+  const ctx = canvas.getContext('webgpu');
+  const format = gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+  return { device, ctx, format };
+}
+export const mkBuf = (d, size, usage, data) => {
+  const b = d.createBuffer({ size: (size + 3) & ~3, usage: usage | (data ? GPUBufferUsage.COPY_DST : 0) });
+  if (data) d.queue.writeBuffer(b, 0, data);
+  return b;
+};
