@@ -5,7 +5,8 @@ import { testHall, STRIDE, CYL } from '../src/layout.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
-import { DENS_WGSL } from '../src/shaders.js';
+import { DENS_WGSL, SOLID_WGSL } from '../src/shaders.js';
+import { minifyWGSL } from '../build.mjs';
 
 let pass = 0, fail = 0;
 const t = async (name, fn) => {
@@ -50,6 +51,16 @@ await t('density sign: hall air, wall rock, column rock', () => {
   assert.ok(d(11.85, 1, -3) > 0 && d(-5, -0.5, 0) > 0, 'stairs and floor rock');
 });
 await t('density WGSL string looks sane', () => assert.match(DENS_WGSL, /@workgroup_size\(4,4,4\)/));
+await t('wgsl minifier shortens and keeps attributes and fn names', () => {
+  for (const w of [DENS_WGSL, SOLID_WGSL]) {
+    const m = minifyWGSL(w);
+    assert.ok(m.length < w.length);
+    for (const x of w.match(/@\w+/g)) assert.ok(m.includes(x), x);
+    for (const x of w.match(/fn \w+/g)) assert.ok(m.includes(x), x);
+    assert.ok(!m.includes('\n') && !m.includes('//'));
+  }
+  assert.equal(minifyWGSL('a // c\nb  =  1;'), 'a b=1;');
+});
 await t('field boundary is solid rock', () => {
   const [nx, ny, nz] = S1_DIMS;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)

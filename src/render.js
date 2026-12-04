@@ -1,0 +1,77 @@
+import { SOLID_WGSL } from './shaders.js';
+import { mkBuf } from './gpu.js';
+import { FOG } from './quality.js';
+
+const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+const MOON = norm([-0.3, 1, -0.12]); // toward the moon: steep, drops through the ceiling breach
+const MC = [0.34, 0.44, 0.66]; // pale blue-silver, low intensity
+const AMB = [0.014, 0.02, 0.03, 0.028]; // very dark cold slate + fog density
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+
+export async function makeRenderer({ device, ctx, format }, canvas, mesh) {
+  const mod = device.createShaderModule({ code: SOLID_WGSL });
+  const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
+  if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+  const pipe = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: mod, entryPoint: 'vs', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm8x4' }] }] },
+    fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
+    primitive: { cullMode: 'back', frontFace: 'ccw' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const vb = mkBuf(device, mesh.vbuf.byteLength, GPUBufferUsage.VERTEX, mesh.vbuf);
+  const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.INDEX, mesh.idx);
+  const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });
+  const U = new Float32Array(36);
+  U.set([...MOON, 0, ...MC, 0, ...AMB, ...FOG], 20);
+  let depth;
+  // Returns number of cull cells drawn.
+  return (cam) => {
+    const W = canvas.width, H = canvas.height;
+    if (!depth || depth.width != W || depth.height != H) { depth && depth.destroy(); depth = device.createTexture({ size: [W, H], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
+    const { p, yaw, pitch } = cam, cp = Math.cos(pitch);
+    const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];
+    const r = norm([-f[2], 0, f[0]]), up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
+    const t = 1 / Math.tan(0.6), n = 0.1, z = 120;
+    const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
+    U.set(vp, 0); U.set(p, 16);
+    device.queue.writeBuffer(ub, 0, U);
+    const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
+    const [r0, r1, r2, r3] = [0, 1, 2, 3].map(row);
+    const pl = [r3.map((x, i) => x + r0[i]), r3.map((x, i) => x - r0[i]), r3.map((x, i) => x + r1[i]), r3.map((x, i) => x - r1[i]), r2, r3.map((x, i) => x - r2[i])];
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: FOG, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+    pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.setVertexBuffer(0, vb); pass.setIndexBuffer(ib, 'uint32');
+    let k = 0;
+    for (const c of mesh.cells)
+      if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.drawIndexed(c.count, 1, c.first); k++; }
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    return k;
+  };
+}
+
+// Debug fly camera: click = pointer lock (or drag), WASD + Q/E, Shift = fast.
+export function flyCam(canvas, p = [-10, 1.7, 0]) {
+  const cam = { p, yaw: 0, pitch: 0 }, keys = {};
+  addEventListener('keydown', (e) => (keys[e.code] = 1));
+  addEventListener('keyup', (e) => (keys[e.code] = 0));
+  canvas.onclick = () => canvas.requestPointerLock && canvas.requestPointerLock();
+  addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== canvas && !(e.buttons & 1)) return;
+    cam.yaw += e.movementX * 0.0025;
+    cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - e.movementY * 0.0025));
+  });
+  cam.step = (dt) => {
+    const s = dt * (keys.ShiftLeft ? 12 : 4), k = (c) => (keys[c] ? 1 : 0), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const fw = k('KeyW') - k('KeyS'), rt = k('KeyD') - k('KeyA');
+    cam.p = [cam.p[0] + (cy * fw - sy * rt) * s, cam.p[1] + (k('KeyE') - k('KeyQ')) * s, cam.p[2] + (sy * fw + cy * rt) * s];
+  };
+  return cam;
+}

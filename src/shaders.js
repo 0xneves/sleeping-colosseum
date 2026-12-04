@@ -51,3 +51,19 @@ fn main(@builtin(global_invocation_id) g:vec3<u32>){
 if any(g>=u.d.xyz){return;}
 D[g.x+u.d.x*(g.y+u.d.y*g.z)]=dens(u.o.xyz+vec3<f32>(g)*u.o.w);}
 `;
+// Solid surface pass. u.moon.xyz = unit vector TOWARD the moon, u.mc = moon light colour, u.amb.xyz = cold ambient, u.amb.w = fog density, u.fog = clear colour.
+export const SOLID_WGSL = `
+struct U{vp:mat4x4<f32>,cam:vec4<f32>,moon:vec4<f32>,mc:vec4<f32>,amb:vec4<f32>,fog:vec4<f32>}
+@group(0)@binding(0) var<uniform> u:U;
+struct V{@builtin(position) p:vec4<f32>,@location(0) w:vec3<f32>,@location(1) n:vec3<f32>}
+@vertex fn vs(@location(0) p:vec3<f32>,@location(1) n:vec4<f32>)->V{
+var o:V;o.p=u.vp*vec4<f32>(p,1.0);o.w=p;o.n=n.xyz;return o;}
+@fragment fn fs(i:V)->@location(0) vec4<f32>{
+let n=normalize(i.n);
+let l=max(dot(n,u.moon.xyz),0.0);
+let h=mix(0.45,1.0,n.y*0.5+0.5);
+let a=vec3<f32>(0.5,0.55,0.6);
+var c=a*(u.mc.rgb*l+u.amb.rgb*h);
+let f=1.0-exp(-length(i.w-u.cam.xyz)*u.amb.w);
+return vec4<f32>(mix(c,u.fog.rgb,f),1.0);}
+`;

@@ -1,6 +1,17 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// WGSL minifier: strips comments, collapses whitespace, drops spaces around safe punctuation. No renaming.
+export const minifyWGSL = (s) => s
+  .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ')
+  .replace(/\s+/g, ' ').replace(/ ?([{}()[\];,:=<>*/@]) ?/g, '$1').trim();
+// esbuild plugin: minify every template literal in src/shaders.js (WGSL only lives there; no ${} allowed).
+const wgslPlugin = {
+  name: 'wgsl-min',
+  setup: (b) => b.onLoad({ filter: /src[\\/]shaders\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
+};
 
 const LIMIT = 97000;
 const a = process.argv.slice(2);
@@ -9,9 +20,9 @@ const dev = a.includes('--dev');
 const pad = +(arg('--pad') || 0);
 const out = arg('--out') || 'dist/index.html';
 
-// S1: WGSL minification of shader strings plugs in here (esbuild onLoad plugin).
+async function run() {
 const r = await build({
-  entryPoints: ['src/main.js'], bundle: true, format: 'iife', write: false, metafile: true,
+  entryPoints: ['src/main.js'], bundle: true, plugins: [wgslPlugin], format: 'iife', write: false, metafile: true,
   minify: !dev, target: 'es2022', outfile: 'bundle.js', legalComments: 'none',
   define: { DEV: String(dev) },
 });
@@ -26,3 +37,5 @@ mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, html);
 console.log(`total ${out}: ${size} bytes (limit ${LIMIT}, ${dev ? 'dev' : 'release'})`);
 if (size > LIMIT) { console.error(`SIZE GATE FAILED: ${size} > ${LIMIT}`); process.exit(1); }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run();
