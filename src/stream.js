@@ -1,0 +1,50 @@
+// Room streaming logic (pure: integers and graph walks, no DOM / GPU, imports only gen.js; Node-tested by scripts/stream.test.mjs).
+// LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
+// to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
+// ring 2 nearest first, leftovers by recency), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
+import { CELL, DX, DZ } from './gen.js';
+export const CAP = 12, PRE = 6, SHADOW_Y = [-1.5, 6.5];
+// Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
+export const roomAt = (m, x, z) => {
+  const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+  return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : m.cell[cz * m.W + cx];
+};
+export const nbrs = (m, id) => [...new Set(m.rooms[id].doors.map((d) => d.to))];
+// World centre of a door's edge (x, z), and of a room (x, z).
+export const doorAt = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL];
+const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
+export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
+export function update(st, m, x, z, have = new Set(), cap = CAP) {
+  const c = roomAt(m, x, z), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z); };
+  const by = (a, b) => dist(a) - dist(b) || a - b, r1 = nbrs(m, cur).sort(by), must = [cur, ...r1], pre = [];
+  for (const d of m.rooms[cur].doors) {
+    const [a, b] = doorAt(d);
+    if (Math.hypot(a - x, b - z) <= PRE) for (const n of nbrs(m, d.to)) if (!must.includes(n) && !pre.includes(n)) pre.push(n);
+  }
+  pre.sort(by);
+  st.t++; st.cur = cur;
+  for (const id of [...must, ...pre]) st.use.set(id, st.t);
+  const old = [...st.use.keys()].filter((id) => !must.includes(id) && !pre.includes(id)).sort((a, b) => st.use.get(b) - st.use.get(a) || a - b);
+  const live = [...must, ...pre, ...old].slice(0, Math.max(cap, must.length)), prev = st.live, keep = new Set(live);
+  for (const id of st.use.keys()) if (!keep.has(id)) st.use.delete(id);
+  st.live = live;
+  return { cur, live, queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
+}
+// Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
+export const shadowBox = (m, ids) => {
+  let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
+  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1], (z1 + 1) * CELL]];
+};
+// Time-sliced job runner. job = {g: generator, wait, done, out, err}; the generator yields undefined (a slice boundary) or a Promise (wait for it, no CPU). pump runs it for about `ms`.
+export const job = (g) => ({ g, wait: 0, done: 0, out: 0, err: 0 });
+export function pump(j, ms, now = () => performance.now()) {
+  const t = now();
+  while (!j.done && !j.wait) {
+    let r;
+    try { r = j.g.next(); } catch (e) { j.err = e; j.done = 1; return; }
+    if (r.done) { j.out = r.value; j.done = 1; return; }
+    if (r.value && r.value.then) { j.wait = 1; r.value.then(() => (j.wait = 0), (e) => ((j.err = e), (j.done = 1))); return; }
+    if (now() - t >= ms) return;
+  }
+}
