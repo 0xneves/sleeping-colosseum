@@ -50,16 +50,17 @@ try {
     await page.goto(`${base}?pose=${encodeURIComponent(n)}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 100 }); }
     catch { console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200))}`); throw new Error('ready timeout'); }
-    if (!adapter) adapter = await page.evaluate(async () => { const a = await navigator.gpu.requestAdapter(); const i = a.info || {}; return `${i.vendor}/${i.architecture}/${i.device}/${i.description} fallback=${a.isFallbackAdapter}`; });
+    if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await new Promise((r) => setTimeout(r, bench ? 2500 : 1500)); // let the 60-frame average settle
-    const ms = await page.evaluate(() => window.__ms);
+    let ms = await page.evaluate(() => window.__ms);
+    if (bench) ms = await page.evaluate(() => window.__bench(120)); // GPU-awaited frame cost, not the rAF interval
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
     const file = join(out, `${n}.png`);
     await page.screenshot({ path: file, captureBeyondViewport: false, clip: { x: 0, y: 0, width: W, height: H } });
     console.log(`${n}: ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   }
-  console.log(`adapter: ${adapter}\nviewport ${W}x${H} dsf 1${bench ? ' (bench: vsync/frame-limit flags set)' : ''}`);
+  console.log(`adapter: ${adapter}\nviewport ${W}x${H} dsf 1${bench ? ' (bench: window.__bench(120), each frame awaited on onSubmittedWorkDone)' : ''}`);
 } catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
 await browser.close().catch(() => {});
 server && server.close();

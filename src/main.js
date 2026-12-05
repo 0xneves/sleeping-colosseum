@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, VOX, S1_DIMS, S1_ORIGIN } from './quality.js';
 import { testHall } from './layout.js';
-import { computeField, evalDensityCPU } from './field.js';
+import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 import { getPose, POSES } from './poses.js';
 import { makeRenderer, flyCam } from './render.js';
@@ -15,6 +15,7 @@ async function main() {
   const hall = testHall(1);
   const D = await computeField(g.device, hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
   const mesh = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX);
+  const vb = await projectMesh(g.device, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
   const ms = Math.round(performance.now() - t0), tris = mesh.idx.length / 3;
   console.log(`gen ${ms} ms, ${mesh.vcount} v, ${tris} t`);
   const dbg = DEV && (window.__dbg = { device: g.device, tier: getTier(), frames: 0, ms, tris, cells: 0 });
@@ -26,17 +27,35 @@ async function main() {
       const x = c % nx, y = ((c / nx) | 0) % ny, z = (c / (nx * ny)) | 0;
       md = Math.max(md, Math.abs(D[c] - evalDensityCPU(hall.prims, hall.count, S1_ORIGIN[0] + x * VOX, S1_ORIGIN[1] + y * VOX, S1_ORIGIN[2] + z * VOX)));
     }
-    Object.assign(dbg, { maxdiff: md, samples: n, pass: md <= 1e-3 });
-    const s = `gpu ok | gen ${ms} ms | maxdiff ${md.toExponential(2)} | ${md <= 1e-3 ? 'PASS' : 'FAIL'} | tris ${tris}`;
+    // GPU-projected vertices vs the CPU twin (every 5000th vertex).
+    const rb = g.device.createBuffer({ size: mesh.vbuf.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const ce = g.device.createCommandEncoder(); ce.copyBufferToBuffer(vb, 0, rb, 0, rb.size); g.device.queue.submit([ce.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const pv = new Float32Array(rb.getMappedRange().slice(0)), r0 = new Float32Array(mesh.vbuf);
+    let pd = 0;
+    for (let v = 0; v < mesh.vcount; v += 5000) pd = Math.max(pd, Math.hypot(...projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]).p.map((x, i) => x - pv[v * 4 + i])));
+    const ok = md <= 1e-3 && pd <= 5e-3;
+    Object.assign(dbg, { maxdiff: md, projdiff: pd, samples: n, pass: ok });
+    const s = `gpu ok | gen ${ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} | ${ok ? 'PASS' : 'FAIL'} | tris ${tris}`;
     console.log(s);
     document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
     document.title = s;
   }
-  const draw = await makeRenderer(g, canvas, mesh);
+  const draw = await makeRenderer(g, canvas, mesh, vb);
   const cam = flyCam(canvas);
   cam.set(getPose(new URLSearchParams(location.search).get('pose')));
   addEventListener('keydown', (e) => { const i = +e.key; if (i >= 1 && i <= POSES.length) cam.set(getPose(i)); });
-  const iv = []; let ready = 0;
+  // Real frame cost: n frames, each awaited on the GPU queue; returns average ms.
+  window.__bench = async (n = 120) => {
+    paused = 1;
+    await g.device.queue.onSubmittedWorkDone();
+    const t = performance.now();
+    for (let i = 0; i < n; i++) { draw(cam); await g.device.queue.onSubmittedWorkDone(); }
+    const r = (performance.now() - t) / n;
+    paused = 0;
+    return r;
+  };
+  const iv = []; let ready = 0, paused = 0;
   const resize = () => {
     const r = devicePixelRatio || 1;
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
@@ -47,7 +66,7 @@ async function main() {
   let last = performance.now(), last0 = last;
   const frame = (now) => {
     cam.step(Math.min((now - last) / 1000, 0.1)); last = now;
-    const k = draw(cam);
+    const k = paused ? 0 : draw(cam);
     iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
     window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;
     if (++ready >= 4) window.__ready = true;

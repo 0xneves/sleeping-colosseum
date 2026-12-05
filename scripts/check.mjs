@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { rng } from '../src/util.js';
-import { testHall, STRIDE, CYL } from '../src/layout.js';
-import { evalDensityCPU, evalGridCPU } from '../src/field.js';
+import { testHall, STRIDE } from '../src/layout.js';
+import { evalDensityCPU, evalGridCPU, projectCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
 import { DENS_WGSL, SOLID_WGSL } from '../src/shaders.js';
@@ -34,6 +34,9 @@ await t('normal build passes the gate', () => {
 });
 
 const hall = testHall(1);
+// Weathering ZONEs (breach rims, rubble) are deliberately rough and non-metric; everything else must be clean.
+const zones = Array.from({ length: hall.count }, (_, i) => hall.prims.subarray(i * STRIDE, i * STRIDE + STRIDE)).filter((r) => r[0] === 5);
+const inZone = (x, y, z) => zones.some((r) => Math.hypot((x - r[4]) / r[8], (y - r[5]) / r[9], (z - r[6]) / r[10]) < 1);
 const ms = (fn) => { const t0 = performance.now(); const r = fn(); return [r, performance.now() - t0]; };
 const [field, tField] = ms(() => evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX));
 const [mesh, tMesh] = ms(() => surfaceNets(field, S1_DIMS, S1_ORIGIN, VOX));
@@ -44,12 +47,20 @@ await t('layout is deterministic per seed', () => {
   assert.ok(b(testHall(1)).equals(b(hall)));
   assert.ok(!b(testHall(2)).equals(b(hall)));
 });
-await t('density sign: hall air, wall rock, column rock', () => {
+await t('density sign: nave/aisle/corridor air, walls/roof/columns/stairs rock, sky and breach air', () => {
   const d = (x, y, z) => evalDensityCPU(hall.prims, hall.count, x, y, z);
-  const c = Array.from({ length: hall.count }, (_, i) => hall.prims.subarray(i * STRIDE, i * STRIDE + STRIDE)).find((r) => r[0] === CYL && r[3] === 1 && r[1] === 0);
-  assert.ok(d(0, 2, 0) < -1, 'hall air'); assert.ok(d(0, 8, 0) < -1, 'vault air'); assert.ok(d(-18, 1.2, 0) < 0, 'corridor air');
-  assert.ok(d(0, 2, 10) > 1, 'wall rock'); assert.ok(d(0, 14, 0) > 1, 'roof rock'); assert.ok(d(c[4], 3, c[6]) > 0.5, 'column rock');
-  assert.ok(d(11.85, 1, -3) > 0 && d(-5, -0.5, 0) > 0, 'stairs and floor rock');
+  assert.ok(d(0, 3, 0) < -1, 'nave air'); assert.ok(d(-12, 15, 0) < -1, 'vault air'); assert.ok(d(-3.5, 3, 9) < -1, 'aisle air');
+  assert.ok(d(-25.8, 1, 0) < -0.5, 'corridor air'); assert.ok(d(24, 3, 0) < -0.5, 'apse air');
+  assert.ok(d(0, 3, 13.2) > 0.5, 'wall rock'); assert.ok(d(-12, 18, 0) > 0.8, 'roof rock'); assert.ok(d(-7, 3, 6) > 0.1 && d(7, 3, -6) > 0.1, 'column rock');
+  assert.ok(d(15.6, 0.2, 0) > 0 && d(22, 1, 0) > 0 && d(0, -1.8, 0) > 1, 'steps, dais and floor rock');
+  assert.ok(d(5, 18.5, 0.5) < -1, 'breach open through the roof'); assert.ok(d(0, 21, 0) < -1, 'open sky above the slab');
+});
+await t('CPU density: AABB skip equals brute force', () => {
+  const r = rng(7);
+  for (let n = 0; n < 4000; n++) {
+    const p = [S1_ORIGIN[0] + r() * 57, S1_ORIGIN[1] + r() * 23, S1_ORIGIN[2] + r() * 27];
+    assert.equal(evalDensityCPU(hall.prims, hall.count, ...p), evalDensityCPU(hall.prims, hall.count, ...p, true));
+  }
 });
 await t('density WGSL string looks sane', () => assert.match(DENS_WGSL, /@workgroup_size\(4,4,4\)/));
 await t('wgsl minifier shortens and keeps attributes and fn names', () => {
@@ -62,13 +73,13 @@ await t('wgsl minifier shortens and keeps attributes and fn names', () => {
   }
   assert.equal(minifyWGSL('a // c\nb  =  1;'), 'a b=1;');
 });
-await t('field boundary is solid rock', () => {
+await t('field boundary is solid rock (except the open sky on the top plane)', () => {
   const [nx, ny, nz] = S1_DIMS;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
-    if (i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1) assert.ok(field[i + nx * (j + ny * k)] > 0);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx; i++)
+    if (i === 0 || j === 0 || k === 0 || i === nx - 1 || k === nz - 1) assert.ok(field[i + nx * (j + ny * k)] > 0);
 });
-await t('mesh is closed (every edge shared by exactly 2 triangles) and consistently wound', () => {
-  const und = new Map(), dir = new Set();
+await t('mesh: manifold outside the weathering zones, consistently wound; open edges only on the top (sky) plane', () => {
+  const und = new Map(), dir = new Set(), fv = new Float32Array(mesh.vbuf);
   let badDir = 0;
   for (let n = 0; n < nt; n++) for (let e = 0; e < 3; e++) {
     const a = mesh.idx[n * 3 + e], b = mesh.idx[n * 3 + (e + 1) % 3];
@@ -76,11 +87,29 @@ await t('mesh is closed (every edge shared by exactly 2 triangles) and consisten
     und.set(ku, (und.get(ku) || 0) + 1);
     if (dir.has(kd)) badDir++; dir.add(kd);
   }
-  let bnd = 0, nm = 0;
-  for (const c of und.values()) { if (c === 1) bnd++; else if (c !== 2) nm++; }
-  console.log(`     mesh: ${mesh.vcount} vertices, ${nt} triangles, ${bnd} boundary edges, ${nm} non-manifold edges, ${mesh.cells.length} cull cells`);
+  let bnd = 0, nm = 0, nmZone = 0, bndLow = 0;
+  const ytop = S1_ORIGIN[1] + (S1_DIMS[1] - 1) * VOX;
+  for (const [k, c] of und) {
+    if (c === 1) { bnd++; const a = Math.floor(k / 4294967296), b = k % 4294967296; if (Math.min(fv[a * 4 + 1], fv[b * 4 + 1]) < ytop - 2 * VOX) bndLow++; }
+    else if (c !== 2) { const a = Math.floor(k / 4294967296); if (inZone(fv[a * 4], fv[a * 4 + 1], fv[a * 4 + 2])) nmZone++; else nm++; }
+  }
+  console.log(`     mesh: ${mesh.vcount} vertices, ${nt} triangles, ${bnd} open edges (${bndLow} below the top plane), ${nm} non-manifold edges outside weathering zones (${nmZone} inside), ${mesh.cells.length} cull cells`);
   assert.ok(nt > 1000);
-  assert.equal(bnd, 0); assert.equal(nm, 0); assert.equal(badDir, 0);
+  assert.equal(bndLow, 0); assert.equal(nm, 0); assert.ok(badDir <= 2 * nmZone, 'winding breaks only at in-zone non-manifold edges: ' + badDir);
+});
+await t('vertex projection: |field| ~ 0 after Newton, unit gradient normals toward air', () => {
+  const fv = new Float32Array(mesh.vbuf), r = rng(3), d = (p) => evalDensityCPU(hall.prims, hall.count, ...p);
+  let worst = 0, good = 0, n = 0, zoneBad = 0, zoneN = 0; const res = [];
+  for (let c = 0; c < 600; c++) {
+    const v = Math.floor(r() * mesh.vcount), x = [fv[v * 4], fv[v * 4 + 1], fv[v * 4 + 2]], q = projectCPU(hall.prims, hall.count, x);
+    assert.ok(Math.abs(Math.hypot(...q.n) - 1) < 1e-6);
+    if (inZone(...x)) { zoneN++; if (Math.abs(d(q.p)) > 2e-3) zoneBad++; continue; }
+    worst = Math.max(worst, Math.abs(d(q.p))); res.push(Math.abs(d(q.p)));
+    const e = 0.02, g = [0, 1, 2].map((a) => { const hi = [...q.p], lo = [...q.p]; hi[a] += e; lo[a] -= e; return d(hi) - d(lo); }), gl = Math.hypot(...g);
+    if (-(g[0] * q.n[0] + g[1] * q.n[1] + g[2] * q.n[2]) / gl > 0.85) good++; n++;
+  }
+  console.log(`     projection: ${n} clean-zone vertices, median |field| ${res.sort((a, b) => a - b)[res.length >> 1].toExponential(1)}, worst ${worst.toExponential(1)} m, normals within ~30 deg of the fine gradient ${good}/${n}; weathering zones: ${zoneBad}/${zoneN} unconverged (informational)`);
+  assert.ok(n > 300 && worst < 0.02 && res[res.length >> 1] < 1e-4, 'projected vertices on the zero set: ' + worst); assert.ok(good / n > 0.95, 'normals agree with gradient');
 });
 await t('triangle normals face the air; cull ranges tile the index buffer', () => {
   const fv = new Float32Array(mesh.vbuf), P = (i) => [fv[i * 4], fv[i * 4 + 1], fv[i * 4 + 2]];
@@ -106,6 +135,10 @@ await t('poses: 5 unique finite named poses', () => {
     assert.ok(p.name && p.position.length === 3);
     assert.ok([...p.position, p.yaw, p.pitch, p.fov].every(Number.isFinite));
   }
+});
+await t('poses: camera sits in free space (field air, 0.5 m clear)', () => {
+  for (const p of POSES) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]])
+    assert.ok(evalDensityCPU(hall.prims, hall.count, p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]);
 });
 await t('poses: lookup by name, by 1-5 index, unknown falls back', () => {
   POSES.forEach((p, i) => { assert.equal(getPose(p.name), p); assert.equal(getPose(i + 1), p); assert.equal(getPose(String(i + 1)), p); });

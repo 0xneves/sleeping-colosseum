@@ -1,28 +1,80 @@
-// Primitive records: STRIDE (12) f32 each. World is rock; records carve air or add rock.
+// Primitive records: STRIDE (12) f32 each. World is rock; records carve air or add rock, in order.
 //  0 type  1 op (0 add rock, 1 carve air)  2 smooth-blend k (m)  3 axis (0 x,1 y,2 z)
 //  4..6 centre  7 aux  8..10 size  11 aux2
 // BOX   size=half extents, aux=corner round.
-// CYL   size=(radius,-,half length) along axis, aux>0.5 keeps only y>=centre.y.
-// ARCH  size=(outer R,inner r,half length): annular slab extruded along axis; aux as CYL.
+// CYL   size=(radius,-,half length) along axis, aux>0.5 keeps only y>=centre.y, aux2=edge round.
+// ARCH  size=(outer R,inner r,half length): annular slab extruded along axis; aux/aux2 as CYL.
 // ELL   size=radii.
 // STAIR centre.y=base, centre.x/z=middle of run (rises toward +x), size.x=half run, size.z=half width,
 //       aux=rise, aux2=step count (tread = 2*size.x/count).
+// ZONE  no geometry: ellipsoid (size=radii) where weathering is strongest (broken edges), 1 at centre -> 0 at rim.
 import { rng } from './util.js';
 export const STRIDE = 12;
-export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ADD = 0, CARVE = 1;
+export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ZONE = 5, ADD = 0, CARVE = 1;
 const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k, axis, ...c, aux, ...s, aux2];
-// ~30 x 5..12 x 14 m vaulted hall at the origin, fits S1 grid (origin -24,-4,-16).
+// Basilica ~47 x 23 x 17 m: nave (x along), two arcades of fat columns + round arches, aisles, apse arch + dais at +x,
+// doorway at -x, a roof slab open to the sky with two collapsed breaches. Fits the S1 grid.
 export function testHall(seed = 1) {
-  const r = rng(seed), j = (a) => (r() - 0.5) * 2 * a;
-  const L = [
-    R(BOX, CARVE, 0.4, 0, [0, 2.5, 0], 0.3, [15, 2.5, 7]),
-    R(CYL, CARVE, 0.5, 0, [0, 5, 0], 1, [7, 0, 15]), // barrel vault
-    R(BOX, CARVE, 0.3, 0, [-18, 1.5, 0], 0.3, [3.8, 1.5, 1.2]), // doorway corridor
-  ];
-  for (const x of [-9, -1, 7]) L.push(R(ARCH, ADD, 0.15, 0, [x + j(0.3), 5, 0], 1, [7.05, 6.0, 0.5]));
-  for (const x of [-4, 5]) for (const z of [-3.5, 3.5])
-    L.push(R(CYL, ADD, 0.35, 1, [x + j(0.3), 5.55, z + j(0.3)], 0, [0.9, 0, 6.05]));
-  L.push(R(STAIR, ADD, 0.1, 0, [11.85, -0.45, -3], 0.45, [3.15, 3, 2], 7));
-  L.push(R(ELL, CARVE, 0.8, 0, [3.2 + j(0.3), 13.1, 1.3 + j(0.3)], 0, [2.2, 5.4, 2.2])); // ceiling breach
+  const r = rng(seed), j = (a) => (r() - 0.5) * 2 * a, L = [], P = (...a) => L.push(R(...a));
+  const XS = [-21, -14, -7, 0, 7, 14, 21], BAY = [-17.5, -10.5, -3.5, 3.5, 10.5, 17.5], CZ = 6, SP = 7.5, NW = 5.35, AW = 11.6, X0 = 23.5, YN = 11.5, TOP = 19.5, AZ = 9.125;
+  const S = [-1, 1];
+  P(BOX, CARVE, 0.1, 0, [0, YN / 2, 0], 0, [X0, YN / 2, NW]); // nave
+  P(CYL, CARVE, 0.1, 0, [0, YN, 0], 1, [NW, 0, X0]); // nave barrel vault
+  for (const s of S) {
+    P(BOX, CARVE, 0.1, 0, [0, 3.75, s * AZ], 0, [X0, 3.75, 2.475]); // aisle
+    P(CYL, CARVE, 0.1, 0, [0, SP, s * AZ], 1, [2.475, 0, X0]);
+    P(BOX, CARVE, 0.05, 0, [0, SP / 2, s * CZ], 0, [21, SP / 2, 0.65]); // arcade opening through the wall strip
+    for (const x of BAY) P(CYL, CARVE, 0.05, 2, [x, SP, s * CZ], 1, [2.15, 0, 0.65]); // arch tympana
+    for (const x of BAY) {
+      P(BOX, CARVE, 0.05, 0, [x, 2.4, s * 12.1], 0, [1, 1.8, 0.6]); // wall niches
+      P(CYL, CARVE, 0.05, 2, [x, 4.2, s * 12.1], 1, [1, 0, 0.6]);
+    }
+  }
+  P(BOX, CARVE, 0.05, 0, [-25.8, 2.1, 0], 0, [2.5, 2.1, 2.1]); // doorway corridor (-x)
+  P(CYL, CARVE, 0.05, 0, [-25.8, 4.2, 0], 1, [2.1, 0, 2.5]);
+  P(BOX, CARVE, 0.05, 0, [25.2, 4.25, 0], 0, [1.9, 4.25, 4.6]); // apse recess (+x)
+  P(CYL, CARVE, 0.05, 0, [25.2, 8.5, 0], 1, [4.6, 0, 1.9]);
+  P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [27.5, 6, 12.4]); // open sky above the roof slab
+  // additions: columns (plinth, step, torus, 4 drums, echinus, abacus), arches, frames, pilasters
+  for (const s of S) for (const x of XS) {
+    const z = s * CZ;
+    P(BOX, ADD, 0.14, 0, [x, 0.35, z], 0.22, [1.4, 0.35, 1.4]);
+    P(BOX, ADD, 0.14, 0, [x, 0.85, z], 0.15, [1.2, 0.15, 1.2]);
+    P(CYL, ADD, 0.14, 1, [x, 1.2, z], 0, [1.1, 0, 0.2], 0.2);
+    for (let i = 0; i < 4; i++) P(CYL, ADD, 0.14, 1, [x, 1.4 + 1.275 * (i + 0.5), z], 0, [0.96 - 0.03 * i + 0.04 * (i & 1), 0, 0.6375], 0.15);
+    P(CYL, ADD, 0.14, 1, [x, 6.75, z], 0, [1.25, 0, 0.25], 0.24);
+    P(BOX, ADD, 0.14, 0, [x, 7.25, z], 0.2, [1.4, 0.25, 1.4]);
+    P(BOX, ADD, 0.14, 0, [x, 3, s * 11.25], 0, [0.55, 3, 0.4]); // wall pilaster + cap
+    P(BOX, ADD, 0.14, 0, [x, 6.2, s * 11.2], 0.16, [0.7, 0.2, 0.5]);
+  }
+  for (const s of S) {
+    for (const x of BAY) P(ARCH, ADD, 0.14, 2, [x, SP, s * CZ], 1, [3.05, 2.15, 0.85], 0.25);
+    P(BOX, ADD, 0.14, 0, [0, YN, s * (NW - 0.15)], 0.17, [X0 - 0.5, 0.18, 0.25]); // cornice
+    P(BOX, ADD, 0.14, 0, [-23, 2.1, s * 2.6], 0, [0.5, 2.1, 0.5]); // doorway jambs
+    P(BOX, ADD, 0.14, 0, [22.7, 4.25, s * 5.15], 0.2, [0.8, 4.25, 0.55]); // apse arch jambs
+  }
+  P(ARCH, ADD, 0.14, 0, [-23, 4.2, 0], 1, [3.1, 2.1, 0.5], 0.25); // doorway arch
+  P(ARCH, ADD, 0.14, 0, [22.7, 8.5, 0], 1, [5.7, 4.6, 0.8], 0.3); // monumental apse arch
+  P(STAIR, ADD, 0.14, 0, [17.6, 0, 0], 0.35, [2.4, 0, 5.35], 6); // dais steps + platform
+  P(BOX, ADD, 0.14, 0, [23.55, 1.05, 0], 0, [3.55, 1.05, 5.35]);
+  // ceiling breaches: irregular unions of vertical ellipsoids (weathering is boosted there by ZONEs)
+  const bx = 5 + j(0.4), bz = 0.5 + j(0.4);
+  P(ELL, CARVE, 1.2, 0, [bx, 17, bz], 0, [4.6, 6, 4]);
+  P(ELL, CARVE, 1.2, 0, [bx + 4.2, 16.5, bz - 2], 0, [3.2, 5.5, 3]);
+  P(ELL, CARVE, 1.2, 0, [bx - 3.2, 17.5, bz + 2.4], 0, [2.8, 5, 2.8]);
+  P(ELL, CARVE, 1.2, 0, [bx + 0.5, 18, bz - 3.6], 0, [2, 5, 2]);
+  P(ELL, CARVE, 1.2, 0, [bx - 1, 16, bz + 4], 0, [1.6, 4, 1.6]);
+  P(ELL, CARVE, 0.8, 0, [-11 + j(0.3), 14, 9.1 + j(0.3)], 0, [1.7, 6, 1.7]); // small aisle shaft
+  // rubble under the big breach + a toppled column
+  P(ELL, ADD, 0.8, 0, [bx, 0.2, bz], 0, [3.6, 1.9, 3.2]);
+  P(ELL, ADD, 0.8, 0, [bx + 2.8, 0, bz - 1.7], 0, [2.2, 1.2, 1.9]);
+  P(ELL, ADD, 0.8, 0, [bx - 2.2, 0, bz + 1.7], 0, [2, 1.1, 1.8]);
+  P(ELL, ADD, 0.8, 0, [bx - 0.8, 1.6, bz - 1.1], 0, [1.3, 0.9, 1.2]);
+  P(BOX, ADD, 0.1, 0, [bx + 1.3, 1, bz + 1.3], 0.2, [0.9, 0.6, 0.7]);
+  P(BOX, ADD, 0.1, 0, [bx - 1.5, 1.4, bz + 0.4], 0.15, [0.7, 0.5, 0.8]);
+  for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.95, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
+  P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [8, 8, 7]);
+  P(ZONE, 0, 0, 0, [-11, 14, 9.1], 0, [3, 6, 3]);
+  P(ZONE, 0, 0, 0, [bx, 0.8, bz], 0, [5.5, 2.5, 4.5]);
   return { prims: new Float32Array(L.flat()), count: L.length };
 }

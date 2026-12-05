@@ -39,18 +39,62 @@ const sd = (P, o, px, py, pz) => {
   }
   const u = a === 0 ? y : x, v = a === 2 ? y : z, w = a === 0 ? x : a === 1 ? y : z, l = Math.hypot(u, v);
   const e0 = t === 2 ? Math.abs(l - (sx + sy) * 0.5) - (sx - sy) * 0.5 : l - sx, e1 = Math.abs(w) - sz;
-  const d = Math.min(Math.max(e0, e1), 0) + Math.hypot(Math.max(e0, 0), Math.max(e1, 0));
+  const rr = P[o + 11], a0 = e0 + rr, a1 = e1 + rr;
+  const d = Math.min(Math.max(a0, a1), 0) + Math.hypot(Math.max(a0, 0), Math.max(a1, 0)) - rr;
   return g > 0.5 ? Math.max(d, -y) : d;
 };
-export function evalDensityCPU(P, count, x, y, z) {
-  x = f(x); y = f(y); z = f(z);
-  let d = 64;
+// AABB per record (ZONE: none) so the CPU test evaluator can skip prims that cannot change the result.
+const BB = new WeakMap();
+const bounds = (P, count) => {
+  let B = BB.get(P);
+  if (B) return B;
+  B = [];
   for (let i = 0; i < count; i++) {
-    const o = i * STRIDE, v = f(sd(P, o, x, y, z)), k = P[o + 2];
+    const o = i * STRIDE, t = P[o], a = P[o + 3], c = [P[o + 4], P[o + 5], P[o + 6]], s = [P[o + 8], P[o + 9], P[o + 10]];
+    let h = s;
+    if (t === 1 || t === 2) h = [0, 1, 2].map((q) => (q === a ? s[2] : s[0]));
+    if (t === 4) { B.push([c[0] - s[0], c[1], c[2] - s[2], c[0] + s[0], c[1] + P[o + 7] * P[o + 11], c[2] + s[2], 1]); continue; }
+    B.push(t === 5 ? null : [c[0] - h[0], c[1] - h[1], c[2] - h[2], c[0] + h[0], c[1] + h[1], c[2] + h[2], t === 3 ? 0.5 : 1]);
+  }
+  BB.set(P, B);
+  return B;
+};
+// Density with weathering: strongest in ZONEs (broken edges), faint everywhere. brute=true disables the AABB skip.
+export function evalDensityCPU(P, count, x, y, z, brute = false) {
+  x = f(x); y = f(y); z = f(z);
+  const B = brute ? null : bounds(P, count);
+  let d = 64, zn = 0;
+  for (let i = 0; i < count; i++) {
+    const o = i * STRIDE, k = P[o + 2];
+    if (P[o] === 5) { zn = Math.max(zn, 1 - f(Math.hypot((x - P[o + 4]) / P[o + 8], (y - P[o + 5]) / P[o + 9], (z - P[o + 6]) / P[o + 10]))); continue; }
+    const b = B && B[i];
+    if (b) {
+      const lb = Math.hypot(Math.max(b[0] - x, 0, x - b[3]), Math.max(b[1] - y, 0, y - b[4]), Math.max(b[2] - z, 0, z - b[5])) * b[6];
+      if (lb > 0 && lb >= (P[o + 1] < 0.5 ? -d : d) + k + 0.02) continue;
+    }
+    const v = f(sd(P, o, x, y, z));
     d = f(P[o + 1] < 0.5 ? -sm(-d, v, k) : sm(d, v, k));
   }
-  if (Math.abs(d) < 1) { const n = fb(x, y, z); d = f(d + 0.07 * n + 0.012 * Math.sin(y * 9 + n * 4)); }
+  if (Math.abs(d) < 1.5) { const n = fb(x, y, z); let q = Math.min(Math.max(zn, 0), 1); q = q * q * (3 - 2 * q); d = f(d + n * (0.012 + 1.2 * q) + q * 1.4 * (vn(x * 0.6 + 7, y * 0.6 + 7, z * 0.6 + 7) - 0.5)); }
   return d;
+}
+// CPU twin of the GPU `proj` entry: 3 Newton steps onto the zero set, then the unit normal toward air.
+export function projectCPU(P, count, [x0, y0, z0]) {
+  const ev = (x, y, z) => evalDensityCPU(P, count, x, y, z);
+  const gr = (x, y, z, e) => {
+    const a = ev(x + e, y + e, z + e), b = ev(x + e, y - e, z - e), c = ev(x - e, y - e, z + e), d = ev(x - e, y + e, z - e);
+    const gx = a + b - c - d, gy = a - b - c + d, gz = a - b + c - d, l = Math.hypot(gx, gy, gz) || 1;
+    return [gx / l, gy / l, gz / l];
+  };
+  let p = [x0, y0, z0];
+  for (let i = 0; i < 3; i++) {
+    const g = gr(...p, 0.05), d = Math.min(Math.max(ev(...p), -0.3), 0.3);
+    p = [p[0] - g[0] * d, p[1] - g[1] * d, p[2] - g[2] * d];
+  }
+  const dv = [p[0] - x0, p[1] - y0, p[2] - z0], dl = Math.hypot(...dv);
+  if (dl > 0.3) p = [x0 + dv[0] / dl * 0.3, y0 + dv[1] / dl * 0.3, z0 + dv[2] / dl * 0.3];
+  const g = gr(...p, 0.12);
+  return { p, n: [-g[0], -g[1], -g[2]] };
 }
 // Whole grid: index = i + nx * (j + ny * k), sample at origin + (i,j,k) * vox.
 export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
@@ -61,12 +105,14 @@ export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
   return D;
 }
 // GPU path (browser only). One dispatch; 320x64x320 f32 = 26 MB fits default buffer limits.
-export async function computeField(device, P, count, dims, origin, vox) {
-  const mod = device.createShaderModule({ code: DENS_WGSL });
-  const info = await mod.getCompilationInfo();
-  const errs = info.messages.filter((m) => m.type === 'error');
+async function mkPipe(device, entryPoint) {
+  const module = device.createShaderModule({ code: DENS_WGSL });
+  const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (errs.length) throw new Error('density WGSL: ' + errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
-  const pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  return device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+}
+export async function computeField(device, P, count, dims, origin, vox) {
+  const pipe = await mkPipe(device, 'main');
   const bytes = dims[0] * dims[1] * dims[2] * 4;
   const mk = (size, usage, data) => {
     const b = device.createBuffer({ size, usage });
@@ -92,4 +138,26 @@ export async function computeField(device, P, count, dims, origin, vox) {
   const out = new Float32Array(rb.getMappedRange().slice(0));
   rb.unmap(); [ub, pb, db, rb].forEach((b) => b.destroy());
   return out;
+}
+// Project mesh vertices (16 B each, pos f32x3 + spare) onto the zero set of the SAME field and write gradient normals.
+// Returns a GPU vertex buffer (VERTEX|STORAGE|COPY_SRC); the CPU mesh vbuf is only the starting point.
+export async function projectMesh(device, P, count, vbuf, nv) {
+  const pipe = await mkPipe(device, 'proj');
+  const mk = (size, usage, data) => {
+    const b = device.createBuffer({ size, usage });
+    if (data) device.queue.writeBuffer(b, 0, data);
+    return b;
+  };
+  const ub = mk(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, new Uint32Array([nv, 0, 0, count, 0, 0, 0, 0]));
+  const pb = mk(Math.max(P.byteLength, 16), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, P);
+  const vb = mk(vbuf.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, vbuf);
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [[0, ub], [1, pb], [3, vb]].map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+  const e = device.createCommandEncoder(), p = e.beginComputePass();
+  p.setPipeline(pipe); p.setBindGroup(0, bg);
+  p.dispatchWorkgroups(Math.ceil(nv / 64));
+  p.end();
+  device.queue.submit([e.finish()]);
+  await device.queue.onSubmittedWorkDone();
+  ub.destroy(); pb.destroy();
+  return vb;
 }

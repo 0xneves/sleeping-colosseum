@@ -3,12 +3,12 @@ import { mkBuf } from './gpu.js';
 import { FOG } from './quality.js';
 
 const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
-const MOON = norm([-0.3, 1, -0.12]); // toward the moon: steep, drops through the ceiling breach
-const MC = [0.34, 0.44, 0.66]; // pale blue-silver, low intensity
-const AMB = [0.014, 0.02, 0.03, 0.028]; // very dark cold slate + fog density
+const MOON = norm([-0.5, 0.7, 0.45]); // toward the moon: steep, drops through the ceiling breach
+const MC = [0.75, 0.88, 1.2]; // pale blue-silver key (neutral readable light, replaced by the light slice)
+const AMB = [0.09, 0.12, 0.19, 0.008]; // lifted cool hemisphere ambient + fog density
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
-export async function makeRenderer({ device, ctx, format }, canvas, mesh) {
+export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb) {
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
@@ -19,7 +19,6 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh) {
     primitive: { cullMode: 'back', frontFace: 'ccw' },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
   });
-  const vb = mkBuf(device, mesh.vbuf.byteLength, GPUBufferUsage.VERTEX, mesh.vbuf);
   const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.INDEX, mesh.idx);
   const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });

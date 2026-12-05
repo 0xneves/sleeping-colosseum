@@ -1,6 +1,7 @@
 // Surface nets over a density grid (negative = air). Pure; no DOM.
 // Returns {vbuf: ArrayBuffer (16 B/vertex: f32x3 pos, snorm8x4 normal), vcount, idx: Uint32Array (tris, culled order),
 //   cells: [{first, count, min:[x,y,z], max:[x,y,z]}] (index ranges per XZ cull cell, empty cells omitted)}.
+// Positions here are the raw cell vertices; the GPU `proj` pass (field.js projectMesh) snaps them to the analytic surface.
 // Triangles wind counter-clockwise seen from the air side.
 export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8) {
   const cx = nx - 1, cy = ny - 1, cz = nz - 1, ci = new Int32Array(cx * cy * cz).fill(-1);
@@ -64,6 +65,6 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8) {
     }
   }
   const cells = [];
-  for (let c = 0; c < gw * gd; c++) if (cnt[c + 1] > cnt[c]) cells.push({ first: cnt[c] * 3, count: (cnt[c + 1] - cnt[c]) * 3, min: bb[c].slice(0, 3), max: bb[c].slice(3) });
+  for (let c = 0; c < gw * gd; c++) if (cnt[c + 1] > cnt[c]) cells.push({ first: cnt[c] * 3, count: (cnt[c + 1] - cnt[c]) * 3, min: bb[c].slice(0, 3).map((x) => x - vox), max: bb[c].slice(3).map((x) => x + vox) }); // padded: GPU projection moves vertices <= 0.3 m
   return { vbuf, vcount: nv, idx, cells };
 }
