@@ -18,7 +18,7 @@ export const litAt = (O, { origin, dims, vox } = SECTORS[0]) => {
   };
 };
 
-export function plantMeshes(r) {
+export function plantMeshes(r, rt) {
   let V = [];
   const vt = (p, u, n, m) => [...p, u, ...norm(n), m], tri = (...v) => { if (len(cross(sub(v[1], v[0]), sub(v[2], v[0]))) > 1e-9) v.forEach((q) => V.push(...q)); };
   // ribbon through rows [centre, half-width vector, u, normal]; k = 3 columns (folded) or 2
@@ -64,14 +64,14 @@ export function plantMeshes(r) {
     for (const a of [1, 4]) strip(arch([0, 0.03, 0], a, 0.17, 0.8, 1.4, 3, (t) => 0.03 * S(M.PI * t ** 0.7)), 0);
   });
   // hanging strand: local y runs 0 (root) to -1 (tip) and is stretched by the instance length; leaves keep their size (their drop is divided by a nominal 5 m)
-  const strand = (w) => {
+  const strand = (w, k = 0) => {
     const c = (t) => [0.13 * S(t * 8.8 + 1), -t, 0.1 * S(t * 6.7 + 1)];
-    for (const a of [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5), 0, S(a) * w * (1 - t * 0.5)], t, [-S(a), 0, C(a)]]; }), 0, 2);
+    for (const a of [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21)), 0, S(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21))], t, [-S(a), 0, C(a)]]; }), 0, 2);
     return c;
   };
   kind(() => { // leafy vine: thick crossed-ribbon strand, small round leaves rooted on its centre line (leaf drop divided by the nominal 5 m)
-    const c = strand(0.026);
-    for (let i = 2; i < 16; i++) for (const q of [0, 1]) {
+    const c = strand(rt ? 0.04 : 0.026, rt ? 0.4 : 0);
+    for (let i = 2; i < 16; i++) for (const q of rt ? [] : [0, 1]) {
       const t = i / 16, l = (0.17 - 0.07 * t) * (1 - 0.3 * q), b = c(t);
       strip(arch(b, i * 2.4 + q * 3.1, l, 1.3, 2.1, 4, (u) => l * 0.42 * S(M.PI * u ** 0.7) ** 0.6).map(([p, d, u, n]) => [[p[0], b[1] + (p[1] - b[1]) / 5, p[2]], d, 0.55 + 0.4 * t, n]), 0);
     }
@@ -94,7 +94,7 @@ const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) { // qf: quality tier cap factor (1 = full); K: the sector scattered into, taking share of the global CAP
   const { c: [Cx, Cz], f: [Fx, Fz], fs: [Sx, Sz], poses: PS, share, h: H, y: [Y, Y2] = [3.6, 2.5], rv: [Rx0, Rx1, Rz0, Rz1, Ry, Rn, Rv, Rs, Rm, Rr] = [3, 25, -6, 6, 10, 12, 7, 1, 21, 1.4] } = K, cap = CAP.map((c) => Math.round(c * qf * share));
   const sc = () => [Cx + U(-Sx, Sx), Cz + U(-Sz, Sz)]; // a random point of the sector's scatter box
-  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O, K), out = CAP.map(() => []), lim = cap.map((c, k) => c - (H ? [300, 100, 0, 0, 0][k] : 0)), geos = plantMeshes(r);
+  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O, K), out = CAP.map(() => []), lim = cap.map((c, k) => c - (H ? [300, 100, 0, 0, 0][k] : 0)), geos = plantMeshes(r, K.lift);
   const rub = [];
   for (let i = 0; i < rubInst.length; i += 12) rub.push([rubInst[i], rubInst[i + 2], 0.85 * M.max(rubInst[i + 4], rubInst[i + 6]) + 0.05]);
   const pose = (x, z, d) => PS.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
@@ -147,7 +147,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     let e = y - 0.3;
     while (e > 0.3 && dens(x, e, z) <= 0) e -= 0.2;
     L = M.min(L, y - e - 0.3);
-    if (L >= 1.2) out[k].push([x, y, z, r(), U(0.8, 1.3) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (L >= 1.2) out[k].push([x, y + (K.lift ? 0.12 : 0), z, r(), U(0.8, 1.3) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
   };
   const sites = (pts, n, d) => { const s = []; for (let i = 0; i < 400 && s.length < n && pts.length; i++) { const p = pts[r() * pts.length | 0]; if (s.every((q) => M.hypot(p[0] - q[0], p[1] - q[1]) > d)) s.push(p); } return s; };
   for (const [pts, n, nv] of [[rim, Rn, Rv], [arch, 6, 2]]) for (const s of sites(pts, n, 2.8)) {

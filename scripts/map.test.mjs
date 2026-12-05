@@ -34,7 +34,7 @@ export default async (t) => {
     for (const s of SECTORS) s.origin.forEach((v, a) => { const k = (v - S1_ORIGIN[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); });
     assert.deepEqual(SE.sec.dims, [112, 48, 52]);
     assert.equal(spawn, SECTORS[1].spawn);
-    assert.deepEqual(POSES.map((p) => p.name), ['nave', 'column', 'breach', 'arcade', 'dais', 'corridor', 'threshold', 'doorback']);
+    assert.deepEqual(POSES.map((p) => p.name), ['nave', 'column', 'breach', 'arcade', 'dais', 'corridor', 'threshold', 'doorback', 'sigil']);
     assert.ok(spawn[0] < -53 && spawn[3] === 0, 'spawn at the far west end, facing east along the corridor');
     assert.deepEqual(BOUNDS[0].slice(0, 1), [-57.4]);
   });

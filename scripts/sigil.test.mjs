@@ -130,7 +130,8 @@ export default async (t) => {
       assert.ok(d(...p.position) <= -0.3, p.name + ' field ' + d(...p.position));
     }
     assert.ok(dW(...P.doorback.position) <= -0.3, 'doorback stands in the hall');
-    assert.ok(Math.cos(P.threshold.yaw) > 0.9 && Math.cos(P.corridor.yaw) < -0.9 && Math.cos(P.doorback.yaw) < -0.9, 'threshold looks +x, corridor and doorback look -x');
+    assert.ok([P.threshold, P.corridor, P.doorback, P.sigil].every((q) => Math.cos(q.yaw) < -0.9), 'threshold, corridor, doorback and sigil all look -x: moonlight lands west of its opening, so only a westward view sees a lit patch');
+    assert.ok(d(...P.sigil.position) <= -0.3, 'sigil close-up stands in the corridor air');
     const ndc = ({ position: c, yaw, pitch, fov }, [x, y, z]) => { // the renderer: half-angle fov vertical (render.js t = 1 / tan fov), 16:9
       const f = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)], r = [-Math.sin(yaw), 0, Math.cos(yaw)], u = [-Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw)], v = [x - c[0], y - c[1], z - c[2]], q = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], tf = Math.tan(fov);
       return [(v[0] * r[0] + v[2] * r[2]) / q / tf / (16 / 9), (v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / q / tf, q];
@@ -144,7 +145,10 @@ export default async (t) => {
     assert.ok(los(P.corridor.position, [x + 0.05, y, z]) && los(P.doorback.position, [x + 0.05, y, z]), 'unoccluded line of sight to the sigil from corridor and doorback');
     const breach = ndc(P.corridor, [-45.3, 3.4, 1]);
     assert.ok(breach[2] > 0 && Math.abs(breach[0]) < 0.9 && breach[1] > 0 && breach[1] < 1, 'the collapse is in the corridor frame ' + breach);
-    const th = ndc(P.threshold, [-27.8, 1.5, 0]);
-    assert.ok(th[2] > 0 && Math.abs(th[0]) < 0.3, 'the doorway is dead ahead of threshold');
+    const th = ndc(P.threshold, [x + 0.05, y, z]), cl = ndc(P.sigil, [x + 0.05, y, z]), cb = [[h, h], [-h, -h]].map(([a, b]) => ndc(P.sigil, [x + 0.05, y + b, z + a]));
+    assert.ok(th[2] > 20 && Math.abs(th[0]) < 0.3 && Math.abs(th[1]) < 0.5, 'the end wall (sigil) is down the axis from threshold ' + th);
+    assert.ok(cb.every(([a, b, q]) => q > 0 && Math.abs(a) < 0.95 && Math.abs(b) < 0.95) && los(P.sigil.position, [x + 0.05, y, z]), 'the sigil close-up frames the whole glyph box, unoccluded');
+    console.log(`     sigil close-up: glyph ${(2 * Math.atan(h / cl[2]) * 57.3).toFixed(0)} deg across, ${(cl[2]).toFixed(1)} m away`);
+    assert.ok(2 * Math.atan(h / cl[2]) * 57.3 >= 15, 'the close-up glyph is large enough to judge');
   });
 };

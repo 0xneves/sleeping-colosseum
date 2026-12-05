@@ -105,7 +105,7 @@ export function entry(seed) {
     P(CYL, CARVE, 0.05, 0, [c, ys, m], 0, [rv + 0.02, 0, h]); // the vault (a full cylinder, so the wall box and the vault overlap: no zero-thickness skin at the springline)
     i == 8 && P(BOX, CARVE, 0.05, 0, [c, f + 0.85, m + s * (rv + 0.35)], 0, [U(0.5, 0.8), 0.85, 0.6]); // a side niche
     r() < 0.92 && P(ARCH, ADD, 0.05, 0, [c, ys, m], 1, [rv + U(0.4, 0.6), rv, l / 2], 0.25); // voussoir ring
-    for (let n = 0; n < 2; n++) p - X > 2 && r() < 0.75 && P(BOX, ADD, 0.05, 0, [u(0.4), f + U(-0.1, 0.1) - 0.1, m + J(0.7)], 0, [U(0.3, 0.55), 0.1, U(0.35, 0.6)]); // floor slabs: sunk, raised or missing
+    for (let n = 0; n < 2; n++) p - X > 2 && r() < 0.75 && P(BOX, ADD, 0.05, 0, [u(0.4), f + U(-0.16, 0.16) - 0.1, m + J(0.7)], 0, [U(0.3, 0.55), 0.1, U(0.35, 0.6)]); // floor slabs: sunk, raised or missing
     p -= l;
   }
   P(BOX, CARVE, 0.05, 0, [-44.6, 6.55, 0], 0, [11.3, 3.35, 3.4]); // sky above the thin roof (y > 3.2)

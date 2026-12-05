@@ -56,12 +56,12 @@ export function makeDecor(P, count, dens, seed = 7, S = SECTORS[0]) { // S: the 
   };
   const ring = (d0, d1) => { const a = U(0, 6.28), d = U(d0, d1); return [B[0] + mcos(a) * d, B[2] + msin(a) * d * 0.8]; };
   const tries = (n, f) => { for (let i = 0; n && i < 900; i++) n -= f(); };
-  tries(H ? 160 : 40, () => add(...ring(0, H ? 4.6 : 2.4), 0.15 + 1.5 * r() ** 3)); // collapse cone: many small, few large (the entry corridor: a short one)
+  tries(H ? 160 : 28, () => add(...ring(0, H ? 4.6 : 2.4), 0.15 + 1.5 * r() ** 3)); // collapse cone: many small, few large (the entry corridor: a short one)
   H && tries(9, () => { // fallen megaliths (about half in the cone, the rest beside the nave lane and in the aisles), every other one with a leaner
     const s = U(1.1, 2.6), c = r() < 0.45 ? ring(2.5, 5) : [U(-17, 17), (r() < 0.5 ? -1 : 1) * (r() < 0.6 ? U(2, 4.8) : U(7.5, 10.5))];
     return add(...c, s) && (r() < 0.5 && add(c[0] + s * 0.65, c[1] + s * 0.4, s * 0.7, { t: 0.5 }), 1);
   });
-  tries(H ? 200 : 70, () => { // scree where rock meets the floor, plus a few strays
+  tries(H ? 200 : 36, () => { // scree where rock meets the floor, plus a few strays
     const x = Cx + U(-Sx, Sx), z = Cz + U(-Sz, Sz), s = 0.15 + 0.75 * r() ** 2;
     return (r() < 0.25 || [0, 1, 2, 3, 4].some((i) => dens(x + mcos(i * 1.26) * 0.8, 0.5, z + msin(i * 1.26) * 0.8) > 0)) && add(x, z, s);
   });

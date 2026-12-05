@@ -31,12 +31,13 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
   ],
 }), sec([-109, 0, 40], [112, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule); lift = ambient floor of the area (cinema-night rule: form reads in the darkest corner), rv = ceiling scan of the hanging growth [x0, x1, z0, z1, min ceiling y, sites, vines per site, vine scale, ceiling scan top, rim radius]
-  spawn: [-55.5, -0.75, 0.3, 0], share: 0.2, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-57, -33, -2, 2, 2.2, 6, 5, 1.6, 4.2, 0.7],
+  spawn: [-55.5, -0.75, 0.3, 0], share: 0.12, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-57, -33, -2, 2, 2.2, 6, 5, 1.6, 4.2, 0.7],
   core: [[0, 0, 0], [110, 48, 52]],
   poses: [
-    { name: 'corridor', position: [-42.3, 1.3, 0.2], yaw: Math.PI, pitch: 0.1, fov: 0.78 },
-    { name: 'threshold', position: [-40.5, 1.48, 0.2], yaw: 0, pitch: 0.06, fov: 0.85 },
-    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: Math.PI, pitch: 0.08, fov: 0.85 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
+    { name: 'corridor', position: [-42, 1.3, 0.2], yaw: Math.PI, pitch: 0.04, fov: 0.85 },
+    { name: 'threshold', position: [-33.7, 1.5, 0.3], yaw: Math.PI, pitch: 0.02, fov: 0.8 },
+    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 3.06, pitch: 0.06, fov: 0.66 },
+    { name: 'sigil', position: [-53.55, 0.8, 0.35], yaw: 3.3, pitch: -0.09, fov: 0.45 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
 })];
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
