@@ -211,5 +211,6 @@ await t('timing (informational)', () => {
   console.log(`     world ${WORLD_DIMS.join('x')} synthetic: field build ${tw.toFixed(0)} ms, surface nets ${tws.toFixed(0)} ms (${wm.vcount} v, ${wm.idx.length / 3} t)`);
 });
 await (await import('./tools.test.mjs')).default(t);
+await (await import('./decor.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

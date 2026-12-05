@@ -10,23 +10,22 @@ const MC = [0.75, 0.88, 1.2]; // pale blue-silver key (neutral readable light, r
 const AMB = [0.09, 0.12, 0.19, 0.008]; // lifted cool hemisphere ambient + fog density
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
-export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall) {
+export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall, dec) {
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
-  const pipe = device.createRenderPipeline({
-    layout: 'auto',
-    vertex: { module: mod, entryPoint: 'vs', buffers: [] },
-    fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
-    primitive: { cullMode: 'back', frontFace: 'ccw' },
-    multisample: { count: 4 },
-    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-  });
+  const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } };
+  const pipe = device.createRenderPipeline({ ...base, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] } });
+  const pi = device.createRenderPipeline({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format }] } });
   const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.STORAGE, mesh.idx);
   const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: await bakeNoise(device) }, { binding: 3, resource: smp }, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
+  const tex = await bakeNoise(device);
+  const ce = [ub, pb, tex, smp].map((b, binding) => ({ binding, resource: binding > 1 ? b : { buffer: b } })); // bindings shared by both passes
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [...ce, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
+  const ibuf = mkBuf(device, dec.inst.byteLength, GPUBufferUsage.STORAGE, dec.inst), gbuf = mkBuf(device, dec.geo.byteLength, GPUBufferUsage.STORAGE, dec.geo);
+  const bgi = device.createBindGroup({ layout: pi.getBindGroupLayout(0), entries: [...ce, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] });
   const U = new Float32Array(36);
   U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...FOG], 20);
   let z0 = 0; while (z0 < hall.count && hall.prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
@@ -61,6 +60,8 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     let k = 0;
     for (const c of mesh.cells)
       if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
+    pass.setPipeline(pi); pass.setBindGroup(0, bgi); // instanced blocks: one draw per shape; a shadow pass re-issues these with its own uniform buffer
+    for (const [n, f, c, i] of dec.draws) c && pass.draw(n, c, f, i);
     pass.end();
     device.queue.submit([enc.finish()]);
     return k;

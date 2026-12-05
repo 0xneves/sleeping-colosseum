@@ -4,6 +4,7 @@ import { testHall } from './layout.js';
 import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 import { getPose, POSES } from './poses.js';
+import { makeDecor, gridDens } from './decor.js';
 import { makeRenderer, flyCam } from './render.js';
 
 /* global DEV */
@@ -46,7 +47,7 @@ async function main() {
     document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
     document.title = s;
   }
-  const draw = await makeRenderer(g, canvas, mesh, vb, hall);
+  const draw = await makeRenderer(g, canvas, mesh, vb, hall, makeDecor(hall.prims, hall.count, gridDens(D, S1_DIMS, S1_ORIGIN, VOX)));
   const cam = flyCam(canvas);
   const qs = new URLSearchParams(location.search), qc = qs.get('cam');
   cam.set(getPose(qs.get('pose')));
