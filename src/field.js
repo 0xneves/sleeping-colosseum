@@ -78,13 +78,13 @@ export function evalDensityCPU(P, count, x, y, z, brute = false) {
   if (Math.abs(d) < 1.5) { const n = fb(x, y, z); let q = Math.min(Math.max(zn, 0), 1); q = q * q * (3 - 2 * q); d = f(d + n * (0.012 + 1.2 * q) + q * 1.4 * (vn(x * 0.6 + 7, y * 0.6 + 7, z * 0.6 + 7) - 0.5)); }
   return d;
 }
-// Material tag: lowest index among the geometry records whose surface lies within 6 cm of the nearest one. Twin of the id the GPU `proj` entry writes into the vertex's 4th normal byte.
+// Material tag: HIGHEST index among the geometry records whose surface lies within 2 mm of the nearest one (ties = coincident faces, where the latest record owns the surface; a wider band let a carve box or an arch slab whose face crosses the inside of a column steal its tag). Twin of the id the GPU `proj` entry writes into the vertex's 4th normal byte.
 export function primAt(P, count, x, y, z) {
   x = f(x); y = f(y); z = f(z);
   let bd = 1e9;
   const dd = [];
   for (let i = 0; i < count; i++) if (P[i * STRIDE] !== 5) { dd[i] = Math.abs(f(sd(P, i * STRIDE, x, y, z))); bd = Math.min(bd, dd[i]); }
-  for (let i = 0; i < count; i++) if (dd[i] <= bd + 0.06) return i; // lowest index inside a 6 cm band: stable ids across blend seams
+  for (let i = count - 1; i >= 0; i--) if (dd[i] <= bd + 0.002) return i;
   return 0;
 }
 // CPU twin of the GPU `proj` entry: 3 Newton steps onto the zero set, then the unit normal toward air.

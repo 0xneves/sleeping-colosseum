@@ -164,6 +164,18 @@ await t('material tag: primAt names the primitive whose surface it is on', () =>
   }
   assert.equal(primAt(P, hall.count, 12, 0, -2), primAt(P, hall.count, 12, 0, -2), 'deterministic');
 });
+await t('material tag: a carve box whose face crosses a column shaft does not steal the drum tag (ties go to the latest record)', () => {
+  const P = hall.prims;
+  let n = 0;
+  for (let i = 0; i < hall.count; i++) {
+    const o = i * STRIDE;
+    if (P[o] !== CYL || P[o + 3] !== 1 || P[o + 1] !== 0 || P[o + 6] < 5 || P[o + 6] > 7 || Math.abs(P[o + 4]) > 20 || P[o + 10] < 0.6 || P[o + 10] > 0.7) continue;
+    const r = P[o + 8], dz = 0.65, x = P[o + 4] + Math.sqrt(r * r - dz * dz), z = P[o + 6] - dz; // on the shaft, on the arcade-opening box face z = 5.35
+    assert.equal(primAt(P, hall.count, x, P[o + 5], z), i, 'drum ' + i);
+    n++;
+  }
+  assert.ok(n >= 7, 'checked ' + n + ' drums');
+});
 await t('material tag: projectCPU carries the id of the projected point', () => {
   const r = projectCPU(hall.prims, hall.count, [10, 0.1, -2]);
   assert.equal(r.id, primAt(hall.prims, hall.count, ...r.p));

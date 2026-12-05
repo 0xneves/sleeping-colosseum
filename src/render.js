@@ -16,17 +16,17 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const pipe = device.createRenderPipeline({
     layout: 'auto',
-    vertex: { module: mod, entryPoint: 'vs', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm8x4' }, { shaderLocation: 2, offset: 12, format: 'uint8x4' }] }] },
+    vertex: { module: mod, entryPoint: 'vs', buffers: [] },
     fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
     primitive: { cullMode: 'back', frontFace: 'ccw' },
     multisample: { count: 4 },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
   });
-  const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.INDEX, mesh.idx);
+  const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.STORAGE, mesh.idx);
   const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: await bakeNoise(device) }, { binding: 3, resource: smp }] });
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: await bakeNoise(device) }, { binding: 3, resource: smp }, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
   const U = new Float32Array(36);
   U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...FOG], 20);
   let z0 = 0; while (z0 < hall.count && hall.prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
@@ -57,10 +57,10 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
       colorAttachments: [{ view: msaa.createView(), resolveTarget: ctx.getCurrentTexture().createView(), clearValue: FOG, loadOp: 'clear', storeOp: 'discard' }],
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
-    pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.setVertexBuffer(0, vb); pass.setIndexBuffer(ib, 'uint32');
+    pass.setPipeline(pipe); pass.setBindGroup(0, bg); 
     let k = 0;
     for (const c of mesh.cells)
-      if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.drawIndexed(c.count, 1, c.first); k++; }
+      if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
     pass.end();
     device.queue.submit([enc.finish()]);
     return k;
