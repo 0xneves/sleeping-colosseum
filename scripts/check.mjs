@@ -191,5 +191,6 @@ await (await import('./shard.test.mjs')).default(t);
 await (await import('./gen.test.mjs')).default(t);
 await (await import('./rooms.test.mjs')).default(t);
 await (await import('./stream.test.mjs')).default(t);
+await (await import('./boot.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);
