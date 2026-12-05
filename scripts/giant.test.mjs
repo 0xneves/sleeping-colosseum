@@ -49,6 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
+const REF = { mesh: '178618/96696/b196030c', seek: ['65eccefd', 'b7da3cba', '0478f19d', 'd291b4b9', 'b452d29f', '4a2493b5', '629e1778', '5da0be7d', 'cff4728d'], walk: ['c717fba8', '0edb529c'] }; // recorded from the code at b79eaa7 (before the byte squeeze)
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -309,7 +310,7 @@ export default async (t) => {
   });
   await t('giantgfx.fitShadow: a still giant gives the identical matrix (re-render only when it moves), and a step of the walk shifts it by whole texels', () => {
     const a = new Float32Array(16), b = new Float32Array(16); g.seek(40, 86.5, FA, -6.3); gx.fitShadow(a); gx.fitShadow(b); assert.deepEqual(a, b);
-    g.step(DT, 86.5, FA, -6.3); const t0 = gx.fitShadow(b), d = Math.abs(a[12] - b[12]) * 25; assert.ok(d >= 0 || t0 > 0); g.reset();
+    g.step(DT, 86.5, FA, -6.3); const t0 = gx.fitShadow(b), sz = 2 / Math.hypot(a[0], a[4], a[8]), k = (a[12] - b[12]) * sz / 2 / t0; assert.equal(a[0], b[0]); assert.ok(Math.abs(k - Math.round(k)) < 0.02, 'the origin moved by ' + k + ' texels'); g.reset();
   });
   await t('giantgfx.tremor: exactly zero without footfalls, bounded, decays inside 1.5 s, falls with distance, deterministic, tiny (< 4 cm, < 0.5 deg)', () => {
     const o = new Float64Array(3); g.reset(); gx.tremor(o, 5, 100, 0); assert.deepEqual([...o], [0, 0, 0]);
@@ -328,5 +329,26 @@ export default async (t) => {
     const want = Math.atan2(0 - s[2], 119.5 - s[0]); assert.ok(Math.abs(s[3] - want) < 1e-9 && Math.abs(s[3]) < 0.5, 'yaw ' + s[3]);
     g.reset(); g.step(DT, s[0], s[1], s[2]); assert.equal(ST[I.MODE], 0, 'standing at the spawn does not wake it');
     const near = g.near(s[0], s[2]); assert.ok(near > 20 && near < 30, 'the nearest mass is ' + near + ' m away'); g.reset();
+  });
+
+  // ---- frozen reference hashes (FNV-1a over the raw bytes): pin today's mesh, poses, events, state slots and collision results, so a byte squeeze can prove it changed nothing
+  const fnv = (h, a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619) >>> 0; } return h; };
+  const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 26, 27, 28, 29, 30, 34, 35, 36, 37, 38, 39, 43]; // every ST slot the exported I names (and the page reads: T, MODE, OX, OZ, HTOP)
+  const hx8 = (h) => h.toString(16).padStart(8, '0'), slots = () => Float64Array.from(SLOTS, (k) => ST[k]);
+  const pose = (h) => { h = fnv(h, X); h = fnv(h, EV); return fnv(h, slots()); };
+  await t('reference: genMesh output (vertices + indices) is bit-identical to the recorded hash', () => {
+    const m = gx.genMesh(); const h = fnv(fnv(2166136261, m.vb), m.ib);
+    assert.equal(m.vb.length + '/' + m.ib.length + '/' + hx8(h), REF.mesh); g.reset();
+  });
+  await t('reference: X, EV and the page-read ST slots after seek(T, 86.5, 5.8, -6.3) are bit-identical to the recorded hashes', () => {
+    const out = [];
+    for (const T of [0, 3, 6, 9, 12.5, 15.22, 20.2, 30, 49.6]) { g.seek(T, 86.5, FA, -6.3); out.push(hx8(pose(2166136261))); }
+    g.reset(); assert.deepEqual(out, REF.seek);
+  });
+  await t('reference: a run with a moving walker (X, EV, slots every 30th frame, then collide results on a grid) is bit-identical to the recorded hash', () => {
+    let h = 2166136261; run(SCEN, 100, (tt, k) => { if (k % 30 == 0) h = pose(h); });
+    const hb = hx8(h); h = pose(2166136261); const p = new Float64Array(3);
+    for (let x = 80; x < 124; x += 2.7) for (let z = -14; z < 14; z += 2.3) { p[0] = x; p[1] = FA; p[2] = z; const r = g.collide(p, REG); h = fnv(h, p); h = fnv(h, new Float64Array([r])); }
+    g.reset(); assert.deepEqual([hb, hx8(h)], REF.walk);
   });
 };
