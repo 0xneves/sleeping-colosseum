@@ -83,3 +83,6 @@ export const step = (fw, rt, yaw, jump, sprint, dt) => {
   const d = P[1] + EYE - P[11];
   P[11] += Math.abs(d) > 1 ? d : d * Math.min(1, dt * 14);
 };
+// Camera helpers: exponential low-pass step (frame-rate independent) and the head-bob target amplitude (0 airborne, fades in with speed).
+export const lp = (s, t, dt, tau) => s + (t - s) * (1 - Math.exp(-dt / tau));
+export const bobT = () => P[6] * Math.min(1, P[10] / 2);

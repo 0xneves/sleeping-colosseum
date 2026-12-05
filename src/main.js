@@ -7,7 +7,9 @@ import { getPose, POSES } from './poses.js';
 import { makeDecor, gridDens } from './decor.js';
 import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
-import { makeRenderer, flyCam } from './render.js';
+import { makeRenderer } from './render.js';
+import { sdfInit, stamp } from './sdf.js';
+import { P, step, spawn, lp, bobT } from './player.js';
 
 /* global DEV */
 async function main() {
@@ -53,22 +55,49 @@ async function main() {
   const fl = makeFlora(dn, op, dec.inst);
   bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
   const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D);
-  const cam = flyCam(canvas);
-  const qs = new URLSearchParams(location.search), qc = qs.get('cam');
-  cam.set(getPose(qs.get('pose')));
-  if (qc) { const a = qc.split(',').map(Number); cam.set({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  addEventListener('keydown', (e) => { const i = +e.key; if (i >= 1 && i <= POSES.length) cam.set(getPose(i)); });
+  // Collision: D is read-only to everything above; now it becomes the walker's field and the larger rubble blocks are stamped into it (axis-aligned rounded boxes; scree, pebbles and plants stay walk-through).
+  sdfInit(D, S1_DIMS, S1_ORIGIN, VOX);
+  for (let i = 0; i < dec.inst.length; i += 12) {
+    const n = dec.inst.subarray(i, i + 12), h = 0.28 * Math.max(n[4], n[6]);
+    if (n[5] >= 0.6) stamp(n[0], n[1], n[2], h, 0.3 * n[5], h, 0.08);
+  }
+  // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
+  const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
+  let fly = dbgc, keys = {}, ba = 0, dip = 0;
+  const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
+  const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
+  const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; look(o.yaw, o.pitch); };
+  if (dbgc) {
+    place(getPose(qs.get('pose')));
+    if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
+  } else look(spawn[3], 0);
+  const clr = () => (keys = {});
+  const lock = () => canvas.requestPointerLock(); // the menu slice: call lock() to (re)take the mouse
+  canvas.onclick = lock;
+  addEventListener('keydown', (e) => {
+    keys[e.code] = 1;
+    if (/^(Sp|Ar)/.test(e.code)) e.preventDefault();
+    if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
+  });
+  addEventListener('keyup', (e) => (keys[e.code] = 0));
+  addEventListener('blur', clr);
+  document.addEventListener('pointerlockchange', () => document.pointerLockElement || clr());
+  addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== canvas) return;
+    L[0] += e.movementX * 0.0025;
+    L[3] = Math.max(-1.5, Math.min(1.5, L[3] - e.movementY * 0.0025));
+  });
   // DEV only (tools/shots.mjs --bench): n back-to-back frames after a warm-up, each awaited on the GPU queue, so it does not depend on rAF; returns {mean, worst} ms.
   if (DEV) window.__bench = async (n = 60, warm = 10) => {
-    paused = 1;
+    busy = 1;
     const one = async () => { const t = performance.now(); draw(cam); await g.device.queue.onSubmittedWorkDone(); return performance.now() - t; };
     for (let i = 0; i < warm; i++) await one();
     let sum = 0, worst = 0;
     for (let i = 0; i < n; i++) { const d = await one(); sum += d; worst = Math.max(worst, d); }
-    paused = 0;
+    busy = 0;
     return { mean: sum / n, worst };
   };
-  const iv = []; let ready = 0, paused = 0;
+  const iv = []; let ready = 0, busy = 0, paused = 0; // paused: the menu slice owns it (true = simulation frozen, rendering continues)
   const resize = () => {
     const r = devicePixelRatio || 1;
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
@@ -78,8 +107,21 @@ async function main() {
   resize();
   let last = performance.now(), last0 = last;
   const frame = (now) => {
-    cam.step(Math.min((now - last) / 1000, 0.1)); last = now;
-    const k = paused ? 0 : draw(cam);
+    const dt = Math.min((now - last) / 1000, 0.1); last = now;
+    if (!paused) {
+      for (const i of [0, 3]) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);
+      cam.yaw = L[2]; cam.pitch = L[5];
+      const k = (...c) => +c.some((x) => keys[x]), fw = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), rt = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+      if (fly) {
+        if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p = [cam.p[0] + (cy * fw - sy * rt) * s, cam.p[1] + (k('KeyE') - k('KeyQ')) * s, cam.p[2] + (sy * fw + cy * rt) * s]; }
+      } else {
+        step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt);
+        ba = lp(ba, bobT(), dt, 0.12);
+        dip = Math.max(lp(dip, 0, dt, 0.15), Math.min(0.12, P[8] * 0.012));
+        const v = ba * 0.015 * Math.sin(P[7] * 9), l = ba * 0.008 * Math.sin(P[7] * 4.5);
+        cam.p = [P[0] - sy * l, P[11] + v - dip, P[2] + cy * l];
+      }
+    }
     iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
     window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;
     if (++ready >= 4) window.__ready = true;

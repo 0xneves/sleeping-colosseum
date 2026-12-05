@@ -137,23 +137,3 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   draw.light = { shadow: smt, view: smv, sampler: cmp, matrix: lm, uniform: ub, hdr: () => hdr }; // for V2-b: shafts march `shadow` with `matrix`; scene colour in hdr() (alpha = distance)
   return draw;
 }
-
-// Debug fly camera: click = pointer lock (or drag), WASD + Q/E, Shift = fast.
-export function flyCam(canvas, p = [-10, 1.7, 0]) {
-  const cam = { p, yaw: 0, pitch: 0 }, keys = {};
-  addEventListener('keydown', (e) => (keys[e.code] = 1));
-  addEventListener('keyup', (e) => (keys[e.code] = 0));
-  canvas.onclick = () => canvas.requestPointerLock && canvas.requestPointerLock();
-  addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas && !(e.buttons & 1)) return;
-    cam.yaw += e.movementX * 0.0025;
-    cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - e.movementY * 0.0025));
-  });
-  cam.set = (o) => { cam.p = [...o.position]; cam.yaw = o.yaw; cam.pitch = o.pitch; cam.fov = o.fov; };
-  cam.step = (dt) => {
-    const s = dt * (keys.ShiftLeft ? 12 : 4), k = (c) => (keys[c] ? 1 : 0), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
-    const fw = k('KeyW') - k('KeyS'), rt = k('KeyD') - k('KeyA');
-    cam.p = [cam.p[0] + (cy * fw - sy * rt) * s, cam.p[1] + (k('KeyE') - k('KeyQ')) * s, cam.p[2] + (sy * fw + cy * rt) * s];
-  };
-  return cam;
-}

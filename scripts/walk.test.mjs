@@ -5,7 +5,7 @@ import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
 import { BOUNDS } from '../src/light.js';
 import { rng } from '../src/util.js';
 import { sdfInit, sdf, grad, stamp } from '../src/sdf.js';
-import { P, step, respawn, spawn, EYE } from '../src/player.js';
+import { P, step, respawn, spawn, EYE, lp, bobT } from '../src/player.js';
 
 // Synthetic field: f(x,y,z) = density (> 0 rock) on a 16 x 12 x 8 m box, origin 0 (outside the grid is solid).
 const synth = (f, dims = [64, 48, 32], org = [0, 0, 0]) => {
@@ -77,8 +77,8 @@ export default async (t) => {
     run(0.8, walk(Math.PI));
     assert.ok(x - P[0] > 1.2 && Math.hypot(P[3], P[5]) > 2, 'walks straight out of the corner');
   });
-  const climb = (x0, yaw, sprint) => {
-    put(x0, 0.05, 0.3); run(0.4, idle); let air = 0, maxAir = 0, m = 9;
+  const climb = (x0, yaw, sprint, z = 0.3) => {
+    put(x0, 0.05, z); run(0.4, idle); let air = 0, maxAir = 0, m = 9;
     run(8, walk(yaw, sprint), () => { m = Math.min(m, clear()); air = P[6] ? 0 : air + 1 / 60; maxAir = Math.max(maxAir, air); });
     return [maxAir, m];
   };
@@ -94,6 +94,25 @@ export default async (t) => {
       assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5, 'down at the floor ' + P[1] + ' x ' + P[0]);
       assert.ok(mx < 0.05, 'down: no hopping, air ' + mx);
     }
+  });
+  await t('walk: dais steps across the width (z -3.5, 2, 4.2): up and down, snapped, no hopping', () => {
+    real();
+    for (const z of [-3.5, 2, 4.2]) {
+      const [a, m] = climb(12.5, 0, 0, z);
+      assert.ok(P[1] > 2.0 && P[1] < 2.2 && P[6] === 1, `z ${z}: on the platform ${P[1]}`);
+      assert.ok(a < 0.05 && m > -0.03, `z ${z}: up: air ${a} clearance ${m}`);
+      put(22.2, 2.15, z); run(0.4, idle);
+      let air = 0, mx = 0;
+      run(3.7, walk(Math.PI), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
+      assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5 && mx < 0.05, `z ${z}: down ${P[1]} x ${P[0]} air ${mx}`);
+    }
+  });
+  await t('camera helpers: bob target is 0 airborne, low-pass converges and is dt-independent', () => {
+    real(); put(-12, 0.05, 0); run(0.5, idle); run(1, walk(0));
+    assert.ok(P[6] === 1 && bobT() > 0.9);
+    P[6] = 0; assert.equal(bobT(), 0);
+    const f = (dt) => { let s = 0; for (let i = 0; i < 1 / dt; i++) s = lp(s, 1, dt, 0.02); return s; };
+    assert.ok(f(1 / 60) > 0.999 && Math.abs(f(1 / 60) - f(1 / 144)) < 1e-9 && Math.abs(lp(0, 1, 0.02, 0.02) - (1 - Math.exp(-1))) < 1e-12);
   });
   await t('walk: cannot climb a steep ramp or a wall, does climb a gentle one', () => {
     for (const [deg, up] of [[60, 0], [85, 0], [40, 1]]) {
