@@ -2,12 +2,20 @@
 // ARENA_MATRIX=1 prints the full pass matrices (slow, wider phase sets); the default run asserts the chosen configuration (ARENA in src/quality.js) and the tripwires around it.
 import assert from 'node:assert/strict';
 import { evalGridCPU, evalDensityCPU, projectCPU } from '../src/field.js';
-import { collide, sdf } from '../src/sdf.js';
+import { collide, sdf, sdfInit } from '../src/sdf.js';
 import { surfaceNets } from '../src/mesh.js';
 import { P, step, respawn } from '../src/player.js';
 import { rng } from '../src/util.js';
-import { ARENA, VOX, sec } from '../src/quality.js';
-import { collideAll } from './map.test.mjs';
+import { ARENA, VOX, sec, SECTORS, OPEN_STEP } from '../src/quality.js';
+import { collideAll, twoSectors } from './map.test.mjs';
+const S1_ORIGIN_X = -30.13;
+import { world, sectorPrims, area, RING, MAXP, STRIDE } from '../src/layout.js';
+import { BOUNDS, MOON } from '../src/light.js';
+import { spawn } from '../src/player.js';
+import { DENS_WGSL } from '../src/shaders.js';
+import { gridDens } from '../src/decor.js';
+import { bakeOpen } from '../src/light.js';
+import { readFileSync } from 'node:fs';
 
 const NOD = { draws: [] }, rec = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k, axis, ...c, aux, ...s, aux2];
 const X0 = -20, rd = (a) => a * Math.PI / 180;
@@ -282,6 +290,210 @@ export default async (t) => {
     assert.ok(gap.l > now.l, 'a late coarse core is worse: ' + JSON.stringify(gap));
     assert.equal(fix.l, 0, 'overlap by one coarse cell: ' + JSON.stringify(fix));
     if (WIDE) console.log('     seam leaks: now ' + JSON.stringify(now) + ' late ' + JSON.stringify(gap) + ' overlap ' + JSON.stringify(fix));
+  });
+  // ---- M2 B1b: undercroft U (sector 3) and arena A (sector 2) on the real sector table
+  const AR = area(1), W = world(1);
+  AR.L = AR.L.map((r) => Array.from(new Float32Array(r)));
+  const SS = twoSectors(), F = Math.fround, E = 45 / 35, CX = 108, FA = 5.8, FU = 1.5;
+  const ZS = AR.L.find((r) => r[0] === 0 && r[1] === 1 && r[8] === F(0.3) && r[10] === F(1.3))[6]; // the ramp's centre line
+  const G = (L) => ({ prims: new Float32Array(L.flat()), count: L.length });
+  const drop = (G0, f) => { const L = []; for (let i = 0; i < G0.count; i++) { const r = Array.from(G0.prims.subarray(i * STRIDE, i * STRIDE + STRIDE)); if (!f(r)) L.push(r); } return G(L); };
+  const mkRock = (G0) => { const S = SECTORS.map((s) => ({ s, p: sectorPrims(G0, s) })); return (x, y, z) => S.some(({ s, p }) => x >= s.box[0][0] && x <= s.box[1][0] && y >= s.box[0][1] && y <= s.box[1][1] && z >= s.box[0][2] && z <= s.box[1][2] && evalDensityCPU(p.prims, p.count, x, y, z) > 0); };
+  const mkLit = (rock) => (x, y, z) => { for (let u = 0.3; ; u += 0.2) { const q = [x + MOON[0] * u, y + MOON[1] * u, z + MOON[2] * u]; if (q[0] > BOUNDS[1][0] || q[1] > BOUNDS[1][1] || q[2] > BOUNDS[1][2] || q[2] < BOUNDS[0][2]) return true; if (rock(...q)) return false; } };
+  const rock = mkRock(W), lit = mkLit(rock);
+  const gr = AR.L.filter((r) => r[0] === 0 && r[1] === 1 && r[8] === F(2.5)), XS = 41; // the grate: 3 slots x 2 boxes
+  const Pw = (x, z) => ((x - CX) ** 2 + (z * E) ** 2) ** 0.5;
+  await t('area: sector table: A (0.5 m, 190x40x162) before U (0.25 m, 146x34x96); both on the lattice; U shares 3 sample columns with the hall; prim lists <= 255 for all four; zones trail', () => {
+    assert.equal(SECTORS.length, 4);
+    assert.deepEqual([SECTORS[2].vox, SECTORS[2].dims, SECTORS[3].vox, SECTORS[3].dims], [0.5, [190, 40, 162], 0.25, [146, 34, 96]]);
+    assert.ok(Math.abs(SECTORS[3].origin[0] - (S1_ORIGIN_X + 229 * VOX)) < 1e-9 && SECTORS[3].origin[0] + 3 * VOX >= 27.87 - 1e-9, 'U starts on the hall\'s last 3 columns');
+    const n = SS.map((q) => q.pr.count);
+    console.log('     prims per sector: hall ' + n[0] + ', E ' + n[1] + ', A ' + n[2] + ', U ' + n[3]);
+    n.forEach((c) => assert.ok(c <= MAXP));
+    assert.deepEqual(SECTORS[2].core, [[1, 0, 0], [190, 40, 162]]); assert.deepEqual(SECTORS[3].core, [[2, 0, 0], [143, 34, 96]]);
+    for (const { pr } of SS) { let z = 0; while (z < pr.count && pr.prims[z * STRIDE] !== 5) z++; for (let i = z; i < pr.count; i++) assert.equal(pr.prims[i * STRIDE], 5); }
+  });
+  await t('area: sector memory sum (density f32 + collision copy + r16f per sample, light bake at OPEN_STEP) <= 60 MB', () => {
+    let b = 0;
+    for (const s of SECTORS) { const n = s.dims[0] * s.dims[1] * s.dims[2]; b += n * 10 + s.dims.map((d) => d * s.vox / OPEN_STEP).reduce((a, c) => a * c, 1) * 4; }
+    console.log('     sector memory ' + (b / 1e6).toFixed(1) + ' MB');
+    assert.ok(b <= 60e6 && b > 20e6, 'memory ' + b);
+  });
+  await t('area: RING twin: the WGSL ring block and the CPU twin use the same constants; STAIR (t 4) is bit-identical to the old code path', () => {
+    const num = (x) => new Set((x.replace(/[A-Za-z_]\w*/g, ' ').match(/\d*\.\d+|\d+\.?/g) || []).map(parseFloat).filter((v) => !Number.isInteger(v) || v >= 6));
+    const w = DENS_WGSL.slice(DENS_WGSL.indexOf('if t==6u{'), DENS_WGSL.indexOf('let m0')) + DENS_WGSL.slice(DENS_WGSL.indexOf('fn jt'), DENS_WGSL.indexOf('fn sd'));
+    const src = readFileSync(new URL('../src/field.js', import.meta.url), 'utf8'), a = src.indexOf('if (t === 6) { const w'), c = src.indexOf('m0 = Math.min'), j = src.indexOf('const jt'), twin = src.slice(a, src.indexOf('\n', a)) + src.slice(j, c);
+    const A = [...num(w)].sort(), B = [...num(twin)].sort();
+    assert.deepEqual(A, B, 'WGSL ' + A + ' twin ' + B);
+    assert.ok(A.length >= 6);
+  });
+  // walkable columns on a 1 m grid (capsule free, standing on rock): floors[i * nz + k] = heights, shared by the route planner and the flood fill
+  const X0 = -64, Z0 = -41, nx = 222, nz = 83, H3 = [0.3, 0.9, 1.5], free = (x, y, z) => H3.every((h) => sdf(x, y + h, z) - 0.3 >= 0);
+  const floorsAt = (x, z) => {
+    const out = []; let prev = false;
+    for (let y = 22; y >= -2.2; y -= 0.25) { const f = free(x, y, z); if (prev && !f) { let lo = y, hi = y + 0.25; for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2; if (free(x, m, z)) hi = m; else lo = m; } if (sdf(x, hi - 0.15, z) < 0.3) out.push(hi); } prev = f; }
+    return out;
+  };
+  let COL; const cols = () => { collideAll(); if (!COL) { COL = []; for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) COL.push(floorsAt(X0 + i, Z0 + k)); } return COL; };
+  const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const node = (x, y, z) => { const i = Math.round(x - X0), k = Math.round(z - Z0), f = COL[i * nz + k].findIndex((h) => Math.abs(h - y) < 0.6); return f < 0 ? null : [i, k, f]; };
+  const bfs = (a, b) => { // node a -> node b (or the whole component when b is null): [reached nodes, waypoints]
+    const key = (n) => (n[0] * nz + n[1]) * 16 + n[2], prev = new Map([[key(a), null]]), q = [a];
+    for (let h = 0; h < q.length; h++) {
+      const [i, k, f] = q[h]; if (b && i === b[0] && k === b[1] && f === b[2]) break;
+      const y = COL[i * nz + k][f];
+      for (const [di, dk] of NB) { const A = i + di, B = k + dk; if (A < 0 || B < 0 || A >= nx || B >= nz) continue; COL[A * nz + B].forEach((y2, f2) => { const n = [A, B, f2]; if (!prev.has(key(n)) && Math.abs(y2 - y) <= 0.75) { prev.set(key(n), [i, k, f]); q.push(n); } }); }
+    }
+    const out = []; let c = b && prev.has(key(b)) ? b : null; while (c) { out.push([X0 + c[0], Z0 + c[1]]); c = prev.get(key(c)); }
+    return [q, out.reverse()];
+  };
+  await t('area: walker route spawn -> corridor -> hall -> undercroft -> ramp -> vomitorium -> arena floor -> up the tiers to the top -> down, and the whole way back; path >= 1.6 m wide and ceiling >= 2.2 m everywhere', () => {
+    cols(); respawn();
+    let mc = 1e9, mw = 1e9, steps = 0, where;
+    const span = (yaw) => { let s = 0; for (const d of [1, -1]) { let u = 0; while (u < 3 && sdf(P[0] - Math.sin(yaw) * d * u, P[1] + 0.9, P[2] + Math.cos(yaw) * d * u) > 0.02) u += 0.05; s += u; } return s; };
+    const ceil = () => { let u = 0.5; while (u < 6 && sdf(P[0], P[1] + u, P[2]) > 0.02) u += 0.05; return u; };
+    const go = (x, z, secs = 30) => {
+      for (let i = 0; i < secs * 60; i++) {
+        const yaw = Math.atan2(z - P[2], x - P[0]); step(1, 0, yaw, 0, 0, 1 / 60);
+        if (++steps % 6 == 0) { const c = ceil(); if (c < mc) { mc = c; where = [P[0], P[1], P[2]].map((v) => v.toFixed(2)); } mw = Math.min(mw, span(yaw)); }
+        assert.ok(P[1] > -2.2, 'respawn / fell at ' + [P[0], P[1], P[2]].map((v) => v.toFixed(1)));
+        if (Math.hypot(x - P[0], z - P[2]) < 0.3) return;
+      }
+      assert.fail('stuck going to ' + [x, z] + ' at ' + [P[0], P[1], P[2]].map((v) => v.toFixed(2)));
+    };
+    const via = (x, y, z) => { const a = node(P[0], P[1], P[2]), b = node(x, y, z); assert.ok(a && b, 'columns at ' + [x, y, z]); const w = bfs(a, b)[1]; assert.ok(w.length > 1, 'a path to ' + [x, y, z]); w.forEach(([wx, wz], i) => (i % 2 || i == w.length - 1) && go(wx, wz)); };
+    const th = 135 * Math.PI / 180, rad = (r) => [CX + r * Math.cos(th), r * Math.sin(th) / E], zr = Math.round(ZS);
+    const key = [[26, 2.1, 0], [34, FU, 0], [40, FU, 0], [40, FU, zr], [52, FU, zr], [60, 3.1, zr], [66, 5.3, zr], [96, FA, zr]], f0 = rad(23.5); // along the vaults' centre lines
+    for (const k of key) via(...k);
+    via(Math.round(f0[0]), FA, Math.round(f0[1]));
+    assert.ok(Math.abs(P[1] - FA) < 0.1, 'on the arena floor ' + P[1]);
+    for (let r = 24; r <= 42.2; r += 1) go(...rad(r), 12);
+    const top = P[1]; assert.ok(top > 11 && Pw(P[0], P[2]) > 41, 'top tier ' + top);
+    for (let r = 41; r >= 24; r -= 1) go(...rad(r), 12);
+    assert.ok(Math.abs(P[1] - FA) < 0.15, 'back on the floor ' + P[1]);
+    for (const k of [...key].reverse()) via(...k);
+    via(...[Math.round(spawn[0]), spawn[1], Math.round(spawn[2])]); go(spawn[0], spawn[2], 20);
+    console.log(`     route: ${steps} frames, top tier y ${top.toFixed(2)}, min ceiling ${mc.toFixed(2)} m at ${where}, min path width ${mw.toFixed(2)} m`);
+    assert.ok(mc >= 2.2, 'ceiling clearance ' + mc); assert.ok(mw >= 1.6, 'path width ' + mw);
+  });
+  await t('area: flood fill over 1 m walkable columns (capsule free, step <= 0.75: 2 risers of the 1 m grid) from the spawn reaches the corridor, hall, undercroft, ramp, arena floor, every tier and the top; the light court above the undercroft is sealed off', () => {
+    cols();
+    const [q] = bfs(node(spawn[0], spawn[1], spawn[2]), null), reach = q.map(([i, k, f]) => [X0 + i, COL[i * nz + k][f], Z0 + k]), n = reach.length, top = Math.max(...reach.map((p) => p[1]));
+    const inBox = (s, p) => [0, 1, 2].every((a) => p[a] >= s.box[0][a] && p[a] <= s.box[1][a]), cnt = SECTORS.map((s) => reach.filter((p) => inBox(s, p)).length);
+    console.log(`     reachable columns ${n}, per sector (hall, E, A, U) ${cnt}, highest floor ${top.toFixed(2)}`);
+    assert.ok(cnt[0] > 600 && cnt[1] > 20 && cnt[2] > 2000 && cnt[3] > 80, 'every sector is reached: ' + cnt);
+    assert.ok(top > 11, 'the top tier is reached');
+    const has = (x, y, z, d = 1.01) => reach.some((p) => Math.abs(p[0] - x) < d && Math.abs(p[1] - y) < 0.3 && Math.abs(p[2] - z) < d);
+    assert.ok(reach.some((p) => p[0] === -50), 'corridor'); assert.ok(has(0, 0, 0), 'hall'); assert.ok(has(26, 2.1, 0), 'apse'); assert.ok(has(36, FU, 0), 'undercroft'); assert.ok(has(60, 3.1, Math.round(ZS), 1.5), 'ramp'); assert.ok(has(100, FA, 0), 'arena floor');
+    assert.ok(!reach.some((p) => p[0] > 34 && p[0] < 60 && Math.abs(p[2]) < 9 && Math.abs(p[1] - FA) < 0.3), 'the light court is not walkable from the map');
+    for (let m = 0; m < 18; m++) assert.ok(reach.some((p) => Math.abs(Pw(p[0], p[2]) - (25.5 + m * 1.011)) < 0.55 && p[1] > FA + 0.38 * m * 0.8 && p[1] < FA + 0.38 * (m + 1) * 1.2 + 0.1), 'tier ' + m + ' is reached');
+  });
+  await t('area: seam continuity at the new portals: hall <-> U (apse doorway, 0.25 m both) and U <-> A (ramp, 0.25 m <-> 0.5 m): the walker field jumps < 0.12 m across 0.01 m (interior < 0.02) in 1500 random points of each portal window, and across the grid planes', () => {
+    collideAll();
+    const r = rng(77), fl = (x) => FU + 0.358 * Math.max(0, x - 55.5), jump = (p, dx) => Math.abs(sdf(p[0] + dx, p[1], p[2]) - sdf(...p));
+    const doorway = [], ramp = [];
+    for (let i = 0; i < 1500; i++) doorway.push([26.9 + r() * 1.1, 2.3 + r() * 4.2, -3.5 + r() * 7]);
+    for (let i = 0; i < 1500; i++) { const x = 61.5 + r() * 2.2; ramp.push([x, fl(x) + 0.4 + r() * 1.4, ZS - 0.9 + r() * 1.8]); }
+    let md = 0, mr = 0, b0 = 0, b1 = 0;
+    for (let i = 0; i < 1500; i++) { b0 = Math.max(b0, jump([30.5 + r() * 1.1, 2.0 + r() * 3.5, -3.5 + r() * 7], 0.01)); const x = 57 + r() * 2.5; b1 = Math.max(b1, jump([x, fl(x) + 0.4 + r() * 1.4, ZS - 0.9 + r() * 1.8], 0.01)); }
+    let pd, pr; for (const p of doorway) { const j = jump(p, 0.01); if (j > md) md = j, pd = p; } for (const p of ramp) { const j = jump(p, 0.01); if (j > mr) mr = j, pr = p; }
+    if (globalThis.__dbg) console.log('argmax', pd, pr);
+    console.log(`     max jump across 0.01 m: doorway ${md.toFixed(4)} (interior of the same room ${b0.toFixed(4)}), ramp ${mr.toFixed(4)} (interior of the ramp ${b1.toFixed(4)})`);
+    assert.ok(md < 0.12 && mr < 0.12 && b0 < 0.02 && b1 < 0.02, 'doorway ' + md + ' ramp ' + mr); // a repaired field is a ~metric distance (jump 0.01 per 0.01 m, measured in the room / ramp interior); at a portal the two grids' independently repaired samples meet in one cell (the hall's eikonal repair cannot see the wall beyond its edge): up to ~10 cm per cm (the spike's 0.12 m bound)
+    const plane = (x, pts) => pts.reduce((m, p) => Math.max(m, Math.abs(sdf(x - 1e-6, p[1], p[2]) - sdf(x + 1e-6, p[1], p[2]))), 0), p0 = plane(SECTORS[3].origin[0] + 2 * VOX, doorway.map((p) => [0, p[1], p[2]])), p1 = Math.max(...[61.87, 62.37, 62.87, 63.37].map((x) => plane(x, ramp.slice(0, 300))));
+    console.log(`     across the grid planes: hall|U ${p0.toFixed(4)} (same resolution), A|U ${p1.toFixed(4)} (0.5 m | 0.25 m: the coarse cell interpolates, the fine one does not)`);
+    assert.ok(p0 < 0.01 && p1 < 0.15, 'across the grid planes ' + [p0, p1]);
+  });
+  await t('area: seam mesh: U (0.25 m, core one coarse cell past the cut) + A (0.5 m): no ray from inside the ramp tunnel leaks through the cut strip (6 positions x 300 directions); the complementary-cores control is printed (it does not leak at this phase)', () => {
+    const r = rng(5), [, , A, U] = SS, zr = ZS, lo = [59, 2, zr - 3], hi = [66, 9, zr + 3];
+    const tris = (m) => { const f = new Float32Array(m.vbuf), out = []; for (let n = 0; n < m.idx.length; n += 3) { const v = [0, 1, 2].map((e) => [f[m.idx[n + e] * 4], f[m.idx[n + e] * 4 + 1], f[m.idx[n + e] * 4 + 2]]); if (v.some((p) => p.every((c, a) => c > lo[a] && c < hi[a]))) out.push(v); } return out; };
+    const dirs = []; while (dirs.length < 300) { const d = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1], l = Math.hypot(...d); if (l > 0.2 && l < 1 && Math.abs(d[0] / l) < 0.8) dirs.push(d.map((v) => v / l)); }
+    const leaks = (T) => { let n = 0, seen = 0; for (const x of [61.9, 62.2, 62.5, 62.8, 63.1, 63.4]) for (const d of dirs) { const o = [x, FU + 0.358 * (x - 55.5) + 1.1, zr]; let tt = 0.05; while (tt < 6 && !rock(o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt)) tt += 0.05; const hx = o[0] + d[0] * tt; if (tt >= 6 || hx < 61.9 || hx > 63.3) continue; seen++; let h = 1e9; for (const [a, b, c] of T) h = Math.min(h, rt(o, d, a, b, c)); n += h > tt + 0.4; } return [n, seen]; }; // a leak: the ray reaches the true wall inside the seam strip x 61.9 .. 63.3 and no triangle stops it within 0.4 m of it
+    const mA = surfaceNets(A.D, A.sec.dims, A.sec.origin, A.sec.vox, 8, A.sec.core), mU = surfaceNets(U.D, U.sec.dims, U.sec.origin, U.sec.vox, 8, U.sec.core), mC = surfaceNets(U.D, U.sec.dims, U.sec.origin, U.sec.vox, 8, [[2, 0, 0], [141, 34, 96]]);
+    const ok = leaks([...tris(mA), ...tris(mU)]), cut = leaks([...tris(mA), ...tris(mC)]);
+    console.log(`     ramp seam leaks (rays that reach the true wall inside the strip): overlapping cores ${ok}, complementary cores ${cut}`);
+    assert.ok(ok[1] > 300 && ok[0] === 0); // the complementary control happens not to leak at this lattice phase (the spike measured 3% of rays leaking at other phases: that is why the overlap stays)
+  });
+  await t('area: decor runs on the new sectors without crashing and places no real piece (the scatter boxes are empty); flora is skipped for them (share 0: makeFlora anchors fireflies on the hall pool and throws in a sector without it, main.js guards)', () => {
+    for (const i of [2, 3]) {
+      const { sec, D, dec } = SS[i], dn = gridDens(D, sec.dims, sec.origin, sec.vox), op = bakeOpen(dn, sec.origin, sec.dims.map((d) => d * sec.vox), OPEN_STEP);
+      let fin = 0; for (let k = 0; k < dec.inst.length; k += 12) fin += [0, 1, 2].every((a) => Number.isFinite(dec.inst[k + a])); // decor still emits a fixed set of NaN-placed pieces per sector (discovery: decor.js owns it); none lands anywhere finite
+      assert.equal(fin, 0, 'decor sector ' + i); assert.equal(sec.share, 0);
+      assert.equal(op.length, sec.dims.map((d) => Math.round(d * sec.vox / OPEN_STEP)).reduce((a, c) => a * c, 1) * 4, 'light bake sized from the sector\'s own voxel size');
+    }
+    assert.ok(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').includes('sec.share ? makeFlora('), 'main.js skips flora where share is 0');
+  });
+  await t('area: the grate is too narrow to fall through (0.56 m slots < the 0.6 m capsule): a walker crossing the light court over the slots stays on the slab', () => {
+    collideAll(); respawn(); P[0] = 36; P[1] = FA + 0.05; P[2] = 5; P[11] = P[1] + 1.7;
+    for (const [x, z] of [[36, 3.4], [47, 0.6], [47, -0.3], [47, 1.5], [36, -3]]) for (let i = 0; i < 600 && Math.hypot(x - P[0], z - P[2]) > 0.3; i++) { step(1, 0, Math.atan2(z - P[2], x - P[0]), 0, 0, 1 / 60); assert.ok(P[1] > FA - 0.2, 'fell through at ' + [P[0], P[1], P[2]]); }
+    assert.ok(Math.abs(P[1] - FA) < 0.1);
+    respawn();
+  });
+  await t('area: respawn: standing anywhere in the arena (floor, every tier, top tier, wall top, the walkable rim) is inside BOUNDS and never respawns; falling out (below, east, above) respawns at the vomitorium mouth, a free standing spot', () => {
+    collideAll();
+    const inb = (p) => [0, 1, 2].every((a) => p[a] >= BOUNDS[0][a] && p[a] <= BOUNDS[1][a]);
+    const pts = [];
+    for (let a = 0; a < 360; a += 15) for (let r = 5; r <= 44.5; r += 3.5) { const x = CX + r * Math.cos(a * Math.PI / 180), z = r * Math.sin(a * Math.PI / 180) / E; for (let y = 19; y > 5; y -= 0.1) if (sdf(x, y - 0.05, z) < 0.1 && sdf(x, y + 0.9, z) > 0.4) { pts.push([x, y, z]); break; } }
+    assert.ok(pts.length > 100 && pts.some((p) => p[1] > 11) && pts.some((p) => p[1] < FA + 0.1) && pts.some((p) => Pw(p[0], p[2]) > 43.2 && p[1] > 15), 'floor, top tier and wall top sampled: ' + pts.length);
+    for (const p of pts) { respawn(); [P[0], P[1], P[2]] = p; P[11] = p[1] + 1.7; assert.ok(inb(p)); step(0, 0, 0, 0, 0, 0.05); assert.ok(inb([P[0], P[1], P[2]]) && Math.hypot(P[0] - p[0], P[2] - p[2]) < 0.5, 'respawned at ' + p); }
+    const rs = SECTORS[2].rs, air = new Float32Array(240 * 70 * 200).fill(-1);
+    for (const out of [[CX, BOUNDS[0][1] - 0.5, 0], [BOUNDS[1][0] + 0.5, 8, 0], [CX, BOUNDS[1][1] + 0.5, 0], [90, 7, BOUNDS[0][2] - 0.5]]) { sdfInit(air, [240, 70, 200], [50, -6, -50], 0.5); respawn(); [P[0], P[1], P[2]] = out; P[11] = out[1] + 1.7; step(0, 0, 0, 0, 0, 0.02); assert.deepEqual([P[0], P[1], P[2]], rs, 'falling out of free space at ' + out); }
+    collideAll();
+    respawn(); [P[0], P[1], P[2]] = rs; assert.ok(sdf(P[0], P[1] + 0.9, P[2]) > 0.6 && sdf(P[0], P[1] - 0.2, P[2]) < 0.6 && inb(rs));
+    sdfInit(air, [240, 70, 200], [-10, -6, -50], 0.5); respawn(); [P[0], P[1], P[2]] = [10, -3.5, 0]; step(0, 0, 0, 0, 0, 0.02); assert.deepEqual([P[0], P[1], P[2]], spawn.slice(0, 3), 'the hall still respawns at the corridor spawn');
+    collideAll(); respawn();
+  });
+  await t('area: no two instances identical in any repeated run: 648 tier heights (18 x 36), 36 wall heights, windows, barrels, piers', () => {
+    const ring = AR.L.filter((r) => r[0] === RING), tier = ring.find((r) => r[11] === 18), wall = ring.find((r) => r[11] === 1);
+    assert.ok(tier && wall);
+    const top = (rec, rm, i, hi) => { const Gr = G([[0, 1, 0.05, 0, CX, FA + 10, 0, 0, 60, 30, 60, 0], rec]), a = (i + 0.5) * Math.PI / 18, x = CX + rm * Math.cos(a), z = rm * Math.sin(a) / E; let lo = FA + 0.02; assert.ok(evalDensityCPU(Gr.prims, 2, x, lo, z) > 0 && evalDensityCPU(Gr.prims, 2, x, hi, z) < 0, 'bracket ' + [rm, i, evalDensityCPU(Gr.prims, 2, x, lo, z), evalDensityCPU(Gr.prims, 2, x, hi, z)]); for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (evalDensityCPU(Gr.prims, 2, x, m, z) > 0) lo = m; else hi = m; } return lo; };
+    const H = new Set(), sunk = []; let dup = '';
+    for (let m = 0; m < 18; m++) for (let i = -18; i < 18; i++) { const h = top(tier, 25 + (m + 0.5) * (18.2 / 18), i, FA + 0.38 * (m + 1) * 1.15 + 0.1); if (H.has(h.toFixed(6))) dup += [m, i, h]; H.add(h.toFixed(6)); if (h < FA + 0.38 * (1 + 0.14 * Math.sin((i + 0.5) * Math.PI / 18 + 1.3)) * (m + 1) - 0.15) sunk.push([m, i]); }
+    assert.equal(H.size, 648, 'tier instances differ: ' + H.size + ' ' + dup);
+    const Wh = new Set(); let wsunk = 0;
+    for (let i = -18; i < 18; i++) { const h = top(wall, 44.1, i, FA + 12 * 1.15 + 1); Wh.add(h.toFixed(6)); wsunk += h < FA + 12 * 0.5; }
+    assert.equal(Wh.size, 36); assert.ok(wsunk >= 1 && wsunk <= 5, 'sunk wall bays ' + wsunk); assert.ok(sunk.length >= 15 && sunk.length <= 70, 'sunk tiers ' + sunk.length);
+    const lo = Math.min(...Wh), hi = Math.max(...Wh); assert.ok(Math.max(...[...Wh].filter((v) => v > FA + 9 )) - Math.min(...[...Wh].filter((v) => v > FA + 9)) > 1.5, 'rim heights vary around the ring: ' + lo + ' ' + hi);
+    const key = (r, idx) => idx.map((k) => r[k].toFixed(4)).join();
+    const win = AR.L.filter((r) => r[0] === 3 && r[1] === 1 && r[2] === F(0.3) && r[4] > 60 && r[5] > FA + 6), bar = AR.L.filter((r) => r[0] === 1 && r[1] === 1 && r[3] !== 1 && r[4] > 25 && r[5] < 4.5);
+    assert.ok(win.length >= 25 && win.length <= 36, 'windows ' + win.length); assert.equal(new Set(win.map((r) => key(r, [4, 5, 6, 8, 9]))).size, win.length);
+    assert.equal(bar.length, 7); assert.equal(new Set(bar.map((r) => key(r, [4, 5, 6, 8, 10]))).size, 7, 'barrels differ');
+    const xb = bar.filter((r) => r[3] === 0).map((r) => [r[6], r[8]]).sort((a, b) => a[0] - b[0]), zb = bar.filter((r) => r[3] === 2).map((r) => [r[4], r[8]]).sort((a, b) => a[0] - b[0]);
+    const gx = zb.slice(1).map((b, i) => b[0] - zb[i][0] - b[1] - zb[i][1]), gz = xb.slice(1).map((b, i) => b[0] - xb[i][0] - b[1] - xb[i][1]);
+    const cells = new Set(gx.flatMap((a) => gz.map((b) => a.toFixed(3) + '/' + b.toFixed(3))));
+    assert.ok(new Set(gx.map((v) => v.toFixed(3))).size === gx.length && new Set(gz.map((v) => v.toFixed(3))).size === gz.length && cells.size === gx.length * gz.length, 'pier cells: ' + gx + ' | ' + gz);
+    assert.ok(Math.min(...gx, ...gz) > 1.8 && Math.max(...gx, ...gz) < 3.2, 'fat piers ' + gx + ' ' + gz);
+    console.log(`     ${H.size} tiers, ${sunk.length} sunk; wall ${Wh.size} wedges (${wsunk} sunk, tops ${lo.toFixed(2)} .. ${hi.toFixed(2)}); ${win.length} windows; 7 barrels; ${cells.size} pier cells`);
+  });
+  await t('area: honest moon, undercroft: the grate lights floor blades the moon really reaches (segment free in every sector until it leaves BOUNDS); without the grate nothing in U is lit; the blades land west of the slots on the puddles', () => {
+    const floor = [], U = (x, z) => !rock(x, FU + 0.1, z) && !rock(x, FU + 0.9, z) && !rock(x, FU + 1.8, z);
+    let nl = 0, nt = 0, x0 = 1e9, x1 = -1e9;
+    for (let x = 29; x < 62; x += 0.25) for (let z = -9; z < 9; z += 0.25) if (U(x, z)) { nt++; if (lit(x, FU + 0.1, z)) { nl++; floor.push([x, z]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); } }
+    const area0 = nl / 16;
+    console.log(`     undercroft floor lit ${area0.toFixed(2)} m2 of ${(nt / 16).toFixed(0)} (x ${x0} .. ${x1})`);
+    assert.ok(area0 >= 2.5 && area0 <= 12, 'lit ' + area0); assert.ok(x0 >= 32 && x1 <= XS - 3, 'the blades land west of the slots');
+    const dark = mkLit(mkRock(drop(W, (r) => gr.some((g) => g.every((v, k) => Object.is(v, r[k])))))); let nd = 0;
+    for (let x = 29; x < 62; x += 0.25) for (let z = -9; z < 9; z += 0.25) if (U(x, z) && dark(x, FU + 0.1, z)) nd++;
+    assert.equal(drop(W, (r) => gr.some((g) => g.every((v, k) => Object.is(v, r[k])))).count, W.count - 6);
+    assert.ok(nd / 16 < 0.3, 'without the grate the undercroft stays dark: ' + nd / 16);
+    assert.ok(lit(XS, FA + 0.05, 0.9) && lit(XS - 2.2, FA + 0.05, 0.9), 'the slots are open to the moon at the slab top');
+    const pud = AR.L.filter((r) => r[0] === 3 && r[1] === 1 && r[2] === F(0.3) && Math.abs(r[5] - FU) < 1e-6 && r[9] < 0.4);
+    assert.equal(pud.length, 2); assert.ok(pud.some((r) => floor.some(([x, z]) => Math.hypot((x - r[4]) / r[8], (z - r[6]) / r[10]) < 1)), 'a puddle lies in a blade');
+    const hallLit = mkLit(mkRock(W)), hallOnly = mkLit(mkRock(drop(W, (r) => r[4] > 28 && r[0] !== 5))); let diff = 0;
+    for (let x = -22; x <= 22; x += 2) for (let z = -5; z <= 5; z += 1) if (!rock(x, 0.1, z)) diff += hallLit(x, 0.1, z) !== hallOnly(x, 0.1, z);
+    assert.equal(diff, 0, 'the new sectors change no hall light');
+  });
+  await t('area: honest moon, arena: the floor is lit (the east wall shades only the east tiers), the west bank faces the moon; the great collapse pours light onto the east bank (ablation: without it that bank is in shadow); the vomitorium mouth is lit', () => {
+    const surf = (R, x, z) => { for (let y = 21; y > FA - 0.5; y -= 0.1) if (R(x, y, z)) return y; return null; };
+    const share = (L, R, box) => { let n = 0, tot = 0; for (let x = box[0]; x < box[1]; x += 0.5) for (let z = box[2]; z < box[3]; z += 0.5) { const y = surf(R, x, z); if (y === null) continue; tot++; n += L(x, y + 0.08, z); } return [n / 4, tot / 4]; };
+    let nf = 0, tf = 0, sh = [1e9, -1e9];
+    for (let x = 84; x < 133; x += 1) for (let z = -19; z < 19; z += 1) if (Pw(x, z) < 24.5 && !rock(x, FA + 0.1, z)) { tf++; if (lit(x, FA + 0.1, z)) nf++; else { sh[0] = Math.min(sh[0], x); sh[1] = Math.max(sh[1], x); } }
+    const west = share(lit, rock, [66, 84, -14, 14]), east = share(lit, rock, [140, 151, 0.5, 9]);
+    const noCol = mkRock(drop(W, (r) => r[0] === 3 && r[1] === 1 && r[2] === F(1) && r[4] > 140)), eastNo = share(mkLit(noCol), noCol, [140, 151, 0.5, 9]);
+    console.log(`     arena floor lit ${(nf / tf * 100).toFixed(1)}% (shadow x ${sh[0]} .. ${sh[1]}); west bank ${west[0].toFixed(0)}/${west[1].toFixed(0)} m2 lit; east bank behind the collapse ${east[0].toFixed(0)}/${east[1].toFixed(0)} m2 lit, without the collapse ${eastNo[0].toFixed(0)}`);
+    assert.ok(nf / tf > 0.9); assert.ok(west[0] / west[1] > 0.7, 'west bank lit ' + west);
+    assert.ok(east[0] >= 12 && east[0] > 3 * Math.max(eastNo[0], 1), 'the collapse lights the east bank: ' + east + ' vs ' + eastNo);
+    assert.ok(lit(80, FA + 0.1, ZS) || lit(82, FA + 0.1, ZS) || lit(84, FA + 0.1, ZS), 'the moon spills into the vomitorium mouth');
   });
   collideAll(); // leave the walker field as the other suites expect it
 };

@@ -125,13 +125,13 @@ export function entry(seed) {
 export function area(seed) {
   const r = rng(seed * 17 + 3), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], Z = [], P = (...a) => L.push(R(...a));
   const B = (c, s, k = 0.05, o = CARVE) => P(BOX, o, k, 0, c, 0, s), O = (c, s, k = 0.3, o = CARVE) => P(ELL, o, k, 0, c, 0, s);
-  const FU = 1.5, FA = 5.8, CX = 108, E = 45 / 35, ZS = -6.3 + J(0.2), XS = 41;
+  const FU = 1.5, FA = 5.8, CX = 108, E = 45 / 35, ZS = -6.3, XS = 41;
   const bar = (a, c, l0, l1) => {
     const w = U(1.8, 2.05), sp = U(1.05, 1.3), m = (l0 + l1) / 2, h = (l1 - l0) / 2, at = (y) => a ? [c, y, m] : [m, y, c];
     B(at(FU + sp / 2), a ? [w, sp / 2, h] : [h, sp / 2, w]);
     P(CYL, CARVE, 0.05, a, at(FU + sp), 1, [w, 0, h]);
   };
-  for (const [a, c, l0, l1] of [[0, ZS, 38.2, 55.6], [0, 0, 28.9, 49.5], [0, 6.1, 33.4, 52.4], [2, 34.2, -2.3, 8.5], [2, 40.3, -8.7, 8.5], [2, 46.8, -8.7, 2.4], [2, 53, -8.8, -3.4]]) bar(a, c == ZS ? c : c + J(0.2), l0 + (l0 > 29) * J(0.3), l1 + (c != ZS) * J(0.4));
+  for (const [a, c, l0, l1] of [[0, ZS, 38.2, 55.6], [0, 0, 28.9, 49.5], [0, 6.1, 33.4, 52.4], [2, 34.2, -2.3, 8.5], [2, 40.3, -8.7, 8.5], [2, 46.8, -8.7, 2.4], [2, 53, -8.8, -3.4]]) bar(a, c + J(0.2), l0 + (l0 > 29) * J(0.3), l1 + (c != ZS) * J(0.4));
   O([43.5, FU + 1.55, 3], [1.8, 1.55, 1.5]); // the missing pier
   O([40.4, FU + 2.9, 6.1], [2.4, 1, 2.4]); // a bay fallen in (its rubble below)
   for (let i = 0; i < 3; i++) B([XS - 1.6, 4.4, i * 0.9 - 0.4], [2.5, 0.8, 0.5]), B([XS, 5.75, i * 0.9 - 0.3], [2.5, 0.65, 0.28]); // the grate: three slanted slots (0.56 m wide: too narrow to fall through)
@@ -141,7 +141,7 @@ export function area(seed) {
   B([53, FU + 1.8, -3.8], [2.3, 1.8, 0.45], 0.05, ADD); // a side arm walled up
   O([40.4, FU + 0.05, 6.1], [1.8, 0.8, 1.6], 0.5, ADD);
   O([41.7, FU, 5.2], [1, 0.6, 1], 0.5, ADD);
-  B([47.25, 7.5, 0], [13.75, 1.7, 9.5]); // the light court: open air over the slab, x 33.5 .. 61
+  B([45.25, 7.5, 0], [11.75, 1.7, 9.5]); // the light court: open air over the slab, x 33.5 .. 57 (the ramp's roof reaches the slab at x 60)
   B([111.25, 14.4, 0], [46.25, 8.6, 41]); // open air over the arena floor and the plain around the wall, out to the sector's edge (no rim to shade it); the west wall is built into the rock (x < 65)
   P(RING, ADD, 0.1, 34.1, [CX, FA, 0], 0.38, [9.1, E, 9], 18); // the tiers: r 25 .. 43.2
   P(RING, ADD, 0.1, 44.1, [CX, FA, 0], 12, [0.9, E, 9], 1); // the outer wall: r 43.2 .. 45

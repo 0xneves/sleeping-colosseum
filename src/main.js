@@ -46,7 +46,7 @@ async function main() {
       }
     }
     const dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox);
-    const op = bakeOpen(dn, origin, size, OPEN_STEP), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
+    const op = bakeOpen(dn, origin, size, OPEN_STEP), fl = sec.share ? makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec) : { inst: [], geo: [], draws: [], fg: [] }; // areas without growth yet (U, A: share 0) skip the hall-anchored scatter
     bakeGlow(op, dn, origin, size, OPEN_STEP, fl.fg);
     secs.push({ sec, hall, mesh, vb, D, dec: { ...dec, op, fl } });
   }
