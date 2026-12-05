@@ -1,0 +1,274 @@
+// The stone giant (src/giant.js): pure animation core. Every case is deterministic (fixed 1/60 s steps, seeded rng); geometry checks are independent of the module's own boxes (rebuilt from the exported transforms + shape table).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PerformanceObserver } from 'node:perf_hooks';
+import * as g from '../src/giant.js';
+import { rng } from '../src/util.js';
+
+const { X, SH, ST, LIMB, IKA, EV, I } = g, DT = 1 / 60, NM = 17, FA = 5.8, E = 45 / 35, DEG = Math.PI / 180;
+const REG = new Float64Array([108, 0, 25, 25 / E]); // the flat floor ellipse (r < 25 in layout.js' r = hypot(x - 108, z * 45/35))
+const MOUTH = [84.4, FA, -6.3]; // arena respawn point rs
+const hold = (x, z) => () => [x, FA, z];
+// the long scenario: vomitory (dormant), step onto the floor, stand still (wake, rise, turn, walk, hold), walk away sideways (follow again), stand
+const SCEN = (t) => t < 6 ? [80 + t * 0.7, FA, -6.3] : t < 8 ? [84.2 + (t - 6) * 2.1, FA, -6.3] : t < 80 ? [88.4, FA, -6.3] : t < 90 ? [88.4 - (t - 80) * 0.6, FA, -6.3 + (t - 80) * 1.9] : [82.4, FA, 12.7];
+const TEND = 190;
+const run = (w, secs, f, ground) => {
+  g.setGround(ground || g.arenaGround); g.reset();
+  for (let k = 0, n = Math.round(secs / DT); k < n; k++) { const t = k * DT, p = w(t); g.step(DT, p[0], p[1], p[2]); f && f(t, k); }
+  g.setGround(g.arenaGround);
+};
+// oriented box i from the exported transform: centre, 3 unit axes (columns of the rotation), half extents
+const obb = (i) => {
+  const [x, y, z, w] = [X[i * 7 + 3], X[i * 7 + 4], X[i * 7 + 5], X[i * 7 + 6]];
+  return { c: [X[i * 7], X[i * 7 + 1], X[i * 7 + 2]], a: [[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)], [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)], [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]], h: [SH[i * 8], SH[i * 8 + 1], SH[i * 8 + 2]] };
+};
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const corners = (b) => { const o = []; for (let k = 0; k < 8; k++) { const s = [k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1]; o.push([0, 1, 2].map((d) => b.c[d] + b.a[0][d] * s[0] * b.h[0] + b.a[1][d] * s[1] * b.h[1] + b.a[2][d] * s[2] * b.h[2])); } return o; };
+// SAT penetration depth between two boxes (0 when separated): min overlap over the 15 axes
+const pen = (A, B) => {
+  const d = [B.c[0] - A.c[0], B.c[1] - A.c[1], B.c[2] - A.c[2]]; let m = 1e9;
+  const ax = [...A.a, ...B.a]; for (const p of A.a) for (const q of B.a) { const c = crs(p, q), l = Math.hypot(...c); if (l > 1e-6) ax.push([c[0] / l, c[1] / l, c[2] / l]); }
+  for (const u of ax) {
+    const ra = A.h[0] * Math.abs(dot(u, A.a[0])) + A.h[1] * Math.abs(dot(u, A.a[1])) + A.h[2] * Math.abs(dot(u, A.a[2])), rb = B.h[0] * Math.abs(dot(u, B.a[0])) + B.h[1] * Math.abs(dot(u, B.a[1])) + B.h[2] * Math.abs(dot(u, B.a[2]));
+    m = Math.min(m, ra + rb - Math.abs(dot(u, d)));
+    if (m <= 0) return 0;
+  }
+  return m;
+};
+const pdist = (b, p) => { // exact point-to-box distance (0 inside)
+  const d = [p[0] - b.c[0], p[1] - b.c[1], p[2] - b.c[2]]; let s = 0;
+  for (let k = 0; k < 3; k++) { const e = Math.max(0, Math.abs(dot(d, b.a[k])) - b.h[k]); s += e * e; }
+  return Math.sqrt(s);
+};
+const lattice = (b, n) => { const o = []; for (let i = 0; i <= n[0]; i++) for (let j = 0; j <= n[1]; j++) for (let k = 0; k <= n[2]; k++) { const s = [i / n[0] * 2 - 1, j / n[1] * 2 - 1, k / n[2] * 2 - 1]; o.push([0, 1, 2].map((d) => b.c[d] + b.a[0][d] * s[0] * b.h[0] + b.a[1][d] * s[1] * b.h[1] + b.a[2][d] * s[2] * b.h[2])); } return o; };
+const lowest = (i) => Math.min(...corners(obb(i)).map((c) => c[1]));
+// nearest horizontal distance walker -> giant, by a fine lattice over every box (independent of g.near)
+const nearest = (wx, wz) => { let m = 1e9; for (let i = 0; i < NM; i++) for (const p of lattice(obb(i), [8, 16, 8])) m = Math.min(m, Math.hypot(p[0] - wx, p[2] - wz)); return m; };
+const depth = (i, j) => { let a = i, b = j, n = 0; const P = (k) => SH[k * 8 + 7]; const path = (k) => { const o = []; for (; k >= 0; k = P(k)) o.push(k); return o; }; const A = path(i), B = path(j); for (let x = 0; x < A.length; x++) { const y = B.indexOf(A[x]); if (y >= 0) return x + y; } return 9; };
+const SPH = [0.3, 0.9, 1.5];
+const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
+const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
+
+export default async (t) => {
+  await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
+    g.reset();
+    assert.equal(X.length, NM * 7); assert.equal(SH.length, NM * 8);
+    for (let i = 0; i < NM; i++) {
+      const q = Math.hypot(X[i * 7 + 3], X[i * 7 + 4], X[i * 7 + 5], X[i * 7 + 6]); assert.ok(Math.abs(q - 1) < 1e-6, 'unit quaternion ' + i);
+      const p = SH[i * 8 + 7]; assert.ok(i == 0 ? p == -1 : p >= 0 && p < i, 'parent ' + i); assert.ok(SH[i * 8] > 0 && SH[i * 8 + 1] > 0 && SH[i * 8 + 2] > 0);
+    }
+    assert.ok(SH[8 * 8] > SH[5 * 8] + 0.4, 'right arm heavier'); assert.ok([...Array(NM).keys()].some((i) => SH[i * 8 + 6]), 'a broken corner');
+    assert.equal(new Set([...Array(NM).keys()].map((i) => SH[i * 8 + 5])).size, NM, 'distinct seeds');
+  });
+
+  await t('giant: wake trigger = on the flat floor (r < 24 of 25); the vomitory and the mouth point rs stay dormant; rise 10..14 s; dormant is low (<= 7 m)', () => {
+    const r = (p) => Math.hypot(p[0] - 108, p[2] * E);
+    assert.ok(r(MOUTH) > 24 && r(MOUTH) < 25, 'rs is just before the wake zone: r ' + r(MOUTH));
+    for (const w of [[70, FA, -6.3], [78, FA, -6.3], MOUTH, [83.9, FA, -6.3]]) {
+      g.reset(); for (let k = 0; k < 600; k++) g.step(DT, ...w);
+      assert.equal(ST[I.MODE], 0, 'dormant for ' + w); assert.equal(ST[I.P], 0);
+    }
+    g.reset(); let top = 0; for (let i = 0; i < NM; i++) top = Math.max(top, ...corners(obb(i)).map((c) => c[1] - FA)); assert.ok(top <= 7, 'dormant top ' + top.toFixed(2));
+    const lo = Math.min(...[...Array(NM).keys()].map((i) => lowest(i))); assert.ok(lo > FA - 0.05, 'dormant resting on the floor ' + (lo - FA));
+    g.reset(); g.step(DT, 83.9, FA, -6.3); assert.equal(ST[I.MODE], 0); g.step(DT, 87, FA, -6.3); assert.equal(ST[I.MODE], 1, 'wakes on the frame the walker is on the floor');
+    let t1 = -1; for (let k = 2; k < 60 * 20; k++) { g.step(DT, 87, FA, -6.3); if (t1 < 0 && ST[I.MODE] >= 2) t1 = k * DT; } const t0 = 2 * DT;
+    assert.ok(t1 - t0 >= 10 && t1 - t0 <= 14, 'rise ' + (t1 - t0).toFixed(2) + ' s');
+  });
+
+  await t('giant: the rise is staggered (shoulders lift, then the torso tilts, the head emerges last) and rise progress rises monotonically 0 -> 1', () => {
+    let tS = -1, tT = -1, tH = -1, last = 0; const y2 = (() => { g.reset(); return [X[2 * 7 + 1], X[1 * 7 + 1], X[4 * 7 + 1] - X[1 * 7 + 1]]; })();
+    run(hold(88, -6.3), 14, (tm) => {
+      assert.ok(ST[I.P] >= last); last = ST[I.P];
+      if (tS < 0 && X[2 * 7 + 1] > y2[0] + 1.2) tS = tm; if (tT < 0 && X[1 * 7 + 1] > y2[1] + 6) tT = tm; if (tH < 0 && X[4 * 7 + 1] - X[1 * 7 + 1] > y2[2] + 2.5) tH = tm;
+    });
+    assert.ok(tS > 0 && tS < tT && tT < tH, `order shoulders ${tS.toFixed(1)} < torso ${tT.toFixed(1)} < head ${tH.toFixed(1)}`); assert.equal(last, 1);
+  });
+
+  // one recording of the long scenario shared by the cases below
+  const R = { n: 0, drift: 0, swings: [], air: 0, under: 1e9, below: 1e9, ground: 0, headTop: [], pel: [], hy: 0, hp: 0, hv: 0, tr: 0, bad: 0, maxd: 0, mind: 1e9, ang: [1e9, 0], clamped: 0, nan: 1, cont: 1e9 };
+  const record = (ground) => {
+    const O = { drift: 0, swings: [], air: 0, below: 1e9, pel: [1e9, -1e9], head: [1e9, -1e9], hy: 0, hp: 0, hv: 0, tr: 0, fin: 1, ik: [1e9, 0, 1e9, 0, 0], tf: [], frames: 0, mode: new Set(), contacts: 0 };
+    const ref = [null, null, null, null], st = [-1, -1, -1, -1], prev = { hy: 0, h: Math.PI };
+    const gf = ground || g.arenaGround;
+    run(SCEN, TEND, (tm, k) => {
+      O.frames++; O.mode.add(ST[I.MODE]); if (!finite()) O.fin = 0;
+      let air = 0;
+      for (let i = 0; i < 4; i++) {
+        const sw = LIMB[i * 12 + 7], m = 7 + 3 * i, c = [X[m * 7], X[m * 7 + 1], X[m * 7 + 2]];
+        air += sw;
+        if (sw) { if (st[i] < 0) st[i] = tm; ref[i] = null; } else {
+          if (st[i] >= 0) { O.swings.push([i, st[i], tm]); st[i] = -1; }
+          if (!ref[i]) ref[i] = c; O.drift = Math.max(O.drift, Math.hypot(c[0] - ref[i][0], c[1] - ref[i][1], c[2] - ref[i][2]));
+        }
+        O.below = Math.min(O.below, lowest(m) - gf(c[0], c[2]));
+        O.ik[0] = Math.min(O.ik[0], IKA[i * 3 + 1]); O.ik[1] = Math.max(O.ik[1], IKA[i * 3 + 1]); O.clamped = (O.clamped || 0) + IKA[i * 3 + 2];
+        O.ik[4] = Math.max(O.ik[4], IKA[i * 3] / (i < 2 ? 25 : 11)); O.ik[2] = Math.min(O.ik[2], IKA[i * 3] / (i < 2 ? 25 : 11));
+        O.contacts = Math.max(O.contacts, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E));
+      }
+      O.air = Math.max(O.air, air);
+      if (ST[I.P] >= 1) { O.pel[0] = Math.min(O.pel[0], ST[I.PY] - FA); O.pel[1] = Math.max(O.pel[1], ST[I.PY] - FA); O.head[0] = Math.min(O.head[0], ST[I.HTOP] - FA); O.head[1] = Math.max(O.head[1], ST[I.HTOP] - FA); }
+      if (ST[I.MODE] >= 2) { O.hy = Math.max(O.hy, Math.abs(ST[I.HY])); O.hv = Math.max(O.hv, Math.abs(ST[I.HY] - prev.hy) / DT); O.tr = Math.max(O.tr, Math.abs(((ST[I.H] - prev.h + Math.PI * 3) % (2 * Math.PI)) - Math.PI) / DT); }
+      prev.hy = ST[I.HY]; prev.h = ST[I.H];
+    }, ground);
+    return O;
+  };
+  let base; const getBase = () => base || (base = record());
+
+  await t('giant a: planted hands and feet never drift (<= 5 cm world space, plant to lift, rise included) over dormant -> rise -> turn -> walk -> hold -> walk again', () => {
+    const O = getBase(); assert.ok(O.swings.length > 20, 'steps taken ' + O.swings.length); assert.ok(O.drift <= 0.05, 'drift ' + O.drift);
+    assert.ok(O.fin, 'finite');
+    assert.ok(O.mode.has(0) && O.mode.has(1) && O.mode.has(2) && O.mode.has(3) && O.mode.has(4), 'all modes visited ' + [...O.mode]);
+  });
+
+  await t('giant b: no hand or foot (lowest corner) ever below the ground it samples (2 cm), flat arena and a bumpy test ground', () => {
+    assert.ok(getBase().below >= -0.02, 'flat ' + getBase().below);
+    const bump = (x, z) => 5.8 + 0.7 * Math.sin(x * 0.35) * Math.cos(z * 0.3) + 0.002 * x;
+    const B = record(bump); assert.ok(B.below >= -0.02, 'bumpy ' + B.below); assert.ok(B.drift <= 0.05, 'bumpy drift ' + B.drift);
+    g.reset();
+  });
+
+  await t('giant c: IK always within reach and joint limits (raw distance <= chain length, never clamped, knee/elbow 30..160 deg, no NaN)', () => {
+    const O = getBase(); assert.ok(O.ik[4] <= 0.985, 'reach ratio ' + O.ik[4].toFixed(3)); assert.ok(O.ik[2] >= 0.2588 * 0.99, 'fold ratio ' + O.ik[2].toFixed(3));
+    assert.ok(O.ik[0] >= g.JLIM[0] - 1e-3 && O.ik[1] <= g.JLIM[1] + 1e-3, 'angles ' + O.ik.slice(0, 2)); assert.equal(O.clamped, 0, 'IK never had to clamp (would slide)'); assert.ok(O.fin);
+  });
+
+  await t('giant d: gait timing (cycle 6.4..8 s ~0.15 Hz, swing 1..1.55 s, one limb airborne at most) and body/head height bounds', () => {
+    const O = getBase(); console.log(`     giant gait: ${O.swings.length} swings, pelvis ${O.pel.map((v) => v.toFixed(2))}, head top ${O.head.map((v) => v.toFixed(2))} m above the floor, turn max ${(O.tr / DEG).toFixed(2)} deg/s, head max ${(O.hv / DEG).toFixed(1)} deg/s`);
+    assert.equal(O.air, 1, 'max airborne ' + O.air);
+    for (const [, a, b] of O.swings) assert.ok(b - a >= 1 && b - a <= 1.55, 'swing ' + (b - a).toFixed(2));
+    const per = []; for (let i = 0; i < 4; i++) { const s = O.swings.filter((x) => x[0] == i); for (let k = 1; k < s.length; k++) per.push(s[k][1] - s[k - 1][1]); }
+    per.sort((a, b) => a - b); assert.ok(per[0] >= 6.4, 'min period ' + per[0]); const med = per[per.length >> 1]; assert.ok(med >= 6.4 && med <= 8, 'median period ' + med);
+    assert.ok(O.pel[0] >= 7.2 && O.pel[1] <= 8.8, 'pelvis height ' + O.pel); assert.ok(O.head[0] >= 24 && O.head[1] <= 28, 'head top ' + O.head);
+    // the sag: a footfall dents the body by a visible but modest amount and it recovers
+    assert.ok(O.pel[1] - O.pel[0] >= 0.15 && O.pel[1] - O.pel[0] <= 0.9, 'sag range ' + (O.pel[1] - O.pel[0]));
+  });
+
+  await t('giant e: footfall events: world position, time and strength in a small ring; strength 0..1; one per plant', () => {
+    g.reset(); let seen = 0, last = -1; const ev = [];
+    run(SCEN, 70, () => { const n = ST[I.EVN]; if (n > seen) { for (let k = seen; k < n; k++) { const s = (k % 8) * 5; ev.push([EV[s], EV[s + 1], EV[s + 2], EV[s + 3], EV[s + 4]]); } seen = n; } });
+    assert.equal(EV.length, 40); assert.ok(ev.length >= 8, 'events ' + ev.length);
+    for (const e of ev) { assert.ok(e[4] > 0.4 && e[4] <= 1); assert.ok(Math.hypot(e[0] - 108, e[2] * E) <= 22.001, 'inside the floor'); assert.ok(Math.abs(e[1] - FA) < 1e-6); assert.ok(e[3] > last); last = e[3]; }
+  });
+
+  await t('giant f: head limits (yaw +-75, pitch -35..+15 deg, <= 22 deg/s) and body turn rate <= 6 deg/s', () => {
+    const O = getBase(); assert.ok(O.hy <= 75 * DEG + 1e-6, 'yaw ' + O.hy / DEG); assert.ok(O.hv <= 22 * DEG + 1e-6, 'head rate ' + O.hv / DEG); assert.ok(O.tr <= 6 * DEG * 1.001, 'turn rate ' + O.tr / DEG);
+    g.reset(); let hp = [1e9, -1e9]; run(hold(92, 10), 60, () => { if (ST[I.MODE] >= 2) hp = [Math.min(hp[0], ST[I.HP]), Math.max(hp[1], ST[I.HP])]; });
+    assert.ok(hp[0] >= -35 * DEG - 1e-9 && hp[1] <= 15 * DEG + 1e-9, 'pitch ' + hp);
+    // the head leads: it has turned before the body has moved noticeably
+    g.reset(); let headFirst = 0; run(hold(92, 10), 30, () => { if (ST[I.MODE] == 2 && Math.abs(ST[I.HY]) > 5 * DEG && Math.abs(ST[I.H] - Math.PI) < 1 * DEG) headFirst = 1; }); assert.ok(headFirst, 'head turns first');
+  });
+
+  await t('giant g: stops 10 m +- 1.5 from a stationary walker (never < 8 by its own motion), no limb plants within 3 m of the walker', () => {
+    for (const w of [[88.4, -6.3], [93, 10], [96, -12]]) {
+      let min = 1e9; const ev = []; let seen = 0;
+      run(hold(w[0], w[1]), 150, (tm, k) => {
+        if (k % 20 == 0 && ST[I.P] >= 1) min = Math.min(min, nearest(w[0], w[1]));
+        const n = ST[I.EVN]; for (; seen < n; seen++) ev.push([EV[(seen % 8) * 5], EV[(seen % 8) * 5 + 2]]);
+      });
+      const fin = nearest(w[0], w[1]); console.log(`     giant hold at walker ${w}: nearest ${fin.toFixed(2)} m, min over run ${min.toFixed(2)} m, giant at ${ST[I.OX].toFixed(1)}, ${ST[I.OZ].toFixed(1)} heading ${(ST[I.H] / DEG).toFixed(0)} deg`);
+      assert.ok(Math.abs(fin - 10) <= 1.5, w + ' final ' + fin.toFixed(2)); assert.ok(min >= 8, w + ' min ' + min.toFixed(2));
+      for (const e of ev) assert.ok(Math.hypot(e[0] - w[0], e[1] - w[1]) >= 3, 'plant too close');
+      assert.equal(ST[I.MODE], 4, 'holds');
+    }
+    // the walker closes in: the giant neither retreats nor attacks; a limb that would land within 3.7 m hovers instead of planting
+    const w = [88.4, -6.3], wk = [...w]; let bad = 0, seen = 0, frz = 0;
+    g.reset();
+    for (let k = 0; k < 60 * 220; k++) {
+      const tm = k * DT; if (tm > 100 && tm < 150) { const o = [ST[I.OX], ST[I.OZ]], d = Math.hypot(o[0] - wk[0], o[1] - wk[1]); if (d > 7) { wk[0] += (o[0] - wk[0]) / d * 0.9 * DT; wk[1] += (o[1] - wk[1]) / d * 0.9 * DT; } }
+      g.step(DT, wk[0], FA, wk[1]); frz += ST[I.FRZ]; const n = ST[I.EVN]; for (; seen < n; seen++) { const s = (seen % 8) * 5; if (Math.hypot(EV[s] - wk[0], EV[s + 2] - wk[1]) < 3) bad++; }
+    }
+    assert.ok(seen > 10 && Math.hypot(ST[I.OX] - 119.5, ST[I.OZ]) > 8, 'it advanced');
+    assert.equal(bad, 0, 'plants within 3 m of a walker who walks up to it');
+    g.reset();
+  });
+
+  await t('giant h: colliders push the capsule out of every mass (static poses + moving giant, 1000+ seeded steps), never below ground, never out of the floor region, unresolved is reported', () => {
+    const rd = rng(7); let n = 0, unres = 0;
+    const probe = (p, inReg) => {
+      const r = g.collide(p, REG); n++;
+      assert.ok(p[1] >= g.arenaGround(p[0], p[2]) - 1e-9, 'not below ground');
+      if (inReg) assert.ok(Math.hypot((p[0] - 108) / 25, (p[2]) / (25 / E)) <= 1 + 1e-9, 'inside the floor region');
+      if (r) unres++; else assert.ok(clear(p) >= -0.003, 'capsule outside every mass, clearance ' + clear(p));
+    };
+    for (const T of [0, 6, 12, 21, 25.5, 30]) {
+      g.seek(T, 88.4, FA, -6.3); // dormant, mid rise, rising, standing, strides
+      for (let k = 0; k < 250; k++) { const c = [108 + (rd() - 0.5) * 36, 0, (rd() - 0.5) * 30]; if (Math.hypot((c[0] - 108) / 24, c[2] / (24 / E)) > 1) continue; probe(new Float64Array([c[0], FA + (rd() < 0.2 ? rd() * 2 : 0), c[2]]), 1); }
+    }
+    const nStatic = n; g.reset(); let mv = 0, tgt = 0; const p = new Float64Array([95, FA, -4]);
+    for (let k = 0; k < 60 * 70; k++) { // the walker wanders, steering at a random contact / mass of the (moving) giant, so the collider really works
+      if (k % 150 == 0) tgt = Math.floor(rd() * 4);
+      const m = ST[I.P] >= 1 || k % 2 ? 7 + 3 * tgt : 1, mx = X[m * 7], mz = X[m * 7 + 2], d = Math.hypot(mx - p[0], mz - p[2]) || 1;
+      p[0] += (mx - p[0]) / d * 0.1 + (rd() - 0.5) * 0.1; p[2] += (mz - p[2]) / d * 0.1 + (rd() - 0.5) * 0.1;
+      if (Math.hypot((p[0] - 108) / 24, p[2] / (24 / E)) > 1) { p[0] = 100; p[2] = 0; }
+      const x0 = p[0], z0 = p[2]; probe(p, 1); mv += Math.hypot(p[0] - x0, p[2] - z0) > 0.01 ? 1 : 0;
+      g.step(DT, p[0], p[1], p[2]);
+    }
+    assert.ok(n - nStatic >= 1000 && nStatic >= 1000); assert.ok(unres <= n * 0.02, 'unresolved ' + unres + ' of ' + n); assert.ok(mv > 20, 'the collider actually moved the walker ' + mv + ' times');
+    // a walker boxed against the floor edge by a mass: must say so (unresolved) instead of leaving the capsule inside
+    g.seek(30, 88.4, FA, -6.3); const q = new Float64Array([ST[I.OX] + 1, FA, 0]);
+    const rr = g.collide(q, new Float64Array([q[0], 0, 1e-4, 1e-4])); assert.ok(rr == 1 || clear(q) >= -0.003, 'tiny region: unresolved is reported');
+    g.reset();
+  });
+
+  await t('giant i: parts bear on each other: parent/child boxes touch (gap <= 0.2 m), non-adjacent masses penetrate <= 0.8 m (adjacent = within 2 tree hops)', () => {
+    let gap = 0, pdp = 0, worst = '';
+    run(SCEN, 90, (tm, k) => {
+      if (k % 40) return;
+      for (let i = 1; i < NM; i++) { const par = SH[i * 8 + 7], A = obb(par), B = obb(i); let m = 1e9; for (const p of lattice(B, [2, 8, 2])) m = Math.min(m, pdist(A, p)); for (const p of lattice(A, [2, 8, 2])) m = Math.min(m, pdist(B, p)); if (m > gap) gap = m; }
+      for (let i = 0; i < NM; i++) for (let j = i + 1; j < NM; j++) if (depth(i, j) > 2) { const d = pen(obb(i), obb(j)); if (d > pdp) { pdp = d; worst = i + '-' + j + '@' + tm.toFixed(1); } }
+    });
+    console.log(`     giant masses: max parent gap ${gap.toFixed(2)} m, max non-adjacent interpenetration ${pdp.toFixed(2)} m (${worst})`);
+    assert.ok(gap <= 0.2, 'gap ' + gap.toFixed(3)); assert.ok(pdp <= 0.8, 'interpenetration ' + pdp.toFixed(3) + ' ' + worst);
+  });
+
+  await t('giant j: all four contacts stay inside the floor ellipse margin (r <= 22 of 25) for walkers all around the floor', () => {
+    let worst = 0;
+    for (let a = 0; a < 12; a++) {
+      const th = a * Math.PI / 6, w = [108 + 20.5 * Math.cos(th), 20.5 * Math.sin(th) / E];
+      g.reset(); for (let k = 0; k < 60 * 100; k++) { g.step(DT, w[0], FA, w[1]); for (let i = 0; i < 4; i++) worst = Math.max(worst, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E)); }
+      assert.ok(finite());
+    }
+    assert.ok(worst <= 22 + 1e-6, 'contact r ' + worst);
+    g.reset();
+  });
+
+  await t('giant k: deterministic (two runs bit-identical) and seek(T) equals stepping to T from a dirty state', () => {
+    const snap = () => Buffer.concat([Buffer.from(X.buffer.slice(0)), Buffer.from(ST.buffer.slice(0)), Buffer.from(LIMB.buffer.slice(0)), Buffer.from(EV.buffer.slice(0))]);
+    const go = () => { const o = []; run(SCEN, 120, (tm, k) => { if (k % 97 == 0) o.push(snap()); }); o.push(snap()); return o; };
+    const A = go(), B = go(); assert.equal(A.length, B.length); for (let i = 0; i < A.length; i++) assert.ok(A[i].equals(B[i]), 'frame snapshot ' + i);
+    for (const T of [0, 3.3, 20, 47.123]) {
+      const w = SCEN(8); g.reset(); const n = Math.floor(T / DT + 1e-9); for (let k = 0; k < n; k++) g.step(DT, w[0], w[1], w[2]); if (T - n * DT > 1e-9) g.step(T - n * DT, w[0], w[1], w[2]); const a = snap();
+      g.seek(100, 80, FA, 0); g.seek(T, w[0], w[1], w[2]); assert.ok(snap().equals(a), 'seek ' + T); assert.ok(Math.abs(ST[I.T] - T) < 1e-9);
+    }
+    g.reset();
+  });
+
+  await t('giant m: never crushes: a walker who chases the moving limbs is never overlapped by a mass after the giant moves; the safety rule freezes it (SAFE 1.5 m clearance)', () => {
+    g.reset(); const p = new Float64Array([88.4, FA, -6.3]), rd = rng(11); let minClr = 1e9, frozen = 0, moved = 0, tgt = 0;
+    for (let k = 0; k < 60 * 120; k++) {
+      if (ST[I.P] >= 1 && k % 90 == 0) tgt = Math.floor(rd() * 4);
+      if (ST[I.P] >= 1) { const m = ST[I.SWL] >= 0 ? 7 + 3 * ST[I.SWL] : 7 + 3 * tgt, dx = X[m * 7] - p[0], dz = X[m * 7 + 2] - p[2], d = Math.hypot(dx, dz) || 1; if (d > 0.5) { p[0] += dx / d * 0.05; p[2] += dz / d * 0.05; } }
+      const r = g.collide(p, REG); assert.ok(r == 0 || ST[I.FRZ] >= 0);
+      g.step(DT, p[0], p[1], p[2]); frozen += ST[I.FRZ]; if (ST[I.P] >= 1) minClr = Math.min(minClr, clear(p));
+      moved += ST[I.SWL] >= 0 ? 1 : 0;
+    }
+    assert.ok(moved > 600 && frozen > 30, 'the giant moved ' + moved + ' frames and froze ' + frozen); assert.ok(minClr >= -0.005, 'walker overlapped by ' + minClr);
+    g.reset();
+  });
+
+  await t('giant l: allocation guard: the hot code text has no allocating constructs, and 400k step + collide calls trigger no garbage collection', async () => {
+    const src = readFileSync(new URL('../src/giant.js', import.meta.url), 'utf8'), a = src.indexOf('// HOT:'), b = src.indexOf('// END HOT');
+    assert.ok(a > 0 && b > a); const hot = src.slice(a, b) + src.slice(src.indexOf('export function collide'), src.indexOf('export function reset'));
+    const code = hot.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n').replace(/\/\/.*$/gm, '');
+    for (const [re, what] of [[/\bnew\s/, 'new'], [/=>/, 'closure'], [/`/, 'template'], [/\.\.\./, 'spread'], [/[=(,:?&|+\-*/<>!]\s*\[/, 'array literal'], [/\breturn\s*\[/, 'return array'], [/[=(,:?&|]\s*\{/, 'object literal'], [/\.(map|filter|slice|concat|forEach|reduce|push|from|of|fill)\(/, 'allocating call'], [/\bfunction\s*\(/, 'function expression'], [/\bString\(|\.toString\(|\.join\(/, 'string']]) assert.ok(!re.test(code), 'hot code contains ' + what + ': ' + (code.match(re) || [''])[0]);
+    let gcs = 0; const ob = new PerformanceObserver((l) => { gcs += l.getEntries().length; }); ob.observe({ entryTypes: ['gc'] });
+    const wait = () => new Promise((r) => setTimeout(r, 250)), p = new Float64Array([100, FA, 0]), N = 400000;
+    const burn = (n) => { for (let k = 0; k < n; k++) { g.step(DT, 88.4, FA, -6.3); if (k % 4 == 0) { p[0] = 100 + (k % 7); g.collide(p, REG); } } };
+    g.seek(30, 88.4, FA, -6.3); burn(150000); await wait(); gcs = 0; // warm-up (JIT compilation allocates), drain, then measure
+    burn(N); await wait(); const clean = gcs; gcs = 0;
+    // control: the same observer must see a loop that does allocate (so the guard can fail)
+    const keep = []; for (let k = 0; k < 6 * N; k++) keep[k & 255] = [k, k + 1, k + 2, k + 3, k + 4, k + 5]; await wait(); ob.disconnect();
+    assert.ok(gcs >= 5, 'control loop saw GC: ' + gcs); assert.ok(clean <= 2, 'garbage collections during 400k giant frames: ' + clean); g.reset();
+    // it proves: no source-level allocation in the hot text and at most 2 scavenges in 400k frames after warm-up (the allocating control loop causes many more, so the guard can fail). It cannot prove: allocation inside V8 builtins that gets optimised away, one-off warm-up allocation, or that code outside the scanned region (reset, seek, tests) is clean.
+  });
+};
