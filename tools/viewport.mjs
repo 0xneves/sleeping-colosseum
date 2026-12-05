@@ -54,5 +54,5 @@ export function probeOpts(A) {
   const ALL = ['start', 'pause', 'play'], st = optArg(A, '--probe-states') ?? 'start', names = st.split(',').map((x) => x.trim());
   for (const n of names) if (!ALL.includes(n)) throw new Error(`bad --probe-states entry "${n}" (want ${ALL.join(',')})`);
   const num = (k, d, lo, hi) => { const v = optArg(A, k); if (v === undefined) return d; if (!/^\d+$/.test(v) || +v < lo || +v > hi) throw new Error(`bad ${k} "${v}" (want ${lo}..${hi})`); return +v; };
-  return { states: ALL.filter((n) => names.includes(n)), frames: num('--probe-frames', 8, 1, 8), capMs: num('--probe-cap', 60, 1, 240) * 1000 };
+  return { states: ALL.filter((n) => names.includes(n)), frames: num('--probe-frames', 8, 1, 8), capMs: num('--probe-cap', 60, 1, 240) * 1000, dsf: num('--probe-dsf', 1, 1, 2) > 1 ? [1, 2] : [1] } // --probe-dsf=2: a second pass with a 2x backing store;
 }

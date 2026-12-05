@@ -1,7 +1,7 @@
 // Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--out name] [--menu[=start,pause,nave]] (PNGs land in shots/<label>/<name>.png)
 // --menu: start screen, pause menu and the nave pose, or only the states named in --menu=a,b. --cam is repeatable and ';'-separated: one camera -> <out>.png (default cam.png), several -> cam-1.png, cam-2.png ... (written after the menu shots, same invocation).
 // --probe (adds a bounded frame-cost probe AFTER every screenshot): menu / camera shots come from the RELEASE build (dist/index.html); the probe then loads the DEV page (dist/bench.html) in the same Chrome and prints adapter, visibility, canvas size, dpr first, then each row the moment it is measured
-//   (rAF cadence + GPU-awaited frame time). Limits: --probe-states start,pause,play (default start; first viewport only), --probe-frames N (1..8, default 8), --probe-cap SECONDS (1..240, default 60: prints what it has and moves on). A probe failure never fails the run or loses the shots.
+//   (rAF cadence + GPU-awaited frame time). Limits: --probe-states start,pause,play (default start; first viewport only), --probe-frames N (1..8, default 8), --probe-cap SECONDS (1..240, default 60: prints what it has and moves on). A probe failure never fails the run or loses the shots. --probe-dsf=2 adds a second pass of the same rows at deviceScaleFactor 2 (same CSS viewport, 2x backing store: 3200x1800 at 1600x900).
 // --bench: every shot is taken from the DEV page (window.__bench), 60 frames each.
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
@@ -98,7 +98,8 @@ try {
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => logs.push('[pageerror] ' + e.message));
   const cdp = await page.createCDPSession();
-  const setVp = () => cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  let dsf = 1;
+  const setVp = () => cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: dsf, mobile: false });
   await setVp();
   let adapter = '';
   const benchRows = [];
@@ -130,11 +131,13 @@ try {
   // Probe: strictly after every screenshot, on the DEV page, bounded by pr.frames per row and the pr.capMs wall clock; never throws (the shots are already on disk).
   if (probe) try {
     const t0 = Date.now(), left = () => Math.max(0, pr.capMs - (Date.now() - t0)), f = (x) => (x == null ? '     n/a' : x.toFixed(2).padStart(8));
-    [W, H] = vps[0]; await setVp();
+    for (const d of pr.dsf) {
+    if (!left()) { console.log(`PROBE cap reached: skipped the devicePixelRatio ${d} pass`); break; }
+    [W, H] = vps[0]; dsf = d; await setVp(); // dsf 2: the same CSS viewport with a 2x backing store (what a Retina display gives)
     await page.goto(devBase, { waitUntil: 'load' });
     await page.waitForFunction('window.__ready === true', { timeout: Math.max(1000, Math.min(60000, left())), polling: 100 });
     const i = await page.evaluate(() => { const c = document.querySelector('canvas'); return { adapter: window.__gpu, vis: document.visibilityState, focus: document.hasFocus(), canvas: `${c.width}x${c.height}`, dpr: devicePixelRatio }; });
-    console.log(`PROBE adapter: ${i.adapter}\nPROBE visibilityState ${i.vis}, hasFocus ${i.focus}, canvas ${i.canvas}, devicePixelRatio ${i.dpr}, viewport ${W}x${H}, cap ${pr.capMs / 1000} s, ${pr.frames} frames per row\nPROBE state  rAF mean  rAF max  GPU mean  GPU max   (ms; rAF n/a = no rAF while hidden)`);
+    console.log(`PROBE adapter: ${i.adapter}\nPROBE visibilityState ${i.vis}, hasFocus ${i.focus}, canvas ${i.canvas}, devicePixelRatio ${i.dpr} (deviceScaleFactor ${d}), viewport ${W}x${H}, cap ${pr.capMs / 1000} s, ${pr.frames} frames per row\nPROBE state  rAF mean  rAF max  GPU mean  GPU max   (ms; rAF n/a = no rAF while hidden)`);
     for (const st of pr.states) {
       if (!left()) { console.log(`PROBE cap reached: skipped ${st} and after`); break; }
       if (st != 'start') { await page.evaluate((s) => { s == 'pause' ? (__go('lock'), __go('unlock')) : __go('lock'); }, st); await sleep(500); } // no real pointer lock needed
@@ -146,6 +149,7 @@ try {
       }, n).catch(() => null), sleep(left()).then(() => null)]);
       if (!row) { console.log(`PROBE cap reached (or the page went away) while timing ${st}; stopping with the rows above`); break; }
       console.log(`PROBE ${st.padEnd(6)} ${f(row.rafMean)} ${f(row.rafWorst)} ${f(row.gpuMean)} ${f(row.gpuWorst)}`);
+    }
     }
   } catch (e) { console.log(`PROBE FAILED (screenshots are unaffected): ${e.message}`); }
   if (bench && benchRows.length) {
