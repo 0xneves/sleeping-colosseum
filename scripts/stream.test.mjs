@@ -69,7 +69,6 @@ const run = async (t) => {
       const far = update(mk(), m, mx, mz).live, near = update(mk(), m, dx - DX[d.side] * 1, dz - DZ[d.side] * 1).live; // 1 m inside the door
       const ring = new Set([c, ...nbrs(m, c)]);
       assert.ok(near.filter((id) => !ring.has(id)).every((id) => nbrs(m, d.to).includes(id) || nbrs(m, c).some((n) => Math.hypot(...doorAt(m.rooms[c].doors.find((q) => q.to == n)).map((v, k) => v - [dx - DX[d.side], dz - DZ[d.side]][k])) <= 6 && nbrs(m, n).includes(id))));
-      assert.ok(near.length >= far.length || true);
       const centre = Math.hypot(dx - mx, dz - mz);
       if (centre > 6) assert.ok(far.every((id) => ring.has(id)), 'no ring 2 from the room centre when every door is > 6 m away');
     }
