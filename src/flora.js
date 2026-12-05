@@ -4,7 +4,7 @@ import { rng, norm, cross, add, sub, scale, len } from './util.js';
 import { POSES } from './poses.js';
 import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
 import { floorY } from './decor.js';
-import { POOL } from './light.js';
+import { POOL, RUBBLE } from './light.js';
 
 export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
 export const CAP = [2600, 750, 260, 110, 420]; // grass, fern, flower, vine, fungi
@@ -56,24 +56,24 @@ export function plantMeshes(r) {
   kind(() => { // flower: bent stem, 6-petal head, centre, two leaves
     const R = arch([0, 0, 0], 0, 0.38, 0.05, 0.9, 4, () => 0.006), top = R[4][0], T = norm(sub(top, R[3][0])), e = norm(cross(T, [0, 0, 1])), f = cross(T, e);
     strip(R, 0, 2);
-    const ro = (k, d) => add(scale(e, C(k * 1.047) * d), scale(f, S(k * 1.047) * d));
-    for (let k = 0; k < 6; k++) {
-      const p = (d, h, s = 0) => add(add(top, ro(k, d)), add(scale(T, h), scale(cross(T, ro(k, 1)), s))), n = add(T, scale(ro(k, 1), 0.5)), b = vt(p(0.01, 0), 1, n, 2), tip = vt(p(0.095, 0.025), 1, n, 1);
-      tri(b, vt(p(0.05, 0.012, 0.03), 1, n, 1), tip); tri(b, tip, vt(p(0.05, 0.012, -0.03), 1, n, 1));
+    const ro = (k, d) => add(scale(e, C(k * 0.628) * d), scale(f, S(k * 0.628) * d)), cup = [[0.006, 0, 2], [0.028, 0.008, 1], [0.046, 0.026, 1], [0.052, 0.04, 1]]; // soft 10-segment blossom bowl with a scalloped rim
+    for (let k = 0; k < 10; k++) for (let i = 0; i < 3; i++) {
+      const v = (kk, j) => { const [d, h, m] = cup[j]; return vt(add(add(top, ro(kk, d * (j > 1 ? 1 + 0.14 * (kk % 2 - 0.5) * 2 : 1))), scale(T, h)), 1, add(T, scale(ro(kk, 1), j * 0.4)), m); };
+      tri(v(k, i), v(k + 1, i), v(k, i + 1)); tri(v(k + 1, i), v(k + 1, i + 1), v(k, i + 1));
     }
     for (const a of [1, 4]) strip(arch([0, 0.03, 0], a, 0.17, 0.8, 1.4, 3, (t) => 0.03 * S(M.PI * t ** 0.7)), 0);
   });
   // hanging strand: local y runs 0 (root) to -1 (tip) and is stretched by the instance length; leaves keep their size (their drop is divided by a nominal 5 m)
   const strand = (w) => {
     const c = (t) => [0.13 * S(t * 8.8 + 1), -t, 0.1 * S(t * 6.7 + 1)];
-    for (const a of [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.7), 0, S(a) * w * (1 - t * 0.7)], t, [-S(a), 0, C(a)]]; }), 0, 2);
+    for (const a of [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5), 0, S(a) * w * (1 - t * 0.5)], t, [-S(a), 0, C(a)]]; }), 0, 2);
     return c;
   };
-  kind(() => { // leafy vine
-    const c = strand(0.016);
+  kind(() => { // leafy vine: thick crossed-ribbon strand, small round leaves rooted on its centre line (leaf drop divided by the nominal 5 m)
+    const c = strand(0.026);
     for (let i = 2; i < 16; i++) for (const q of [0, 1]) {
-      const t = i / 16, a = i * 2.4 + q * 3.1, rx = C(a), rz = S(a), l = (0.28 - 0.12 * t) * (1 - 0.3 * q), w = l * 0.45, b = c(t), n = [rx * 0.5, 0.8, rz * 0.5], s = [-rz * w, 0, rx * w];
-      tri(vt(add(b, s), t, n, 0), vt(add(b, [rx * l, -l * 0.07, rz * l]), t, n, 0), vt(sub(b, s), t, n, 0));
+      const t = i / 16, l = (0.17 - 0.07 * t) * (1 - 0.3 * q), b = c(t);
+      strip(arch(b, i * 2.4 + q * 3.1, l, 1.3, 2.1, 4, (u) => l * 0.42 * S(M.PI * u ** 0.7) ** 0.6).map(([p, d, u, n]) => [[p[0], b[1] + (p[1] - b[1]) / 5, p[2]], d, 0.55 + 0.4 * t, n]), 0);
     }
   });
   kind(() => { // glowing mushroom (unit: 0.09 m stem, 0.058 m cap radius); material 0 stem, 1 cap top, 2 gills
@@ -98,12 +98,15 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
   const pose = (x, z, d) => POSES.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
   const put = (k, x, z, s, tint) => {
     if (out[k].length >= CAP[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
-    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 3.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
+    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
     out[k].push([x, g, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
+  const hv = (i, j) => { const t = S(i * 127.1 + j * 311.7) * 43758.5; return t - M.floor(t); }, sm = (t) => t * t * (3 - 2 * t);
+  const vn = (x, z) => { const i = M.floor(x), j = M.floor(z), a = sm(x - i), b = sm(z - j); return (hv(i, j) * (1 - a) + hv(i + 1, j) * a) * (1 - b) + (hv(i, j + 1) * (1 - a) + hv(i + 1, j + 1) * a) * b; };
+  const patch = (x, z) => { const f = 0.62 * vn(x / 4.5 + 3, z / 4.5) + 0.38 * vn(x / 1.9, z / 1.9 + 5); return M.min(1, M.max(0, (f - 0.45) / 0.25)); }; // low-frequency growth patches 0..1
   const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.9, 0.5, z + S(i * 1.05) * 0.9) > 0);
   const drift = (x, z) => { const f = r(), a = U(0.7, 1.3); for (let i = U(3, 9); i-- > 0;) { const q = U(0, 6.28), d = M.sqrt(r()) * a; put(2, x + C(q) * d, z + S(q) * d, U(0.9, 1.4), f + r() * 0.12); } }; // flowers: a small drift of one colour
   const cluster = (x, z) => { // one drift: lush in the moonlight, thin and low in the shade
@@ -111,16 +114,18 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
     if (!(g === g)) return 0;
     const l = lit(x, g + 0.35, z)[1], t = r(), at = (d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; }, tn = () => t + (r() - 0.5) * 0.25;
     const lush = l >= LIT - 0.05;
-    for (let i = lush ? U(4, 9) : r() < 0.8 ? U(1, 3.5) : 0; i-- > 0;) put(1, ...at(1.3), lush ? U(0.9, 1.6) : U(0.6, 1.1), tn());
-    for (let i = lush ? U(12, 22) : U(5, 11); i-- > 0;) put(0, ...at(1.6), lush ? U(0.8, 1.5) : U(0.7, 1.2), tn());
+    for (let i = lush ? U(4, 9) : r() < 0.5 ? U(1, 3) : 0; i-- > 0;) put(1, ...at(1.3), lush ? U(0.9, 1.6) : U(0.6, 1.1), tn());
+    for (let i = lush ? U(12, 22) : patch(x, z) > 0.4 ? U(5, 11) : 0; i-- > 0;) put(0, ...at(1.6), lush ? U(0.8, 1.5) : U(0.7, 1.2), tn());
     if (lush) drift(...at(0.6));
     return 1;
   };
   POSES.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
-  for (let i = 0; i < 9000 && (out[0].length < CAP[0] || out[1].length < CAP[1]); i++) {
+  for (let i = 0; i < 16000 && (out[0].length < CAP[0] || out[1].length < CAP[1]); i++) {
     const x = U(-22, 22), z = U(-10.5, 10.5), g = floorY(dens, x, z);
-    if (g === g && r() < (lit(x, g + 0.35, z)[1] ** 2 * 1.1 + (near(x, z) ? 0.3 : 0) + 0.1) * 0.9) cluster(x, z);
+    if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z)[1] ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
   }
+  for (let i = 0; i < 26; i++) { const a = U(0, 6.28), d = U(0.6, 3.4); cluster(RUBBLE[0] + C(a) * d, RUBBLE[1] + S(a) * d); } // dress the rubble cone
+  for (let i = 0; i < 12; i++) { const a = U(0, 6.28), d = U(2.4, 4.4); cluster(POOL[0] + C(a) * d, POOL[2] + S(a) * d); } // and the pool rim
   // hanging growth: ceiling underside (first rock above air, bisected) near the breach rim and under the arcade arches
   const ceil = (x, z) => {
     for (let y = 2.5, a = 0; y < 21; y += 0.2) {

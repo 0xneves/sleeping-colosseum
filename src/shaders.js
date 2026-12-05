@@ -163,7 +163,7 @@ if d<d1{d2=d1;d1=d;id=hr(c.x,c.y,c.z+11.);}else if d<d2{d2=d;}}}}
 return vec2((sqrt(d2)-sqrt(d1))*.5,id);}
 // Detail volume tap at scale s; the LOD comes from the world-position footprint (geometric mean of both screen axes: no grazing smear, continuous across prim seams).
 var<private> G:f32;
-const PUD=.64; // puddle threshold on the floor noise (lower = more water)
+const PUD=.66; // puddle threshold on the floor noise (lower = more water)
 const GLOWK=3.3; // fungi light on stone and plants
 const WREF=1.; // water reflectivity
 fn tx(p:vec3<f32>,s:f32)->vec4<f32>{return textureSampleLevel(T,S,p*s,clamp(G+log2(s),0.,6.));}
@@ -176,7 +176,7 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:vec2<f32>,o:f32,j:f32)->f32{
 let top=smoothstep(.5,.95,n.y);let fl=top*(1.-smoothstep(.1,.4,p.y));let vt=1.-top;
-let h=1.-smoothstep(0.,2.,p.y);let g=.5*d+.22*smoothstep(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl);
+let h=1.-smoothstep(0.,2.,p.y);let g=.5*d+.22*smoothstep(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl)+.25*fl*smoothstep(.48,.62,nz.x);
 return smoothstep(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:f32,j:f32)->vec2<f32>{
@@ -255,7 +255,7 @@ let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.
 let sB=tx(pw,.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-smoothstep(.6,1.,mr);
-let aC=1.-smoothstep(.004,.015,fw);let aD=1.-smoothstep(.0015,.006,fw);
+let aC=1.-smoothstep(.003,.013,fw);let aD=1.-smoothstep(.0007,.0035,fw); // finest grain fades out once it nears the pixel size: its slope comes from 2x2-quad derivatives and stairs the speckle
 let flr=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
 let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
 let gd=1.-smoothstep(.006+.02*flr,.03+.03*flr+fw,e2);
@@ -274,14 +274,14 @@ let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
 let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-smoothstep(0.,.3,e2));
-var ml=0.;if mo>.003{ml=mossM(p,n,dm,vec2(sA.r*.7+sB.r*.3,.5),mr,jm)*(1.-wt.x);}mo=mo*(1.-wt.x);
+mo=mo*(1.-wt.x);
 let lit=smoothstep(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
 let lich=smoothstep(.74,.86,lv+(rg-.5)*.1)*(1.-mo)*(.35+.65*lit)*(1.-gd);
 let wall=1.-smoothstep(.3,.8,n.y);
 let ledge=smoothstep(8.8,11.2,p.y)*(1.-smoothstep(11.2,11.5,p.y));
 let st=smoothstep(.55,.78,sE.g)*wall*smoothstep(.3,.6,sA.b)*(.15+.8*dm+.6*ledge)*(1.-mo);
-hf=hf+ml*.03*(.3+sC.b)*amp-lich*.002;
+hf=hf-lich*.002; // no moss relief: a derivative bump of its steep edge stamped 2x2-quad stairs on rocks
 // hc is continuous across prim seams; hf (frame groove/tilt, moss, lichen) is not, so its slope is dropped on the quads that straddle a seam
 let wk=1.-wt.x*.85;
 n=bump(n,p,vec2(dpdx(hc*wk)+select(dpdx(hf*wk),0.,seam),dpdy(hc*wk)+select(dpdy(hf*wk),0.,seam)));
@@ -316,12 +316,12 @@ var col=al*(key+amb+bo+gc)+u.mc.rgb*sp;
 let wa=smoothstep(.3,.75,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
-let nw=normalize(vec3(rp.x*.07,1.,rp.y*.07));let rf=reflect(r0,nw);
-let fr=(.03+.97*pow(1.-clamp(dot(nw,-r0),0.,1.),5.))*WREF;
-let vis=max(smoothstep(.05,.55,GL.x),GL.y*smoothstep(.7,.96,dot(rf,u.moon.xyz)))*smoothstep(-.05,.35,rf.y);
-let rs=sky(rf,u.F.w)*vis+u.amb.rgb*1.2*(.4+.6*oc.y)*(1.-vis);
-let gl=pow(max(dot(rf,u.moon.xyz),0.),500.)*60.*sh*smoothstep(0.,.2,rf.y);
-col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*(.35+.5*sh)+u.mc.rgb*gl,wa);}
+let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
+var tq=.15;var cl=9.;for(var k=0;k<18;k=k+1){let dv=-dd(p+rf*tq);cl=min(cl,dv/tq);tq=tq+max(dv,.3);} // march the reflected ray through the hall: does it leave through the breach?
+let vis=smoothstep(0.,.03,cl)*smoothstep(8.,11.,p.y+rf.y*tq)*smoothstep(-.02,.15,rf.y);
+let rm=4.*wa*(1.-wa);let fr=min(1.,(.15+.85*pow(1.-clamp(dot(nw,-r0),0.,1.),3.)+.5*rm)*WREF);
+let rs=sky(rf,u.F.w)*vis+u.amb.rgb*1.1*(.4+.6*oc.y)*(1.-vis);
+col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.3+u.mc.rgb*rm*.05,wa);}
 return vec4(col,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
 @group(0)@binding(6) var<storage,read> IN:array<vec4<f32>>;
@@ -352,7 +352,7 @@ if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),smoothstep(.3,.36,tn)),ve
 if(mt>1.8){al=vec3(.5,.26,.04);}
 let og=textureSampleLevel(OP,SC,(p+vec3(0.,select(.3,0.,kd>2.),0.)-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.);let o=og.rg;
 if kd>3.5{ // glowing fungi: emissive HDR, gills brightest, slow per-cluster pulse
-let cc=select(vec3(.2,.7,.62),vec3(.55,.18,.9),tn>.5);let em=select(select(.14,.6+.6*h,mt>.5),1.5,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
+let cc=select(vec3(.2,.7,.62),vec3(.4,.07,.95),tn>.5);let em=select(select(.14,.45+.4*h,mt>.5),1.15,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
 return vec4(cc*em*(1.+.4*fract(hh*7.)),dl);}
 let sh=msh(p+n*.06)*smoothstep(.1,.4,o.y);
 let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
@@ -449,7 +449,7 @@ return s/ws;}
 fn hook(c:vec3<f32>,h:vec4<f32>,px:vec2<i32>)->vec3<f32>{
 let fs=vec2<f32>(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=h.a;
 if h.a>100.{t=70.;if e.y>.01{t=min(t,(11.4-y0)/e.y);}}
-let tr=exp(-ftau(y0,e.y,t));
+let tr=exp(-ftau(y0,e.y,t)*(1.-.3*smoothstep(.3,.8,e.y)));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.);let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.5);
 let sh=shf(px,h.a);return c*tr+fc*(1.-tr)+sh/(1.+.6*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(vec2<f32>(px)+.5)/fs,0.).rgb*BLOOM;}
 @fragment fn pf(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{

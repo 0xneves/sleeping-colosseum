@@ -69,7 +69,10 @@ export function testHall(seed = 1) {
   B(-2, 16, 5, 2.6, 4, 2.4);
   P(ELL, CARVE, 0.8, 0, [-11 + j(0.3), 14, 9.1 + j(0.3)], 0, [1.7, 6, 1.7]); // small aisle shaft
   // collapse cracks cut along the moon ray (light travels toward -x,-z, 1.25 m west and .27 m north per metre of fall): a ragged chain over the +z aisle lands a silver patch at (-17.5, 6.4) for the column and arcade views; a short one over the nave lands on the doorway wall
-  for (const [x, y, z, r] of [[-4.5, 10.4, 9.2, 2.6], [-2.5, 12, 9.6, 2.8], [-.5, 13.6, 10, 2.5], [1.5, 15.2, 10.4, 2.4], [3.5, 16.8, 10.9, 2.2], [5.5, 18.4, 11.3, 2.2], [-6.35, 17.4, -0.55, 2.4], [-4.6, 18.8, -0.2, 2]]) P(ELL, CARVE, 1.2, 0, [x + j(0.3), y, z + j(0.3)], 0, [r, r * 1.1, r * 0.9]);
+  for (const [x, y, z, r] of [[-4.5, 10.4, 9.2, 2.6], [-2.5, 12, 9.6, 2.8], [-.5, 13.6, 10, 2.5], [1.5, 15.2, 10.4, 2.4], [3.5, 16.8, 10.9, 2.2], [5.5, 18.4, 11.3, 2.2]]) P(ELL, CARVE, 1.2, 0, [x + j(0.3), y, z + j(0.3)], 0, [r, r * 1.1, r * 0.9]);
+  r(), r(), r(), r(); // keeps the seeded stream of everything after identical to the old two-sphere crack
+  // the nave crack: four unequal, offset ellipsoids along the same ray with a tight blend, so the opening reads as a ragged collapse rather than a round oculus
+  for (const q of [[-4.6, 18.8, -0.2, 1.8, 2, 1.5], [-5.5, 18.1, 0.2, 1.2, 1.2, 1.7], [-6.35, 17.4, -0.55, 2.1, 2.3, 1.4], [-7.4, 16.6, -1.5, 1.1, 1.2, 1.2]]) P(ELL, CARVE, 0.45, 0, q.slice(0, 3), 0, q.slice(3));
   // rubble where the roof landed (inside the moon pool) + a toppled column
   P(ELL, ADD, 0.8, 0, [rx, 0.2, rz], 0, [3.2, 1.7, 2.8]);
   P(ELL, ADD, 0.8, 0, [rx + 2.4, 0, rz - 1.4], 0, [2, 1.1, 1.7]);

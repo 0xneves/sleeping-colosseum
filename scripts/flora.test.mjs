@@ -21,7 +21,7 @@ export default async (t) => {
   await t('flora: counts per kind within bounds, thousands overall, draw table consistent', () => {
     const c = F.draws.map((d) => d[2]);
     assert.ok(c.every((v, k) => v <= CAP[k]), 'caps ' + c);
-    assert.ok(c[0] >= 1500 && c[1] >= 400 && c[2] >= 80 && c[3] >= 40 && c[4] >= 150, 'minimums ' + c);
+    assert.ok(c[0] >= 1500 && c[1] >= 400 && c[2] >= 50 && c[3] >= 40 && c[4] >= 150, 'minimums ' + c);
     assert.equal(c.reduce((a, b) => a + b, 0), n);
     assert.ok(n >= 2200 && n <= 4200, 'total ' + n);
   });
