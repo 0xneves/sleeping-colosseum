@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { rng } from '../src/util.js';
-import { testHall, STRIDE } from '../src/layout.js';
-import { evalDensityCPU, evalGridCPU, projectCPU } from '../src/field.js';
+import { testHall, STRIDE, BOX, CYL, CARVE, ADD } from '../src/layout.js';
+import { evalDensityCPU, evalGridCPU, projectCPU, primAt } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
-import { DENS_WGSL, SOLID_WGSL } from '../src/shaders.js';
+import { DENS_WGSL, SOLID_WGSL, TEX_WGSL } from '../src/shaders.js';
 import { POSES, getPose } from '../src/poses.js';
 import { minifyWGSL } from '../build.mjs';
 
@@ -143,6 +143,35 @@ await t('poses: camera sits in free space (field air, 0.5 m clear)', () => {
 await t('poses: lookup by name, by 1-5 index, unknown falls back', () => {
   POSES.forEach((p, i) => { assert.equal(getPose(p.name), p); assert.equal(getPose(i + 1), p); assert.equal(getPose(String(i + 1)), p); });
   for (const q of ['nope', null, undefined, '', 0, 6, '9', '-1']) assert.equal(getPose(q), POSES[0]);
+});
+await t('material tag: prim ids fit the vertex byte, zones trail the geometry', () => {
+  assert.ok(hall.count <= 255, 'ids are u8: ' + hall.count);
+  const ty = Array.from({ length: hall.count }, (_, i) => hall.prims[i * STRIDE]);
+  const z0 = ty.indexOf(5);
+  assert.ok(z0 > 0 && ty.slice(z0).every((x) => x === 5), 'ZONE records must be the trailing records (the fragment shader loops z0..count)');
+});
+await t('material tag: primAt names the primitive whose surface it is on', () => {
+  const P = hall.prims, rec = (i) => P.slice(i * STRIDE, (i + 1) * STRIDE);
+  const floor = rec(primAt(P, hall.count, 12, 0, -2));
+  assert.deepEqual([floor[0], floor[1]], [BOX, CARVE], 'floor belongs to the nave box');
+  const vault = rec(primAt(P, hall.count, 12, 11.5 + 5.35, 0.1));
+  assert.deepEqual([vault[0], vault[1], vault[3]], [CYL, CARVE, 0], 'vault crown belongs to the barrel vault');
+  const drums = [...Array(hall.count).keys()].filter((i) => P[i * STRIDE] === CYL && P[i * STRIDE + 1] === ADD && P[i * STRIDE + 3] === 1 && P[i * STRIDE + 10] > 0.6 && P[i * STRIDE + 10] < 0.7);
+  assert.equal(drums.length, 4 * 14, 'four drums per column');
+  for (const i of drums) {
+    const o = i * STRIDE, r = P[o + 8], id = primAt(P, hall.count, P[o + 4] + r, P[o + 5], P[o + 6]);
+    assert.ok(P[id * STRIDE] === CYL && P[id * STRIDE + 3] === 1, 'drum surface tags a column cylinder, got prim ' + id);
+  }
+  assert.equal(primAt(P, hall.count, 12, 0, -2), primAt(P, hall.count, 12, 0, -2), 'deterministic');
+});
+await t('material tag: projectCPU carries the id of the projected point', () => {
+  const r = projectCPU(hall.prims, hall.count, [10, 0.1, -2]);
+  assert.equal(r.id, primAt(hall.prims, hall.count, ...r.p));
+});
+await t('bake + solid WGSL: no stray template markers, entry points present', () => {
+  assert.match(TEX_WGSL, /fn g\(/);
+  assert.match(SOLID_WGSL, /fn mossM\(/); assert.match(SOLID_WGSL, /fn wetM\(/);
+  for (const w of [TEX_WGSL, SOLID_WGSL]) assert.ok(!w.includes('${'));
 });
 await t('timing (informational)', () => {
   const [, tw] = ms(() => {

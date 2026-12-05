@@ -32,18 +32,25 @@ async function main() {
     const ce = g.device.createCommandEncoder(); ce.copyBufferToBuffer(vb, 0, rb, 0, rb.size); g.device.queue.submit([ce.finish()]);
     await rb.mapAsync(GPUMapMode.READ);
     const pv = new Float32Array(rb.getMappedRange().slice(0)), r0 = new Float32Array(mesh.vbuf);
-    let pd = 0;
-    for (let v = 0; v < mesh.vcount; v += 5000) pd = Math.max(pd, Math.hypot(...projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]).p.map((x, i) => x - pv[v * 4 + i])));
-    const ok = md <= 1e-3 && pd <= 5e-3;
-    Object.assign(dbg, { maxdiff: md, projdiff: pd, samples: n, pass: ok });
-    const s = `gpu ok | gen ${ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} | ${ok ? 'PASS' : 'FAIL'} | tris ${tris}`;
+    let pd = 0, idm = 0, idn = 0;
+    const pb8 = new Uint8Array(pv.buffer);
+    for (let v = 0; v < mesh.vcount; v += 5000) {
+      const c = projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]);
+      pd = Math.max(pd, Math.hypot(...c.p.map((x, i) => x - pv[v * 4 + i])));
+      idn++; if (c.id !== pb8[v * 16 + 15]) idm++; // ids can differ where two prims are equidistant
+    }
+    const ok = md <= 1e-3 && pd <= 5e-3 && idm <= idn * 0.05;
+    Object.assign(dbg, { maxdiff: md, projdiff: pd, idmiss: idm, samples: n, pass: ok });
+    const s = `gpu ok | gen ${ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} id ${idm}/${idn} | ${ok ? 'PASS' : 'FAIL'} | tris ${tris}`;
     console.log(s);
     document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
     document.title = s;
   }
-  const draw = await makeRenderer(g, canvas, mesh, vb);
+  const draw = await makeRenderer(g, canvas, mesh, vb, hall);
   const cam = flyCam(canvas);
-  cam.set(getPose(new URLSearchParams(location.search).get('pose')));
+  const qs = new URLSearchParams(location.search), qc = qs.get('cam');
+  cam.set(getPose(qs.get('pose')));
+  if (qc) { const a = qc.split(',').map(Number); cam.set({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   addEventListener('keydown', (e) => { const i = +e.key; if (i >= 1 && i <= POSES.length) cam.set(getPose(i)); });
   // Real frame cost: n frames, each awaited on the GPU queue; returns average ms.
   window.__bench = async (n = 120) => {

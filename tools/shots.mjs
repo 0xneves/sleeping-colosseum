@@ -1,4 +1,4 @@
-// Headed real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b]
+// Headed real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] (ad-hoc close-up, file cam.png)
 import puppeteer from 'puppeteer-core';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
@@ -12,7 +12,8 @@ const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathn
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const [W, H] = bench ? [2560, 1440] : [1600, 900];
-const names = arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
+const cam = arg('--cam', '');
+const names = cam ? ['cam'] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const html = resolve(root, 'dist/index.html');
 
@@ -47,7 +48,7 @@ try {
   let adapter = '';
   for (const n of names) {
     logs.length = 0;
-    await page.goto(`${base}?pose=${encodeURIComponent(n)}`, { waitUntil: 'load' });
+    await page.goto(`${base}?${cam ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n)}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 100 }); }
     catch { console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200))}`); throw new Error('ready timeout'); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter

@@ -1,6 +1,8 @@
 import { SOLID_WGSL } from './shaders.js';
 import { mkBuf } from './gpu.js';
+import { bakeNoise } from './bake.js';
 import { FOG } from './quality.js';
+import { STRIDE } from './layout.js';
 
 const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
 const MOON = norm([-0.5, 0.7, 0.45]); // toward the moon: steep, drops through the ceiling breach
@@ -8,27 +10,36 @@ const MC = [0.75, 0.88, 1.2]; // pale blue-silver key (neutral readable light, r
 const AMB = [0.09, 0.12, 0.19, 0.008]; // lifted cool hemisphere ambient + fog density
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
-export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb) {
+export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall) {
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const pipe = device.createRenderPipeline({
     layout: 'auto',
-    vertex: { module: mod, entryPoint: 'vs', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm8x4' }] }] },
+    vertex: { module: mod, entryPoint: 'vs', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm8x4' }, { shaderLocation: 2, offset: 12, format: 'uint8x4' }] }] },
     fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
     primitive: { cullMode: 'back', frontFace: 'ccw' },
+    multisample: { count: 4 },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
   });
   const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.INDEX, mesh.idx);
   const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });
+  const pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
+  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: await bakeNoise(device) }, { binding: 3, resource: smp }] });
   const U = new Float32Array(36);
-  U.set([...MOON, 0, ...MC, 0, ...AMB, ...FOG], 20);
-  let depth;
+  U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...FOG], 20);
+  let z0 = 0; while (z0 < hall.count && hall.prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
+  U[19] = z0;
+  let depth, msaa;
   // Returns number of cull cells drawn.
   return (cam) => {
     const W = canvas.width, H = canvas.height;
-    if (!depth || depth.width != W || depth.height != H) { depth && depth.destroy(); depth = device.createTexture({ size: [W, H], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
+    if (!depth || depth.width != W || depth.height != H) {
+      depth && (depth.destroy(), msaa.destroy());
+      depth = device.createTexture({ size: [W, H], format: 'depth24plus', sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      msaa = device.createTexture({ size: [W, H], format, sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    }
     const { p, yaw, pitch } = cam, cp = Math.cos(pitch);
     const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];
     const r = norm([-f[2], 0, f[0]]), up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
@@ -43,7 +54,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb) {
     const pl = [r3.map((x, i) => x + r0[i]), r3.map((x, i) => x - r0[i]), r3.map((x, i) => x + r1[i]), r3.map((x, i) => x - r1[i]), r2, r3.map((x, i) => x - r2[i])];
     const enc = device.createCommandEncoder();
     const pass = enc.beginRenderPass({
-      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: FOG, loadOp: 'clear', storeOp: 'store' }],
+      colorAttachments: [{ view: msaa.createView(), resolveTarget: ctx.getCurrentTexture().createView(), clearValue: FOG, loadOp: 'clear', storeOp: 'discard' }],
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
     pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.setVertexBuffer(0, vb); pass.setIndexBuffer(ib, 'uint32');

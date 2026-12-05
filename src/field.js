@@ -78,6 +78,15 @@ export function evalDensityCPU(P, count, x, y, z, brute = false) {
   if (Math.abs(d) < 1.5) { const n = fb(x, y, z); let q = Math.min(Math.max(zn, 0), 1); q = q * q * (3 - 2 * q); d = f(d + n * (0.012 + 1.2 * q) + q * 1.4 * (vn(x * 0.6 + 7, y * 0.6 + 7, z * 0.6 + 7) - 0.5)); }
   return d;
 }
+// Material tag: lowest index among the geometry records whose surface lies within 6 cm of the nearest one. Twin of the id the GPU `proj` entry writes into the vertex's 4th normal byte.
+export function primAt(P, count, x, y, z) {
+  x = f(x); y = f(y); z = f(z);
+  let bd = 1e9;
+  const dd = [];
+  for (let i = 0; i < count; i++) if (P[i * STRIDE] !== 5) { dd[i] = Math.abs(f(sd(P, i * STRIDE, x, y, z))); bd = Math.min(bd, dd[i]); }
+  for (let i = 0; i < count; i++) if (dd[i] <= bd + 0.06) return i; // lowest index inside a 6 cm band: stable ids across blend seams
+  return 0;
+}
 // CPU twin of the GPU `proj` entry: 3 Newton steps onto the zero set, then the unit normal toward air.
 export function projectCPU(P, count, [x0, y0, z0]) {
   const ev = (x, y, z) => evalDensityCPU(P, count, x, y, z);
@@ -94,7 +103,7 @@ export function projectCPU(P, count, [x0, y0, z0]) {
   const dv = [p[0] - x0, p[1] - y0, p[2] - z0], dl = Math.hypot(...dv);
   if (dl > 0.3) p = [x0 + dv[0] / dl * 0.3, y0 + dv[1] / dl * 0.3, z0 + dv[2] / dl * 0.3];
   const g = gr(...p, 0.12);
-  return { p, n: [-g[0], -g[1], -g[2]] };
+  return { p, n: [-g[0], -g[1], -g[2]], id: primAt(P, count, ...p) };
 }
 // Whole grid: index = i + nx * (j + ny * k), sample at origin + (i,j,k) * vox.
 export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
@@ -139,7 +148,7 @@ export async function computeField(device, P, count, dims, origin, vox) {
   rb.unmap(); [ub, pb, db, rb].forEach((b) => b.destroy());
   return out;
 }
-// Project mesh vertices (16 B each, pos f32x3 + spare) onto the zero set of the SAME field and write gradient normals.
+// Project mesh vertices (16 B each, pos f32x3 + spare) onto the zero set of the SAME field and write gradient normals + prim id (byte 15).
 // Returns a GPU vertex buffer (VERTEX|STORAGE|COPY_SRC); the CPU mesh vbuf is only the starting point.
 export async function projectMesh(device, P, count, vbuf, nv) {
   const pipe = await mkPipe(device, 'proj');
