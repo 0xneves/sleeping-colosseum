@@ -14,6 +14,20 @@ export const VOX = 0.25;
 export const S1_DIMS = [232, 96, 112]; // 58 x 24 x 28 m hall grid (2.5 M samples, 10 MB)
 export const S1_ORIGIN = [-30.13, -2.13, -14.13]; // off-lattice: flat layout faces never lie on a sample plane
 export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
+// Sector table: every area is one grid on the shared lattice (origin = S1_ORIGIN + whole cells * VOX, so neighbours' overlapping samples are bit-identical). sec(cell offset, dims, content): box = [lo, hi] of the grid (unrounded).
+// Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
+const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX); return { origin, dims, vox: VOX, box: [origin, origin.map((v, a) => v + dims[a] * VOX)], ...p }; };
+export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
+  spawn: [-19, 0.05, 0.5, 0], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
+  clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],
+  poses: [
+    { name: 'nave', position: [-19, 1.5, -3], yaw: 0.1, pitch: 0.3, fov: 0.75 },
+    { name: 'column', position: [-9.5, 1.6, 1], yaw: 0.75, pitch: 0.3, fov: 0.8 },
+    { name: 'breach', position: [-3, 1.8, -3.6], yaw: 0.42, pitch: 0.6, fov: 0.85 },
+    { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
+    { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
+  ],
+})];
 export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow)
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (the WGSL `vq` shader mirrors NFF as 260u)
 // scale: canvas backing-store scale; steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.

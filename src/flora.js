@@ -1,8 +1,7 @@
 // Pure plant life: procedural meshes (grass tuft, fern, flower, vine, root) and light/structure-driven placement, deterministic per seed.
 // vertex = 8 f32 (pos, u = 0 base..1 tip | normal, material 0 leaf 1 petal 2 flower centre, blended in at the petal bases); instance = 12 f32 (pos, hash | scale, length, kind + tint, 0 | quat).
 import { rng, norm, cross, add, sub, scale, len } from './util.js';
-import { POSES } from './poses.js';
-import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
+import { SECTORS, OPEN_STEP } from './quality.js';
 import { floorY } from './decor.js';
 import { POOL, RUBBLE, AISLE } from './light.js';
 
@@ -11,11 +10,12 @@ export const CAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fun
 export const FUNGI = { clusters: 34, glow: 0.27 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
 // [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
 const M = Math, C = M.cos, S = M.sin;
-const ON = S1_DIMS.map((d) => M.round(d * VOX / OPEN_STEP));
-export const litAt = (O) => (x, y, z) => {
-  const c = [x, y, z].map((v, i) => M.floor((v - S1_ORIGIN[i]) / OPEN_STEP)), n = ON; // callers stay inside the hall grid
-  const q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2]));
-  return [O[q] / 255, O[q + 1] / 255];
+export const litAt = (O, { origin, dims, vox } = SECTORS[0]) => {
+  const n = dims.map((d) => M.round(d * vox / OPEN_STEP));
+  return (x, y, z) => {
+    const c = [x, y, z].map((v, i) => M.floor((v - origin[i]) / OPEN_STEP)), q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2])); // callers stay inside the sector's grid
+    return [O[q] / 255, O[q + 1] / 255];
+  };
 };
 
 export function plantMeshes(r) {
@@ -91,14 +91,15 @@ export function plantMeshes(r) {
 const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
 // dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
-export function makeFlora(dens, O, rubInst, seed = 11, qf = 1) { // qf: quality tier cap factor (1 = full)
-  const cap = CAP.map((c) => Math.round(c * qf));
-  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), geos = plantMeshes(r);
+export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) { // qf: quality tier cap factor (1 = full); K: the sector scattered into, taking share of the global CAP
+  const { c: [Cx, Cz], f: [Fx, Fz], fs: [Sx, Sz], poses: PS, share } = K, cap = CAP.map((c) => Math.round(c * qf * share));
+  const sc = () => [Cx + U(-Sx, Sx), Cz + U(-Sz, Sz)]; // a random point of the sector's scatter box
+  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O, K), out = CAP.map(() => []), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), geos = plantMeshes(r);
   const rub = [];
   for (let i = 0; i < rubInst.length; i += 12) rub.push([rubInst[i], rubInst[i + 2], 0.85 * M.max(rubInst[i + 4], rubInst[i + 6]) + 0.05]);
-  const pose = (x, z, d) => POSES.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
+  const pose = (x, z, d) => PS.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
   const put = (k, x, z, s, tint) => {
-    if (out[k].length >= lim[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
+    if (out[k].length >= lim[k] || M.abs(x - Cx) > Fx || M.abs(z - Cz) > Fz) return 0;
     if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
@@ -120,9 +121,9 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1) { // qf: quality 
     if (lush) drift(...at(0.6));
     return 1;
   };
-  POSES.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
+  PS.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
   for (let i = 0; i < 16000 && (out[0].length < lim[0] || out[1].length < lim[1]); i++) {
-    const x = U(-22, 22), z = U(-10.5, 10.5), g = floorY(dens, x, z);
+    const [x, z] = sc(), g = floorY(dens, x, z);
     if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z)[1] ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
   }
   for (let i = 0; i < 26; i++) { const a = U(0, 6.28), d = U(0.6, 3.4); cluster(RUBBLE[0] + C(a) * d, RUBBLE[1] + S(a) * d); } // dress the rubble cone
@@ -182,12 +183,12 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1) { // qf: quality 
     const y = U(0.2, 2.6), p = [x, y, z], dir = r() < 0.75 ? [0, -1, 0] : norm([C(U(0, 6.28)), U(-0.3, 0.2), S(U(0, 6.28))]);
     if (dens(...p) > 0 || out[4].length > cap[4] - 20) return 0;
     const h = hit(p, dir, 3.5);
-    if (!h || h[0][1] > 3.4 || M.abs(h[0][0]) > 22 || M.abs(h[0][2]) > 10.5 || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2)) return 0;
+    if (!h || h[0][1] > 3.4 || M.abs(h[0][0] - Cx) > Sx || M.abs(h[0][2] - Cz) > Sz || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2)) return 0;
     if (lit(...add(h[0], scale(h[1], 0.4)))[1] > (relax ? 0.45 : 0.28) && r() > 0.1) return 0;
     return mush(h, fg.length & 1 ? 0 : 1);
   };
-  POSES.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
-  for (let i = 0; i < 4000 && fg.length < FUNGI.clusters; i++) fgTry(U(-22, 22), U(-10.5, 10.5), 0);
+  PS.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
+  for (let i = 0; i < 4000 && fg.length < FUNGI.clusters * share; i++) fgTry(...sc(), 0);
   // firefly anchors (a 64-entry table the vertex shader reads): spaced ground-plant sites plus a ring at the pool edge
   const gp = [];
   for (let k = 0; k < 3; k++) out[k].forEach((o) => gp.push([o[0], o[2], o[1]]));

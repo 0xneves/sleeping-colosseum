@@ -88,3 +88,15 @@ export function testHall(seed = 1) {
   P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
   return { prims: new Float32Array(L.flat()), count: L.length };
 }
+// The one global primitive list (all sectors' records, in carve order). A sector's own list is sectorPrims(world(), sector).
+export const world = testHall;
+export const MAXP = 255; // the u8 prim id of the baked vertices
+// The records of G = {prims, count} whose box (ZONE: its ellipsoid's), grown by 1 m, meets sector s's box: ORDER KEPT (carves keep working), 12 f32 each, at most MAXP. 1 m covers the smooth-blend radius (k <= 0.1 m) and the field's surface-projection reach; a record that misses the box by more cannot change any sample of it. CYL / ARCH extrude along their axis; a STAIR is boxed conservatively (base - rise .. base + rise).
+export const sectorPrims = (G, { box: [l, u] }) => {
+  const L = [];
+  for (let i = 0; i < G.count; i++) {
+    const r = G.prims.subarray(i * STRIDE, i * STRIDE + STRIDE), [t, , , a, , , , e, sx, sy, sz, f] = r, h = t == 1 || t == 2 ? [0, 1, 2].map((q) => q == a ? sz : sx) : [sx, t == 4 ? e * f : sy, sz];
+    if (h.every((v, q) => r[4 + q] - v - 1 <= u[q] && r[4 + q] + v + 1 >= l[q])) L.push(...r);
+  }
+  return { prims: new Float32Array(L), count: L.length / STRIDE };
+};

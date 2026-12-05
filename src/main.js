@@ -1,6 +1,6 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, getFlag, setFlag, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from './quality.js';
-import { testHall } from './layout.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP, SECTORS } from './quality.js';
+import { world, sectorPrims } from './layout.js';
 import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 import { getPose, POSES } from './poses.js';
@@ -19,7 +19,7 @@ async function main() {
   const g = await initGPU(canvas);
   if (!g) return;
   const t0 = DEV && performance.now(); // gen timing is dev-only (not in the release bytes)
-  const hall = testHall(1);
+  const hall = sectorPrims(world(1), SECTORS[0]);
   const D = await computeField(g.device, hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
   const mesh = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX);
   const vb = await projectMesh(g.device, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
@@ -58,7 +58,7 @@ async function main() {
   bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
   const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D, q);
   // Collision: the walker gets its own copy of D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
-  collide(D, S1_DIMS, S1_ORIGIN, VOX, dec);
+  collide(SECTORS[0], D, dec);
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags

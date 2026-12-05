@@ -1,6 +1,6 @@
 // Pure, deterministic rubble for the test hall: block shapes (convex, flat faces, chipped corners) + instances resting on the field's own floor.
 import { rng, norm, dot, sub } from './util.js';
-import { POSES } from './poses.js';
+import { SECTORS } from './quality.js';
 
 const SPEC = [[0.5, 0.42, 0.5], [0.55, 0.17, 0.45], [0.55, 0.28, 0.22], [0.35, 0.3, 0.7], [0.62, 0.34, 0.36]]; // block, slab, shard, long chunk, wedge: half extents
 const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -36,14 +36,14 @@ export const floorY = (dens, x, z) => {
   return y;
 };
 // Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] }. inst = 12 f32 each: pos, hash | scale, floorY | quat.
-export function makeDecor(P, count, dens, seed = 7) {
+export function makeDecor(P, count, dens, seed = 7, S = SECTORS[0]) { // S: the sector whose box, poses and scree extents bound the scatter
   let z0 = 0;
   while (P[z0 * 12] !== 5) z0++; // third ZONE record = rubble cone centre
-  const r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((z0 + 2) * 12 + 4);
+  const { c: [Cx, Cz], d: [Dx, Dz], ds: [Sx, Sz], poses: PS } = S, r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((z0 + 2) * 12 + 4);
   const sh = SPEC.map((s) => shapeGeo(r, s)), out = sh.map(() => []);
   const ground = (x, z) => floorY(dens, x, z);
   const add = (x, z, s, o = {}) => {
-    if (Math.abs(x) > 22.5 || Math.abs(z) > 11.3 || (s > 0.3 && Math.abs(z) < 1.1 && x < 18.5) || POSES.some((p) => Math.hypot(x - p.position[0], z - p.position[2]) < 2.5 + s)) return 0; // pose clearings; nave lane = pebbles only
+    if (Math.abs(x - Cx) > Dx || Math.abs(z - Cz) > Dz || (s > 0.3 && Math.abs(z) < 1.1 && x < 18.5) || PS.some((p) => Math.hypot(x - p.position[0], z - p.position[2]) < 2.5 + s)) return 0; // pose clearings; nave lane = pebbles only
     const g = ground(x, z);
     if (!(g === g)) return 0;
     const k = r() * SPEC.length | 0, sc = [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], t = o.t ?? (s > 1 ? 0.3 : 0.15), h = U(0, 3.14), a = norm([U(-t, t), 1, U(-t, t)]);
@@ -62,7 +62,7 @@ export function makeDecor(P, count, dens, seed = 7) {
     return add(...c, s) && (r() < 0.5 && add(c[0] + s * 0.65, c[1] + s * 0.4, s * 0.7, { t: 0.5 }), 1);
   });
   tries(200, () => { // scree where rock meets the floor, plus a few strays
-    const x = U(-22, 22), z = U(-11, 11), s = 0.15 + 0.75 * r() ** 2;
+    const x = Cx + U(-Sx, Sx), z = Cz + U(-Sz, Sz), s = 0.15 + 0.75 * r() ** 2;
     return (r() < 0.25 || [0, 1, 2, 3, 4].some((i) => dens(x + Math.cos(i * 1.26) * 0.8, 0.5, z + Math.sin(i * 1.26) * 0.8) > 0)) && add(x, z, s);
   });
   const geo = new Float32Array(sh.reduce((a, g) => a + g.length, 0)), draws = [], inst = [];

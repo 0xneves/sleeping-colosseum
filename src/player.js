@@ -1,10 +1,10 @@
 // Capsule walker (3 spheres) on the sdf collision field. Fixed 120 Hz sub-steps, deterministic, no DOM.
 import { sdf, grad } from './sdf.js';
-import { BREACH, BOUNDS } from './light.js';
+import { BOUNDS } from './light.js';
+import { SECTORS } from './quality.js';
 const R = 0.3, H = [0.3, 0.9, 1.5], G = 18, JV = 6, VT = 28, DT = 1 / 120, ST = 0.4, WK = 0.64;
 export const EYE = 1.7;
-const sx = BREACH[0] - 35; // the nave end, looking down the hall at the breach
-export const spawn = [sx, 0.05, BREACH[1], Math.atan2(0, BREACH[0] - sx)]; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z)
+export const spawn = SECTORS[0].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the hall's nave end, looking down at the breach
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
 export const respawn = () => { P.fill(0); [P[0], P[1], P[2]] = spawn; P[11] = P[1] + EYE; };

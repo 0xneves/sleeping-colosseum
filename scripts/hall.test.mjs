@@ -5,7 +5,7 @@ import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { makeDecor, gridDens } from '../src/decor.js';
-import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
+import { VOX, S1_DIMS, S1_ORIGIN, SECTORS } from '../src/quality.js';
 import * as SDF from '../src/sdf.js';
 import { P, step, respawn, spawn } from '../src/player.js';
 
@@ -22,7 +22,7 @@ export default async (t) => {
   const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
   const dec = makeDecor(hall.prims, hall.count, gridDens(D, S1_DIMS, S1_ORIGIN, VOX));
   // the field the game walks on, assembled the way main.js does (collision data must be a separate copy)
-  const collide = () => SDF.collide(D, S1_DIMS, S1_ORIGIN, VOX, dec);
+  const collide = () => SDF.collide(SECTORS[0], D, dec);
   await t('hall: render inputs (layout records, density grid, mesh, rubble) are bit-identical to develop@eef518c', () => {
     const m = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX), got = { prims: hex(hall.prims), D: hex(D), vbuf: hex(new Uint8Array(m.vbuf)), idx: hex(m.idx), geo: hex(dec.geo), inst: hex(dec.inst), draws: JSON.stringify(dec.draws) };
     assert.deepEqual(got, GOLDEN);

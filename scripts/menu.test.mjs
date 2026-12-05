@@ -9,7 +9,7 @@ import { collide } from '../src/sdf.js';
 import { createHash } from 'node:crypto';
 import { gridDens, makeDecor } from '../src/decor.js';
 import { bakeOpen } from '../src/light.js';
-import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from '../src/quality.js';
+import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP, SECTORS } from '../src/quality.js';
 
 const mem = (init) => { const d = { ...init }; return { d, getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => (d[k] = String(v)) }; };
 const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
@@ -72,7 +72,7 @@ export default async (t) => {
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
-    const c = collide(D, S1_DIMS, S1_ORIGIN, VOX, makeDecor(hall.prims, hall.count, dens));
+    const c = collide(SECTORS[0], D, makeDecor(hall.prims, hall.count, dens));
     assert.equal(c.length, D.length);
     assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), 'ec591be7f25bb3c1e65523d3');
   });
