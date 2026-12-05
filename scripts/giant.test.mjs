@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '178618/96696/b196030c', seek: ['65eccefd', 'b7da3cba', '0478f19d', 'd291b4b9', 'b452d29f', '4a2493b5', '629e1778', '5da0be7d', 'cff4728d'], walk: ['c717fba8', '0edb529c'] }; // recorded from the code at b79eaa7 (before the byte squeeze)
+const REF = { mesh: '181126/98232/44790bb6', seek: ['56d52225', '511a0572', '97a16c5e', 'e43c2dcf', '2ed263b0', '80c0815e', '665b00c4', '222157dc', 'dd87147f'], walk: ['68d2de3e', '5b3ddd6f'] }; // re-recorded for the portico redesign (the old pins pinned the tripod's behaviour and mesh, deliberately replaced)
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -62,7 +62,7 @@ export default async (t) => {
     assert.equal(new Set([...Array(NM).keys()].map((i) => SH[i * 8 + 5])).size, NM, 'distinct seeds');
   });
 
-  await t('giant: wake trigger = on the flat floor (r < 24 of 25); the vomitory and the mouth point rs stay dormant; rise 10..14 s; dormant is low (<= 7 m)', () => {
+  await t('giant: wake trigger = on the flat floor (r < 24 of 25); the vomitory and the mouth point rs stay dormant; rise 12..16 s; dormant is a low ruin ridge (<= 7 m, sunk <= 1 m)', () => {
     const r = (p) => Math.hypot(p[0] - 108, p[2] * E);
     assert.ok(r(MOUTH) > 24 && r(MOUTH) < 25, 'rs is just before the wake zone: r ' + r(MOUTH));
     for (const w of [[70, FA, -6.3], [78, FA, -6.3], MOUTH, [83.9, FA, -6.3]]) {
@@ -70,29 +70,62 @@ export default async (t) => {
       assert.equal(ST[I.MODE], 0, 'dormant for ' + w); assert.equal(ST[I.P], 0);
     }
     g.reset(); let top = 0; for (let i = 0; i < NM; i++) top = Math.max(top, ...corners(obb(i)).map((c) => c[1] - FA)); assert.ok(top <= 7, 'dormant top ' + top.toFixed(2));
-    const lo = Math.min(...[...Array(NM).keys()].map((i) => lowest(i))); assert.ok(lo > FA - 0.05, 'dormant resting on the floor ' + (lo - FA));
+    const lo = Math.min(...[...Array(NM).keys()].map((i) => lowest(i))); assert.ok(lo > FA - 1, 'dormant sunk at most 1 m into the floor ' + (lo - FA));
     g.reset(); g.step(DT, 83.9, FA, -6.3); assert.equal(ST[I.MODE], 0); g.step(DT, 87, FA, -6.3); assert.equal(ST[I.MODE], 1, 'wakes on the frame the walker is on the floor');
     let t1 = -1; for (let k = 2; k < 60 * 20; k++) { g.step(DT, 87, FA, -6.3); if (t1 < 0 && ST[I.MODE] >= 2) t1 = k * DT; } const t0 = 2 * DT;
-    assert.ok(t1 - t0 >= 10 && t1 - t0 <= 14, 'rise ' + (t1 - t0).toFixed(2) + ' s');
+    assert.ok(t1 - t0 >= 12 && t1 - t0 <= 16, 'rise ' + (t1 - t0).toFixed(2) + ' s');
   });
 
-  await t('giant: the rise is staggered (shoulders lift, then the torso tilts, the head emerges last) and rise progress rises monotonically 0 -> 1', () => {
-    let tS = -1, tT = -1, tH = -1, last = 0; const y2 = (() => { g.reset(); return [X[2 * 7 + 1], X[1 * 7 + 1], X[4 * 7 + 1] - X[1 * 7 + 1]]; })();
-    run(hold(88, -6.3), 14, (tm) => {
-      assert.ok(ST[I.P] >= last); last = ST[I.P];
-      if (tS < 0 && X[2 * 7 + 1] > y2[0] + 1.2) tS = tm; if (tT < 0 && X[1 * 7 + 1] > y2[1] + 6) tT = tm; if (tH < 0 && X[4 * 7 + 1] - X[1 * 7 + 1] > y2[2] + 2.5) tH = tm;
+  // the rise is a HEAVE: shudder, columns plant one by one, press, a catch and sink halfway, feet draw in, final lift, lintels settle, head last
+  const HEAVE = (() => { // one recording of the rise with a far walker
+    g.reset(); const o = { P: [], pel: [], sh: [], hd: [], mode: [], air: 0, sp: 0, lastC: null, pen: 0, pw: '', cnt: 0 }, W = [88, FA, -6.3];
+    for (let k = 0; k < 60 * 17; k++) {
+      g.step(DT, ...W); const tm = (k + 1) * DT;
+      o.P.push(ST[I.P]); o.pel.push(ST[I.PY] - FA); o.sh.push(X[1 * 7 + 1] - FA); o.hd.push((() => { const b = obb(1), c = obb(4); return [0, 1, 2].reduce((s2, d) => s2 + (c.c[d] - b.c[d]) * b.a[2][d], 0); })()); o.mode.push(ST[I.MODE]);
+      let air = 0; for (let i = 0; i < 4; i++) air += LIMB[i * 12 + 7]; o.air = Math.max(o.air, air);
+      const c = [7, 10, 13, 16].map((m) => [X[m * 7], X[m * 7 + 1], X[m * 7 + 2]]); if (o.lastC) for (let i = 0; i < 4; i++) o.sp = Math.max(o.sp, Math.hypot(c[i][0] - o.lastC[i][0], c[i][1] - o.lastC[i][1], c[i][2] - o.lastC[i][2]) / DT); o.lastC = c;
+      if (k % 6 == 0) for (let i = 0; i < NM; i++) for (let j = i + 1; j < NM; j++) if (depth(i, j) > 2) { const d = pen(obb(i), obb(j)); if (d > o.pen) { o.pen = d; o.pw = i + '-' + j + '@' + tm.toFixed(1); } }
+    }
+    g.reset(); return o;
+  })();
+  await t('giant rise: monotone progress 0 -> 1 in 12..16 s, one limb airborne at a time, pelvis and shoulders lift, the head lifts last', () => {
+    const H = HEAVE; for (let k = 1; k < H.P.length; k++) assert.ok(H.P[k] >= H.P[k - 1]); assert.equal(H.P[H.P.length - 1], 1); assert.ok(H.air <= 1, 'airborne ' + H.air);
+    const n = H.P.length, last = (a) => a[n - 1], first = (a) => a[0], at = (a, f) => { const t = first(a) + (last(a) - first(a)) * f; for (let k = 0; k < n; k++) if ((last(a) > first(a) ? a[k] >= t : a[k] <= t)) return k * DT; return 99; };
+    const tp = at(H.pel, 0.9), ts = at(H.sh, 0.9), th = at(H.hd, 0.5); console.log(`     giant rise: pelvis 90% at ${tp.toFixed(1)} s, shoulders 90% at ${ts.toFixed(1)} s, head 50% at ${th.toFixed(1)} s`);
+    assert.ok(tp < th && ts < th, 'the head lifts last'); assert.ok(last(H.pel) - first(H.pel) > 5.5 && last(H.sh) - first(H.sh) > 12, 'pelvis and shoulders rise');
+  });
+  await t('giant rise: a catch halfway (shoulder height falls by >= 0.25 m after a local peak around P 0.5-0.6, then climbs on), a first shudder, no sudden jumps', () => {
+    const H = HEAVE; let k0 = H.P.findIndex((p) => p >= 0.5), k1 = H.P.findIndex((p) => p >= 0.62), pk = -1e9, dip = 0;
+    for (let k = k0; k < k1; k++) { pk = Math.max(pk, H.sh[k]); dip = Math.max(dip, pk - H.sh[k]); } assert.ok(dip >= 0.25, 'sink ' + dip.toFixed(2)); assert.ok(H.sh[H.sh.length - 1] > pk + 4, 'climbs on');
+    const ks = H.P.findIndex((p) => p >= 0.05), kd = H.P.findIndex((p) => p >= 0.12); let lo = 1e9, hi = -1e9; for (let k = ks; k < kd; k++) { lo = Math.min(lo, H.pel[k]); hi = Math.max(hi, H.pel[k]); } assert.ok(hi - lo >= 0.05, 'shudder ' + (hi - lo)); assert.ok(hi - lo < 0.5);
+    for (let k = 1; k < H.pel.length; k++) assert.ok(Math.abs(H.pel[k] - H.pel[k - 1]) < 0.12, 'pelvis step ' + (H.pel[k] - H.pel[k - 1]));
+  });
+  await t('giant rise: nothing passes through anything (non-adjacent masses penetrate <= 0.5 m, sampled every 0.1 s), hands and feet move <= 8 m/s, dormant max height 7 m', () => {
+    console.log(`     giant rise: max non-adjacent interpenetration ${HEAVE.pen.toFixed(2)} m (${HEAVE.pw}), max contact speed ${HEAVE.sp.toFixed(2)} m/s`);
+    assert.ok(HEAVE.pen <= 0.5, 'rise interpenetration ' + HEAVE.pen + ' ' + HEAVE.pw); assert.ok(HEAVE.sp <= 8, 'speed ' + HEAVE.sp);
+    g.reset(); let top = 0; for (let i = 0; i < NM; i++) top = Math.max(top, ...corners(obb(i)).map((c) => c[1] - FA)); assert.ok(top <= 7, 'dormant max height ' + top);
+  });
+
+  await t('giant walk: the body leans onto the other three before every lift (>= 1.1 m toward the support side, fore-aft lean), the lifted hand/foot moves <= 4.1 m/s, the stride is short (<= 4.6 m)', () => {
+    let prev = -1, nl = 0, minLat = 1e9, minFa = 1e9, sp = 0, last = null, st = 0;
+    run(hold(88, -6.3), 100, (tm) => {
+      const a = ST[I.SWL]; if (ST[I.MODE] < 2) return;
+      if (a >= 0 && prev < 0) { nl++; minLat = Math.min(minLat, -ST[16] * (a & 1 ? -1 : 1)); const fa = a < 2 ? -ST[17] : ST[17]; minFa = Math.min(minFa, fa); st = Math.max(st, ST[45]); }
+      prev = a; const c = [7, 10, 13, 16].map((m) => [X[m * 7], X[m * 7 + 1], X[m * 7 + 2]]);
+      if (last) for (let i = 0; i < 4; i++) sp = Math.max(sp, Math.hypot(c[i][0] - last[i][0], c[i][1] - last[i][1], c[i][2] - last[i][2]) / DT); last = c;
     });
-    assert.ok(tS > 0 && tS < tT && tT < tH, `order shoulders ${tS.toFixed(1)} < torso ${tT.toFixed(1)} < head ${tH.toFixed(1)}`); assert.equal(last, 1);
+    console.log(`     giant walk: ${nl} lifts, min lean toward support ${minLat.toFixed(2)} m, min fore-aft lean ${minFa.toFixed(2)} m, peak contact speed ${sp.toFixed(2)} m/s, longest stride ${st.toFixed(2)} m`);
+    assert.ok(nl >= 8); assert.ok(minLat >= 1.1, 'lean ' + minLat); assert.ok(minFa >= 0.8, 'fore-aft lean ' + minFa); assert.ok(sp <= 4.1, 'speed ' + sp); assert.ok(st <= 4.6, 'stride ' + st);
   });
 
   // one recording of the long scenario shared by the cases below
   const R = { n: 0, drift: 0, swings: [], air: 0, under: 1e9, below: 1e9, ground: 0, headTop: [], pel: [], hy: 0, hp: 0, hv: 0, tr: 0, bad: 0, maxd: 0, mind: 1e9, ang: [1e9, 0], clamped: 0, nan: 1, cont: 1e9 };
   const record = (ground) => {
-    const O = { drift: 0, swings: [], air: 0, below: 1e9, pel: [1e9, -1e9], head: [1e9, -1e9], hy: 0, hp: 0, hv: 0, tr: 0, fin: 1, ik: [1e9, 0, 1e9, 0, 0], tf: [], frames: 0, mode: new Set(), contacts: 0 };
+    const O = { rise: 1e9, drift: 0, swings: [], air: 0, below: 1e9, pel: [1e9, -1e9], head: [1e9, -1e9], hy: 0, hp: 0, hv: 0, tr: 0, fin: 1, ik: [1e9, 0, 1e9, 0, 0], tf: [], frames: 0, mode: new Set(), contacts: 0 };
     const ref = [null, null, null, null], st = [-1, -1, -1, -1], prev = { hy: 0, h: Math.PI };
     const gf = ground || g.arenaGround;
     run(SCEN, TEND, (tm, k) => {
-      O.frames++; O.mode.add(ST[I.MODE]); if (!finite()) O.fin = 0;
+      O.frames++; O.mode.add(ST[I.MODE]); if (ST[I.MODE] >= 2 && O.rise > tm) O.rise = tm; if (!finite()) O.fin = 0;
       let air = 0;
       for (let i = 0; i < 4; i++) {
         const sw = LIMB[i * 12 + 7], m = 7 + 3 * i, c = [X[m * 7], X[m * 7 + 1], X[m * 7 + 2]];
@@ -103,7 +136,7 @@ export default async (t) => {
         }
         O.below = Math.min(O.below, lowest(m) - gf(c[0], c[2]));
         O.ik[0] = Math.min(O.ik[0], IKA[i * 3 + 1]); O.ik[1] = Math.max(O.ik[1], IKA[i * 3 + 1]); O.clamped = (O.clamped || 0) + IKA[i * 3 + 2];
-        O.ik[4] = Math.max(O.ik[4], IKA[i * 3] / (i < 2 ? 25 : 11)); O.ik[2] = Math.min(O.ik[2], IKA[i * 3] / (i < 2 ? 25 : 11));
+        O.ik[4] = Math.max(O.ik[4], IKA[i * 3] / (i < 2 ? 21 : 7.7)); O.ik[2] = Math.min(O.ik[2], IKA[i * 3] / (i < 2 ? 21 : 7.7));
         O.contacts = Math.max(O.contacts, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E));
       }
       O.air = Math.max(O.air, air);
@@ -136,10 +169,10 @@ export default async (t) => {
   await t('giant d: gait timing (cycle 6.4..8 s ~0.15 Hz, swing 1..1.55 s, one limb airborne at most) and body/head height bounds', () => {
     const O = getBase(); console.log(`     giant gait: ${O.swings.length} swings, pelvis ${O.pel.map((v) => v.toFixed(2))}, head top ${O.head.map((v) => v.toFixed(2))} m above the floor, turn max ${(O.tr / DEG).toFixed(2)} deg/s, head max ${(O.hv / DEG).toFixed(1)} deg/s`);
     assert.equal(O.air, 1, 'max airborne ' + O.air);
-    for (const [, a, b] of O.swings) assert.ok(b - a >= 1 && b - a <= 1.55, 'swing ' + (b - a).toFixed(2));
+    for (const [, a, b] of O.swings) if (a > O.rise) assert.ok(b - a >= 1 && b - a <= 1.55, 'swing ' + (b - a).toFixed(2)); // the rise's own limb swings (2-4 s each) are tested separately
     const per = []; for (let i = 0; i < 4; i++) { const s = O.swings.filter((x) => x[0] == i); for (let k = 1; k < s.length; k++) per.push(s[k][1] - s[k - 1][1]); }
     per.sort((a, b) => a - b); assert.ok(per[0] >= 6.4, 'min period ' + per[0]); const med = per[per.length >> 1]; assert.ok(med >= 6.4 && med <= 8, 'median period ' + med);
-    assert.ok(O.pel[0] >= 7.2 && O.pel[1] <= 8.8, 'pelvis height ' + O.pel); assert.ok(O.head[0] >= 24 && O.head[1] <= 28, 'head top ' + O.head);
+    assert.ok(O.pel[0] >= 7.7 && O.pel[1] <= 9.7, 'pelvis height ' + O.pel); assert.ok(O.head[0] >= 24 && O.head[1] <= 28, 'head top ' + O.head);
     // the sag: a footfall dents the body by a visible but modest amount and it recovers
     assert.ok(O.pel[1] - O.pel[0] >= 0.15 && O.pel[1] - O.pel[0] <= 0.9, 'sag range ' + (O.pel[1] - O.pel[0]));
   });
@@ -211,7 +244,7 @@ export default async (t) => {
     g.reset();
   });
 
-  await t('giant i: parts bear on each other: parent/child boxes touch (gap <= 0.2 m), non-adjacent masses penetrate <= 0.8 m (adjacent = within 2 tree hops)', () => {
+  await t('giant i: parts bear on each other: parent/child boxes touch (gap <= 0.2 m), non-adjacent masses penetrate <= 0.5 m (adjacent = within 2 tree hops)', () => {
     let gap = 0, pdp = 0, worst = '';
     run(SCEN, 90, (tm, k) => {
       if (k % 40) return;
@@ -219,7 +252,7 @@ export default async (t) => {
       for (let i = 0; i < NM; i++) for (let j = i + 1; j < NM; j++) if (depth(i, j) > 2) { const d = pen(obb(i), obb(j)); if (d > pdp) { pdp = d; worst = i + '-' + j + '@' + tm.toFixed(1); } }
     });
     console.log(`     giant masses: max parent gap ${gap.toFixed(2)} m, max non-adjacent interpenetration ${pdp.toFixed(2)} m (${worst})`);
-    assert.ok(gap <= 0.2, 'gap ' + gap.toFixed(3)); assert.ok(pdp <= 0.8, 'interpenetration ' + pdp.toFixed(3) + ' ' + worst);
+    assert.ok(gap <= 0.2, 'gap ' + gap.toFixed(3)); assert.ok(pdp <= 0.5, 'interpenetration ' + pdp.toFixed(3) + ' ' + worst);
   });
 
   await t('giant j: all four contacts stay inside the floor ellipse margin (r <= 22 of 25) for walkers all around the floor', () => {
@@ -285,14 +318,16 @@ export default async (t) => {
     for (let t = 0; t < a.ib.length; t += 3) { const [p, q, r] = [a.ib[t] * 11, a.ib[t + 1] * 11, a.ib[t + 2] * 11], m = Math.floor(a.vb[p + 6] / 64), A = a.vb.subarray(p, p + 3), B = a.vb.subarray(q, q + 3), C = a.vb.subarray(r, r + 3); vol[m] += dot(A, crs(B, C)) / 6; }
     for (let m = 0; m < NM; m++) assert.ok(vol[m] > 1, 'mass ' + m + ' volume ' + vol[m]);
   });
-  await t('giantgfx.genMesh: every mass stays inside its collider box + 0.45 m, and uses its mass index; the broken corner is really missing', () => {
+  await t('giantgfx.genMesh: every mass stays inside its collider box + 0.45 m, and uses its mass index; the big flank chunk of the stele is really missing', () => {
     const a = gx.genMesh(), seen = new Set(), best = (m, s) => { let d = 1e9; for (let i = 0; i < a.nv; i++) if (Math.floor(a.vb[i * 11 + 6] / 64) == m) { const h = SH.subarray(m * 8, m * 8 + 3); d = Math.min(d, Math.hypot(a.vb[i * 11] - s[0] * h[0], a.vb[i * 11 + 1] - s[1] * h[1], a.vb[i * 11 + 2] - s[2] * h[2])); } return d; };
     for (let i = 0; i < a.nv; i++) {
       const m = Math.floor(a.vb[i * 11 + 6] / 64); seen.add(m); const h = SH.subarray(m * 8, m * 8 + 3);
       for (let k = 0; k < 3; k++) assert.ok(Math.abs(a.vb[i * 11 + k]) <= h[k] + 0.45, `mass ${m} axis ${k}: ${a.vb[i * 11 + k]} vs ${h[k]}`);
     }
     assert.equal(seen.size, NM);
-    assert.ok(best(1, [1, 1, 1]) > best(1, [-1, 1, 1]) + 0.2, 'torsoHi corner (+x +y +z) is bitten off: ' + best(1, [1, 1, 1]) + ' vs ' + best(1, [-1, 1, 1]));
+    const cnt = (s2) => { const h = SH.subarray(8, 11); let n = 0; for (let i = 0; i < a.nv; i++) if (Math.floor(a.vb[i * 11 + 6] / 64) == 1 && Math.hypot(a.vb[i * 11] - s2[0] * h[0], a.vb[i * 11 + 1] - s2[1] * h[1], a.vb[i * 11 + 2] - s2[2] * h[2]) < 2.5) n++; return n; }, others = []; // vertices within 2.5 m of each corner of the upper stele
+    for (let b = 0; b < 8; b++) if (b != 5) others.push(cnt([b & 1 ? 1 : -1, b & 2 ? 1 : -1, b & 4 ? 1 : -1])); others.sort((p, q) => p - q);
+    assert.ok(cnt([1, -1, 1]) < 0.5 * others[3], 'the big flank chunk (+x -y +z) of the upper stele is missing: ' + cnt([1, -1, 1]) + ' vertices near it vs median ' + others[3]);
   });
   await t('giantgfx.fitShadow: contains every mass sphere at sampled times, depth range holds the arena box, origin snapped to whole texels', () => {
     const m = new Float32Array(16), P = (x, y, z) => [0, 1, 2].map((a) => m[a] * x + m[4 + a] * y + m[8 + a] * z + m[12 + a]);
@@ -342,7 +377,7 @@ export default async (t) => {
   });
   await t('reference: X, EV and the page-read ST slots after seek(T, 86.5, 5.8, -6.3) are bit-identical to the recorded hashes', () => {
     const out = [];
-    for (const T of [0, 3, 6, 9, 12.5, 15.22, 20.2, 30, 49.6]) { g.seek(T, 86.5, FA, -6.3); out.push(hx8(pose(2166136261))); }
+    for (const T of [0, 2, 5, 8, 11.5, 14.5, 18, 24, 40]) { g.seek(T, 86.5, FA, -6.3); out.push(hx8(pose(2166136261))); }
     g.reset(); assert.deepEqual(out, REF.seek);
   });
   await t('reference: a run with a moving walker (X, EV, slots every 30th frame, then collide results on a grid) is bit-identical to the recorded hash', () => {
