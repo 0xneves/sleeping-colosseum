@@ -2,18 +2,21 @@ import { SOLID_WGSL, POST_WGSL } from './shaders.js';
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
-import { MOON, POOL, lightMatrix } from './light.js';
-import { sgData } from './quality.js';
+import { MOON, lightMatrix, roomBlock } from './light.js';
+import { sgData, NFF } from './quality.js';
+import { CAP } from './stream.js';
+import { TOP } from './rooms.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.11, 0.19, 0.29, 0]; // night-sky ambient (linear), scaled by openness in the shader
-const BOUNCE = 0.4; // fake bounce strength off the moon pool
+const BOUNCE = 0.4; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
+const RPS = 32; // floats per room in the room-params buffer RP (8 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
-// Streamed rooms: draw.add(id, room) / draw.del(id) / draw.win(box) / draw.plugs(list) change what is drawn; the moon shadow map (q.sm, ONE sliding ortho window) is re-rendered only when a room or the window changed. q = quality tier row (steps, sm).
+// Streamed rooms: draw.add(id, room = {sec, prims, n, mesh, vb, dt, op, info (rooms.js descriptor), main (on the main path)}) / draw.del(id) / draw.win(box) / draw.plugs(list) change what is drawn; the moon shadow map (q.sm, ONE sliding ortho window) is re-rendered only when a room or the window changed. q = quality tier row (steps, sm).
 export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const rp = (d) => device.createRenderPipeline(d), TU = GPUTextureUsage, BU = GPUBufferUsage;
   const mod = device.createShaderModule({ code: SOLID_WGSL });
@@ -40,22 +43,26 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(), dirty = 1, np = 0, wk = '';
-  U.set([...MOON, 0, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
+  U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
+  // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
+  const rpd = new Float32Array(4 + CAP * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
+  rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
+  const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
-  // Dummy fungi-glow inputs of the shaft pass (rooms bake no glow yet): one zero texel, unit grid.
-  const zt = device.createTexture({ size: [1, 1, 1], dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING }), zg = mkBuf(device, 48, BU.UNIFORM, new Float32Array([0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0]));
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
-  const add = (id, { sec, prims, n, mesh, vb, dt, op }) => {
+  const add = (id, { sec, prims, n, mesh, vb, dt, op, info: i, main }) => {
+    const s = slots.shift() ?? 0;
+    park(s, roomBlock(i, main));
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
-    const sg = mkBuf(device, 48, BU.UNIFORM, sgData(sec, z0, n)), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
+    const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
-    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [15, sg]]; // bindings shared by every scene pipeline
-    R.set(id, { mesh, kill: [ib, pb, sg, vb, dt, ot], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]) });
+    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg]]; // bindings shared by every scene pipeline
+    R.set(id, { slot: s, mesh, kill: [ib, pb, sg, vb, dt, ot], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]) });
     dirty = 1;
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), slots.push(r.slot), (dirty = 1); };
   let depth, msaa, hdr, sht, bgp, bgs, shv, bl = [], bgd = [], bgu = [];
   const clamp = lin, t0 = performance.now();
   const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14, 15][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
@@ -72,10 +79,10 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       sht = mk(W / 2, H / 2); shv = sht.createView();
       bl = [...Array(NB)].map((_, k) => mk(W / 2 ** (k + 1), H / 2 ** (k + 1)));
       const bv = bl.map((b) => b.createView());
-      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp, null, null, zt.createView(), zg); // shafts; the fog glow input is the dummy (no room bakes fungi yet)
+      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp, null, null, rpb); // shafts: march the shared moon map, glow around each room's patch (room params)
       bgd = bv.map((_, k) => bgf(pbd, k ? bv[k - 1] : hv, null, null, clamp));
       bgu = bv.map((_, k) => k < NB - 1 && bgf(pbu, bv[k + 1], null, null, clamp));
-      bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0]);
+      bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0], rpb);
     }
     const { p, yaw, pitch } = cam, cp = Math.cos(pitch);
     const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];
@@ -83,7 +90,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
     const t = 1 / Math.tan(cam.fov || 0.6), n = 0.1, z = 120;
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
-    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); if (cam.lit) U.set(cam.lit, 32); // fog slot: the bounce source = the moonlit patch of the walker's room
+    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36);
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
     device.queue.writeBuffer(ub, 0, U);
     const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];

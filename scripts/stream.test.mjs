@@ -11,6 +11,7 @@ import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf
 import { evalGridCPU } from '../src/field.js';
 import * as pl from '../src/player.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { roomBlock } from '../src/light.js';
 
 const SEEDS = 60, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
@@ -214,6 +215,19 @@ const run = async (t) => {
   await t('shaders: door plug entries exist; no v1 position-keyed terms (arena x > 60, cam.x > 27.5, x fades) remain in the scene / shaft shaders a room can trigger', () => {
     assert.match(SOLID_WGSL, /fn vl\(/); assert.match(SOLID_WGSL, /fn fv\(/);
     for (const w of [SOLID_WGSL, POST_WGSL]) for (const bad of ['sg.o.x>60.', 'cam.x>27.5', 'step(62.,p.x)', 'step(64.,w.x)', 'step(-63.,w.x)']) assert.ok(!w.includes(bad), bad);
+  });
+  await t('shaders: room params, no position-keyed or dead v1 terms left (arena guard, hall ledge, 260 literal, pool anchor, shaft cap), RP block is 8 vec4 and matches the descriptor', () => {
+    for (const w of [SOLID_WGSL, POST_WGSL]) for (const bad of ['false&&', 'u.fog.xz', 'u.fog.xyz', '260u', '14.5', '11.4', 'abs(p.z)', 'ledge=', 'SGP', 'AN[']) assert.ok(!w.includes(bad), bad);
+    assert.match(SOLID_WGSL, /var<storage,read> RP:array<V4>/); assert.match(POST_WGSL, /@binding\(14\) var<storage,read> RP/); assert.match(SOLID_WGSL, /1u\+u32\(sg\.k\.x\)\*8u/);
+    for (const s of [1, 42]) {
+      const m = gen(seedOf(s)), c = roomsOf(m);
+      for (const f of c.info) {
+        const b = roomBlock(f, m.path.includes(f.id));
+        assert.equal(b.length, 32); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id));
+        assert.ok(b[3] > 0.2 && b[7] > 0.2, 'patch half extents'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] > 3, 'ceiling');
+        assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
+      }
+    }
   });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;
