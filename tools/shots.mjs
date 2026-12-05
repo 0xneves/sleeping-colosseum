@@ -1,4 +1,4 @@
-// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] [--menu: start screen, pause menu, one pose] (PNGs land in shots/<label>/<pose>.png; ad-hoc close-up: file <name>.png, default cam.png)
+// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] [--menu: start screen, pause menu, one pose] (PNGs land in shots/<label>/<pose>.png; ad-hoc close-up: file <name>.png, default cam.png)
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
 // Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
@@ -11,20 +11,23 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { POSES } from '../src/poses.js';
+import { parseViewports, viewportArg, sizeSuffix } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
 const label = arg('--label', 'latest'), bench = flag('--bench');
-const [W, H] = bench ? [2560, 1440] : [1600, 900];
+const probe = flag('--probe'), dev = bench || probe; // --probe: DEV build, per state: visibilityState, rAF cadence, GPU-awaited frame time, adapter, canvas size (needs a --menu run for the states)
+const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
+let [W, H] = vps[0];
 const cam = arg('--cam', '');
 const menu = flag('--menu');
 const names = menu ? ['start', 'pause', 'nave'] : cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
 const APP = process.env.CHROME || 'Google Chrome'; // only selects the app bundle given to `open -a`; Chrome is never spawned directly
-const html = resolve(root, bench ? 'dist/bench.html' : 'dist/index.html'); // bench needs the DEV build (window.__bench is not shipped in release)
+const html = resolve(root, dev ? 'dist/bench.html' : 'dist/index.html'); // bench needs the DEV build (window.__bench is not shipped in release)
 
 if (!flag('--no-build')) {
-  const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(bench ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(dev ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
   if (r.status) process.exit(r.status);
 }
 let server;
@@ -89,10 +92,18 @@ try {
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => logs.push('[pageerror] ' + e.message));
   const cdp = await page.createCDPSession();
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  const setVp = () => cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await setVp();
+  const probeRows = [];
+  const measure = (tag) => page.evaluate(async () => { // rAF cadence over 61 frames, then __bench (GPU-awaited, rAF-independent)
+    const ts = await new Promise((ok) => { const t = []; const f = (x) => (t.push(x), t.length < 61 ? requestAnimationFrame(f) : ok(t)); requestAnimationFrame(f); });
+    const d = ts.slice(1).map((x, i) => x - ts[i]), c = document.querySelector('canvas'), b = await window.__bench(60, 10);
+    return { vis: document.visibilityState, focus: document.hasFocus(), rafMean: d.reduce((a, x) => a + x, 0) / d.length, rafWorst: Math.max(...d), gpuMean: b.mean, gpuWorst: b.worst, canvas: `${c.width}x${c.height}`, dpr: devicePixelRatio, ms: window.__ms };
+  }).then((r) => probeRows.push({ tag, ...r }));
   let adapter = '';
   const benchRows = [];
   const shoot = async (n) => {
+    const sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const ui = menu && n != 'nave'; // menu shots load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     await page.goto(`${base}${ui ? '' : '?' + (cam ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n))}`, { waitUntil: 'load' });
@@ -102,15 +113,25 @@ try {
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await new Promise((r) => setTimeout(r, bench ? 2500 : 1500)); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);
-    if (bench) { const b = await page.evaluate(() => window.__bench(60, 10)); ms = b.mean; benchRows.push({ n, ...b }); } // GPU-awaited, rAF-independent
+    if (probe) await measure(`${n}${sx}`);
+    if (bench) { const b = await page.evaluate(() => window.__bench(60, 10)); ms = b.mean; benchRows.push({ n: n + sx, ...b }); } // GPU-awaited, rAF-independent
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
-    const file = join(out, `${n}.png`);
+    const file = join(out, `${n}${sx}.png`);
     writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64')); // raw CDP: page.screenshot() calls bringToFront (steals focus)
     console.log(bench ? `${n}: bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
+    if (probe && n == 'pause') { await page.evaluate(() => __go('lock')); await new Promise((r) => setTimeout(r, 500)); await measure(`play${sx}`); } // playing state: __go('lock') needs no real pointer lock
     for (const l of logs) console.log('   ' + l);
   };
-  for (const n of names) {
-    try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n}: ${e.message}`); await shoot(n); } // one bounded retry
+  for (const vp of vps) {
+    [W, H] = vp; await setVp();
+    for (const n of names) {
+      try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n}: ${e.message}`); await shoot(n); } // one bounded retry
+    }
+  }
+  if (probeRows.length) {
+    const f = (x) => x.toFixed(2).padStart(8);
+    console.log('\nPROBE state-size        vis      focus  rAF mean  rAF max  GPU mean  GPU max  canvas  dpr');
+    for (const p of probeRows) console.log(`${p.tag.padEnd(18)} ${p.vis.padEnd(8)} ${String(p.focus).padEnd(6)} ${f(p.rafMean)} ${f(p.rafWorst)} ${f(p.gpuMean)} ${f(p.gpuWorst)}  ${p.canvas} ${p.dpr}`);
   }
   if (bench && benchRows.length) {
     const f = (x) => x.toFixed(2).padStart(8);
@@ -118,7 +139,7 @@ try {
     for (const b of benchRows) console.log(`${b.n.padEnd(9)}${f(b.mean)} ${f(b.worst)}`);
     console.log(`overall mean ${(benchRows.reduce((a, b) => a + b.mean, 0) / benchRows.length).toFixed(2)} ms`);
   }
-  console.log(`adapter: ${adapter}\nviewport ${W}x${H} dsf 1`);
+  console.log(`adapter: ${adapter}\nviewports ${vps.map((v) => v.join('x')).join(', ')} dsf 1`);
   console.log(`chrome: 1 launch, hidden (open -g -j), profile ${profile}`);
 } catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
 await cleanup();

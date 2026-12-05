@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
+import { parseViewports, viewportArg, sizeSuffix } from '../tools/viewport.mjs';
 import { parsePs, chromeTree, parseFrontPid } from '../tools/procs.mjs';
 
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -33,5 +34,15 @@ export default async (t) => {
       ' 32 31 /Helper --type=renderer --user-data-dir=/tmp/h-2', ' 33 1 /usr/bin/open -g -n -a Google Chrome --args --user-data-dir=/tmp/h-2'].join('\n'));
     const r = chromeTree(rows, '--user-data-dir=/tmp/h-2');
     assert.deepEqual(r.main, [31]); assert.deepEqual(r.tree.sort((a, b) => a - b), [30, 31, 32, 33]);
+  });
+  await t('tools.viewport: parses WxH lists, rejects junk, suffixes names so sizes never collide', () => {
+    assert.deepEqual(parseViewports('1600x900,390X844,1600x900'), [[1600, 900], [390, 844]]);
+    for (const bad of ['', '390', '0x10', '390x', 'axb', '1600x900;5x5', '99999x10']) assert.throws(() => parseViewports(bad), /bad --viewport/);
+    assert.equal(viewportArg(['--menu', '--viewport=1x2,3x4']), '1x2,3x4');
+    assert.equal(viewportArg(['--viewport', '390x844']), '390x844');
+    assert.equal(viewportArg(['--menu']), undefined);
+    assert.equal(sizeSuffix([[1600, 900]], [1600, 900]), '');
+    assert.equal(sizeSuffix([[390, 844]], [390, 844]), '-390x844');
+    assert.equal(sizeSuffix([[1600, 900], [390, 844]], [1600, 900]), '-1600x900');
   });
 };
