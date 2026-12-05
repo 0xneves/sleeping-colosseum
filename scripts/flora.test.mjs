@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { testHall } from '../src/layout.js';
+import { createHash } from 'node:crypto';
+import { testHall, world, sectorPrims } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
 import { makeDecor, gridDens } from '../src/decor.js';
 import { makeFlora, plantMeshes, litAt, LIT, CAP } from '../src/flora.js';
@@ -99,5 +100,20 @@ export default async (t) => {
       if (at > far + 10) ok++;
     }
     assert.ok(ok >= 4, 'bright at cluster ' + ok);
+  });
+  // ---- the hall's growth is locked: the sector change (d74a540) thinned and re-seeded it (share 0.88); it is restored to the placement of 757a297 (verified float for float by running both modules side by side: flora instances, geometry, fungi rows, draw table and firefly anchors identical; decor identical too) and pinned here. The hall's prim list, density grid and light bake are pinned against b5aa487 (the BASE of the corridor slice): only flora and the corridor changed.
+  const hx = (a) => createHash('sha256').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex').slice(0, 16);
+  await t('flora: the hall placement equals the one at 757a297 (3954 plants: hash pinned), the hall keeps its whole budget, the corridor has its own', () => {
+    assert.equal(SC[0].share, 1);
+    assert.ok(SC[1].share > 0 && SC[1].share !== SC[0].share, 'the corridor budget is separate');
+    assert.deepEqual([n, hx(F.inst), hx(F.geo), hx(F.anch), F.fg.length, JSON.stringify(F.draws)], [3954, '959363a41fad69cb', '56490a127bb3ab50', '9fe2c1e3f5cb9bc1', 34, '[[462,0,2623,0],[1128,462,759,2623],[252,1590,113,3382],[1200,1842,80,3495],[336,3042,379,3575]]']);
+    assert.equal(hx(dec.inst), 'a357b587449351d4', 'hall decor');
+  });
+  await t('hall: the hall sector prim list, density grid and light bake are bit-identical to b5aa487 (hashes pinned): only flora and the corridor changed', () => {
+    const L = sectorPrims(world(1), SC[0]);
+    assert.equal(L.count, 255);
+    assert.equal(hx(L.prims), 'c81b1e93810eb6d7', 'prim list');
+    assert.equal(hx(D), '2b41e8d00b2376e6', 'density grid');
+    assert.equal(hx(O), '6bd619bb2c4b62de', 'light bake');
   });
 };

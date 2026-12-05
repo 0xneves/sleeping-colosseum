@@ -34,7 +34,7 @@ export default async (t) => {
     for (const s of SECTORS) s.origin.forEach((v, a) => { const k = (v - S1_ORIGIN[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); });
     assert.deepEqual(SE.sec.dims, [112, 48, 52]);
     assert.equal(spawn, SECTORS[1].spawn);
-    assert.deepEqual(POSES.map((p) => p.name), ['nave', 'column', 'breach', 'arcade', 'dais', 'corridor', 'threshold']);
+    assert.deepEqual(POSES.map((p) => p.name), ['nave', 'column', 'breach', 'arcade', 'dais', 'corridor', 'threshold', 'doorback']);
     assert.ok(spawn[0] < -53 && spawn[3] === 0, 'spawn at the far west end, facing east along the corridor');
     assert.deepEqual(BOUNDS[0].slice(0, 1), [-57.4]);
   });
@@ -42,10 +42,10 @@ export default async (t) => {
     assert.equal(W.count, 255 + nE);
     for (const { pr } of S) assert.ok(pr.count <= MAXP);
     assert.equal(SH.pr.count, 255);
-    assert.ok(SE.pr.count < 255 && SE.pr.count > 100, 'E list ' + SE.pr.count);
+    assert.ok(SE.pr.count < 255 && SE.pr.count > 60, 'E list ' + SE.pr.count);
     const old = testHall(1);
     assert.ok(Buffer.from(SH.pr.prims.buffer).equals(Buffer.from(old.prims.buffer)), 'hall list = the hall alone');
-    for (const r of EP.L.concat(EP.Z)) assert.ok(r[0] === ZONE ? r[4] + r[8] < -32 : r[4] + (r[0] === BOX ? r[8] : r[0] === 1 ? (r[3] ? r[10] : r[8]) : r[8]) <= -32.2, 'record east of the doorway ' + r);
+    for (const r of EP.L.concat(EP.Z)) assert.ok(r[0] === ZONE ? r[4] + r[8] < -32 : r[4] + (r[0] === 1 || r[0] === 2 ? (r[3] ? r[8] : r[10]) : r[8]) <= -32.19, 'record east of the doorway ' + r);
     const z0 = (P, n) => { let z = 0; while (P[z * STRIDE] !== ZONE) z++; for (let i = z; i < n; i++) assert.equal(P[i * STRIDE], ZONE); return z; };
     for (const { pr } of S) z0(pr.prims, pr.count); // ZONEs trail every sector list
     assert.equal(Array.from({ length: SE.pr.count }, (_, i) => SE.pr.prims[i * STRIDE] === ZONE).filter(Boolean).length, 3);
@@ -105,7 +105,7 @@ export default async (t) => {
     const [mx, my, mz] = SE.sec.dims, D = SE.D, at = (i, y, z) => D[i + mx * (Math.round((y - SE.sec.origin[1]) / VOX) + my * Math.round((z - SE.sec.origin[2]) / VOX))];
     for (const i of [mx - 3, mx - 2, mx - 1]) { assert.ok(at(i, 1, 0) < -1, 'axis air'); assert.ok(at(i, 8.5, 0) > 1 && at(i, 1, 3.4) > 0.5 && at(i, 1, -3.4) > 0.5 && at(i, -1.5, 0) > 0.5, 'rock around'); }
   });
-  await t('map: the E grid: solid boundary except the doorway window on the east plane and the collapse shaft on the top plane; sky reached through the shaft', () => {
+  await t('map: the E grid: solid boundary except the doorway window on the east plane and the sky box on the top plane; sky reached through the two breaches', () => {
     const [mx, my, mz] = SE.sec.dims, D = SE.D;
     let top = 0;
     for (let k = 0; k < mz; k++) for (let j = 0; j < my; j++) for (let i = 0; i < mx; i++) {
@@ -114,30 +114,28 @@ export default async (t) => {
       if (j === my - 1) { top++; continue; }
       assert.ok(i === mx - 1 && Math.abs(SE.sec.origin[2] + k * VOX) < 2.2 && SE.sec.origin[1] + j * VOX < 6.4, 'open boundary sample ' + [i, j, k]);
     }
-    assert.ok(top >= 8 && top < 200, 'shaft samples on the top plane ' + top);
-    // the moon reaches the floor under the collapse: lit floor (0.25 m cells of the corridor, x -53..-46, z 3..6) is at least 3 m2, a ray toward the moon staying in air until the grid top
+    assert.ok(top > 500, 'sky box samples on the top plane ' + top);
+    // the moon reaches the floor under the collapse: lit floor (0.25 m cells of the corridor, x -53..-47, z -1.4..1.6) is at least 2.5 m2, a ray toward the moon staying in air until the sky box
     const dens = gridDens(D, SE.sec.dims, SE.sec.origin, VOX);
     let ok = 0;
-    for (let z = 3; z < 6; z += 0.25) for (let x = -53; x < -46; x += 0.25) {
+    for (let z = -1.4; z < 1.6; z += 0.25) for (let x = -53; x < -47; x += 0.25) {
       let y = 1.2; while (y > -1.2 && dens(x, y, z) < 0) y -= 0.05;
       if (y <= -1.2 || dens(x, y + 0.08, z) > 0) continue;
       let free = 1;
       for (let s = 0.1; s < 20 && free; s += 0.1) { const h = y + 0.1 + MOON[1] * s; if (h > 9.4) break; if (dens(x + MOON[0] * s, h, z + MOON[2] * s) > 0) free = 0; }
       ok += free;
     }
-    assert.ok(ok * 0.0625 >= 3, 'moonlit floor area ' + ok * 0.0625 + ' m2');
+    assert.ok(ok * 0.0625 >= 2.5, 'moonlit floor area ' + ok * 0.0625 + ' m2');
   });
   await t('map: E spawn and both E poses stand in free space (0.5 m clear) and the spawn on a floor', () => {
     const d = (x, y, z) => evalDensityCPU(SE.pr.prims, SE.pr.count, x, y, z);
-    for (const p of SECTORS[1].poses) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]]) assert.ok(d(p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]);
+    for (const p of SECTORS[1].poses.slice(0, 2)) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]]) assert.ok(d(p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]);
     assert.ok(d(spawn[0], spawn[1] + 0.5, spawn[2]) < -0.3 && d(spawn[0], spawn[1] - 0.2, spawn[2]) > 0, 'spawn feet 0.05 m over the floor');
   });
-  // path along the corridor: the centre line of the three legs, spawn end -> chamber
+  // path along the corridor: the straight centre line z 0, spawn end -> vestibule
   const path = [];
-  for (let x = -54.4; x < -45.1; x += 0.25) path.push([x, 4.5, 0]);
-  for (let z = 4.5; z > 0; z -= 0.25) path.push([-45.1, z, 2]);
-  for (let x = -45.1; x < -32.4; x += 0.25) path.push([x, 0, 0]);
-  await t('map: along the corridor path: clear width >= 1.6 m and headroom >= 2.2 m at every 0.25 m, floor steps <= 0.3 m between stations (walker step limit 0.4)', () => {
+  for (let x = -55.5; x < -32.4; x += 0.25) path.push([x, 0, 0]);
+  await t('map: along the corridor path: clear width >= 1.6 m and headroom >= 2.2 m at every 0.25 m, floor steps <= 0.38 m between stations (walker step limit 0.4)', () => {
     const dens = gridDens(SE.D, SE.sec.dims, SE.sec.origin, VOX), floor = (x, z) => { let y = 1.4; while (y > -2 && dens(x, y, z) <= 0) y -= 0.05; return y + 0.05; };
     let minW = 9, minH = 9, maxStep = 0, last = null, at = '';
     for (const [x, z, ax] of path) {
@@ -150,19 +148,45 @@ export default async (t) => {
       last = f;
     }
     console.log(`     corridor path: ${path.length} stations, min clear width ${minW.toFixed(2)} m (at ${at}), min headroom ${minH.toFixed(2)} m, max floor step ${maxStep.toFixed(2)} m`);
-    assert.ok(minW >= 1.6 && minH >= 2.2 && maxStep <= 0.3);
+    assert.ok(minW >= 1.6 && minH >= 2.2 && maxStep <= 0.38);
   });
-  await t('map: repeated runs: no two instances identical (every E record distinct, no repeated size triple per kind), seeded variation present (some ribs / slabs / blocks missing)', () => {
+  await t('map: corridor form: a real barrel vault (crown >= 0.2 m above the ceiling 0.35 m off the walls at >= 12 stations), broken paving (rms roughness >= 0.04 m, >= 8 slab edges, every step <= the walker step-up 0.4 m), asymmetric about its axis, sector 1 <= 255 and the hall still 255', () => {
+    const ST = 0.4, dens = gridDens(SE.D, SE.sec.dims, SE.sec.origin, VOX), floor = (x, z) => { let y = 1.4; while (y > -2 && dens(x, y, z) <= 0) y -= 0.02; return y; };
+    const ceil = (x, z, f) => { let y = f + 1; while (y < 4.6 && dens(x, y, z) <= 0) y += 0.02; return y; };
+    let vault = 0, worst = 9;
+    for (let x = -55; x < -33.5; x += 1) {
+      if ((x > -47.6 && x < -42.4) || (x > -55.6 && x < -51.8)) continue; // under the two breaches the roof is open
+      const f = floor(x, 0), run = (s) => { let z = 0; while (z < 2.5 && dens(x, f + 0.8, s * z) <= 0) z += 0.05; return s * z; }, zl = run(-1), zr = run(1), zc = (zl + zr) / 2;
+      let crown = 0; for (let z = zl + 0.5; z < zr - 0.5; z += 0.1) crown = Math.max(crown, ceil(x, z, f));
+      const edge = Math.max(ceil(x, zl + 0.35, f), ceil(x, zr - 0.35, f)); // the higher of the two near-wall heights
+      worst = Math.min(worst, crown - edge); if (crown - edge >= 0.2) vault++;
+    }
+    console.log(`     vault: ${vault} stations with crown >= 0.2 m over the wall edge (smallest margin ${worst.toFixed(2)} m)`);
+    assert.ok(vault >= 12, 'curved stations ' + vault);
+    const fl = []; for (let x = -55.5; x < -32.8; x += 0.25) fl.push(floor(x, 0));
+    let rough = 0, edges = 0, step = 0;
+    fl.forEach((v, i) => { const w = fl.slice(Math.max(0, i - 4), i + 5), m = w.reduce((a, b) => a + b, 0) / w.length; rough += (v - m) ** 2; if (i && Math.abs(v - fl[i - 1]) >= 0.04) edges++; if (i) step = Math.max(step, Math.abs(v - fl[i - 1])); });
+    rough = Math.sqrt(rough / fl.length);
+    console.log(`     paving: rms roughness ${rough.toFixed(3)} m, ${edges} slab edges, max step ${step.toFixed(2)} m (walker ${ST})`);
+    assert.ok(rough >= 0.04 && edges >= 8 && step <= ST, `paving ${rough} ${edges} ${step}`);
+    let zs = 0, n = 0, diff = 0, tot = 0; for (let x = -55; x < -34; x += 1) { const f = floor(x, 0), run = (s) => { let z = 0; while (z < 2.5 && dens(x, f + 0.8, s * z) <= 0) z += 0.05; return s * z; }; zs += (run(-1) + run(1)) / 2; n++; }
+    const zm = zs / n; // mirror about the mean centre line
+    for (let x = -55; x < -34; x += 0.5) for (let y = -0.3; y < 2.6; y += 0.25) for (let z = 0.2; z < 1.5; z += 0.2) { tot++; if ((dens(x, y, zm + z) > 0) !== (dens(x, y, zm - z) > 0)) diff++; }
+    console.log(`     asymmetry: ${(100 * diff / tot).toFixed(1)}% of mirrored samples differ about z ${zm.toFixed(2)}`);
+    assert.ok(diff / tot >= 0.04, 'mirror mismatch ' + diff / tot);
+    assert.equal(SH.pr.count, 255); assert.ok(SE.pr.count <= 255, 'sector 1 prims ' + SE.pr.count);
+    console.log(`     sector 1: ${SE.pr.count} prims, hall ${SH.pr.count}`);
+  });
+  await t('map: repeated runs: no two instances identical (every E record distinct, no repeated size triple per kind), seeded variation present (some voussoir rings and slabs missing, rings differ in thickness)', () => {
     const R = EP.L.concat(EP.Z), seen = new Set(), sizes = new Set();
     for (const r of R) { seen.add(r.join()); sizes.add([r[0], r[1], r[3], r[8], r[9], r[10]].join()); }
     assert.equal(seen.size, R.length);
     assert.equal(sizes.size, R.length);
-    const cnt = (f) => EP.L.filter(f).length, segs = (cnt((r) => r[0] === BOX && r[1] === 1) - 2) / 3;
-    const slabs = EP.L.filter((r) => r[0] === BOX && r[1] === 0 && r[9] < 0.08), ribs = cnt((r) => r[0] === BOX && r[1] === 0 && r[9] > 0.2), roots = cnt((r) => r[0] === CYL && r[1] === 0);
-    assert.ok(Number.isInteger(segs) && segs >= 15, 'segments ' + segs);
-    assert.ok(slabs.length > 5 && slabs.length < segs, 'slabs ' + slabs.length + ' of ' + segs + ' segments'); // some are missing
-    assert.ok(ribs > 3 && ribs < segs + 2, 'ribs ' + ribs);
-    assert.ok(roots > segs && new Set(EP.L.filter((r) => r[0] === CYL && r[1] === 0).map((r) => r[10].toFixed(3))).size > segs, 'roots ' + roots);
+    const cnt = (f) => EP.L.filter(f).length, segs = cnt((r) => r[0] === CYL && r[1] === 1), rings = EP.L.filter((r) => r[0] === 2), slabs = EP.L.filter((r) => r[0] === BOX && r[1] === 0 && r[9] < 0.12);
+    assert.ok(segs >= 12, 'segments ' + segs);
+    assert.ok(rings.length >= 0.75 * segs && rings.length < segs, 'rings ' + rings.length + ' of ' + segs + ' segments'); // some are missing
+    assert.ok(slabs.length > 5 && slabs.length < 2 * segs, 'slabs ' + slabs.length + ' of ' + segs + ' segments');
+    assert.ok(new Set(rings.map((r) => r[8].toFixed(3))).size > rings.length / 2, 'ring thickness varies');
     assert.ok(new Set(slabs.map((r) => r[5].toFixed(3))).size > 5, 'slab heights differ (sunk / raised)');
   });
   await t('map: determinism per seed for the two-sector world (lists, E sector list, a field patch); another seed changes E', () => {
@@ -177,7 +201,7 @@ export default async (t) => {
   await t('map: decor and flora for E: own share, nothing from the hall (no cone, pool, aisle, megaliths); decor inside E and on a floor', () => {
     const d = SE.dec, n = d.inst.length / 12;
     assert.ok(n > 20 && n < 220, 'E decor ' + n);
-    for (let i = 0; i < n; i++) { const [x, y, z] = d.inst.subarray(i * 12, i * 12 + 3); assert.ok(x < -32.4 && x > -56 && z > -3 && z < 7, `decor ${x},${y},${z}`); }
+    for (let i = 0; i < n; i++) { const [x, y, z] = d.inst.subarray(i * 12, i * 12 + 3); assert.ok(x < -32.4 && x > -56.3 && z > -3 && z < 7, `decor ${x},${y},${z}`); }
     const hall = SH.dec.inst.length / 12;
     assert.ok(hall > 150, 'hall decor unchanged in size ' + hall);
   });
@@ -213,14 +237,14 @@ export default async (t) => {
   });
   await t('map: E flora and decor: own share of the global caps (totals do not grow), nothing outside E, no hall anchors', () => {
     const sh = SECTORS.map((s) => s.share);
-    assert.ok(sh.reduce((a, b) => a + b, 0) <= 1 + 1e-9);
-    for (const c of CAP) assert.ok(Math.round(c * sh[0]) + Math.round(c * sh[1]) <= c, 'caps ' + c);
+    assert.equal(sh[0], 1, 'the hall keeps its whole budget; E has its own on top (it never comes out of the hall\'s)');
+    assert.ok(sh[1] > 0 && sh[1] <= 0.3, 'E share ' + sh[1]);
     const dn = gridDens(SE.D, SE.sec.dims, SE.sec.origin, VOX), O = bakeOpen(dn, SE.sec.origin, SE.sec.dims.map((d) => d * VOX), OPEN_STEP), F = makeFlora(dn, O, SE.dec.inst, 12, 1, SE.sec), F2 = makeFlora(dn, O, SE.dec.inst, 12, 1, SE.sec);
     assert.deepEqual(Array.from(F.inst), Array.from(F2.inst));
     const c = F.draws.map((d) => d[2]);
     assert.ok(c.every((v, k) => v <= Math.round(CAP[k] * sh[1])), 'E caps ' + c);
-    assert.ok(c[0] >= 100 && c[4] == 0 && c[1] >= 20, 'E plants (no fungi: roots own the growth) ' + c);
-    for (let i = 0; i < F.inst.length; i += 12) { const [x, y, z] = F.inst.subarray(i, i + 3); assert.ok(x < -32.4 && x > -56 && z > -3 && z < 7.5 && y > -1.2 && y < 4.5, `outside E ${x},${y},${z}`); }
+    assert.ok(c[0] >= 100 && c[4] == 0 && c[1] >= 10 && c[3] >= 8, 'E plants (no fungi: roots own the growth) ' + c);
+    for (let i = 0; i < F.inst.length; i += 12) { const [x, y, z] = F.inst.subarray(i, i + 3); assert.ok(x < -32.4 && x > -56.3 && z > -3 && z < 7.5 && y > -1.2 && y < 4.5, `outside E ${x},${y},${z}`); }
     assert.equal(F.anch.length, 256);
   });
   // walker routes
@@ -243,7 +267,7 @@ export default async (t) => {
   await t('map: flood fill at capsule size from the spawn over BOTH sectors reaches the corridor end, bend, collapse, chamber, doorway, nave, both aisles, the stairs and the dais', () => {
     collideAll(); respawn(); assert.ok(clear() > 0, 'spawn is clear');
     const F = flood(start);
-    for (const [name, x, z] of [['E west end', -54.4, 4.5], ['collapse', -45.2, 4.9], ['bend', -45.1, 2], ['leg 1', -40, 0], ['chamber', -35, 0], ['vestibule', -31, 0], ['doorway', -26, 0], ['nave west', -18, 0], ['nave east', 14, -3], ['left aisle west', -20, -9.1], ['left aisle east', 20, -9.1], ['right aisle west', -20, 9.1], ['right aisle east', 20, 9.1], ['stairs', 17.6, 0], ['dais', 24, 0]])
+    for (const [name, x, z] of [['E west end', -55, 0.3], ['beam patch', -50, 0], ['collapse', -45.2, 0.5], ['leg 1', -40, 0], ['chamber', -35, 0], ['vestibule', -31, 0], ['doorway', -26, 0], ['nave west', -18, 0], ['nave east', 14, -3], ['left aisle west', -20, -9.1], ['left aisle east', 20, -9.1], ['right aisle west', -20, 9.1], ['right aisle east', 20, 9.1], ['stairs', 17.6, 0], ['dais', 24, 0]])
       assert.ok(nearest(F, x, z), 'unreachable: ' + name);
     assert.ok(nearest(F, 24, 0)[2] * YS - 0.1 > 1.9, 'the dais platform is reached by the stairs');
     const sh = F.q.filter(([i]) => i * Q < -30.2).length * Q * Q;

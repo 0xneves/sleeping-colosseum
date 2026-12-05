@@ -210,14 +210,14 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
-// ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: a gapped ring arc, three strokes and two dots, mirrored on the vertical axis. sgl = distance to the nearest line in glyph units (9 = off the face).
-const SGP=array<vec4<f32>,2>(vec4(-32.25,7.7,0.,1.),vec4(-1.,0.,0.,7.));
+// ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: a gapped ring arc and four strokes, mirrored on the vertical axis (no dots: a pair of dots over a curve reads as a face). sgl = distance to the nearest line in glyph units (9 = off the face).
+const SGP=array<vec4<f32>,2>(vec4(-56.3,.6,-.1,.75),vec4(1.,0.,0.,22.));
 fn sgl(p:vec3<f32>,c:vec4<f32>,f:vec4<f32>)->f32{
 let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
 if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
 let m=vec2(abs(q.x),q.y);let s=f.w;
 if fract(atan2(m.y,m.x)*.32*(2.+floor(hr(s,0.,0.)*3.))+hr(s,1.,0.))<.6{d=abs(length(m)-.7-.2*hr(s,2.,0.));}
-for(var k=0;k<5;k++){let a=f32(k);let A=vec2(hr(s,a,3.)*.6,hr(s,a,4.)-.5)*1.4;let B=select(vec2<f32>(0.),vec2(hr(s,a,5.),hr(s,a,6.))-.5,k<3)*.8+.001;
+for(var k=0;k<4;k++){let a=f32(k);let A=vec2(hr(s,a,3.)*.6,hr(s,a,4.)-.5)*1.4;let B=(vec2(hr(s,a,5.),hr(s,a,6.))-.5)*.8+.001;
 d=min(d,length(m-A-B*clamp(dot(m-A,B)/dot(B,B),0.,1.)));}}
 return d;}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
@@ -261,10 +261,11 @@ var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
 else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
-let gs=1.-smoothstep(.05,.1,sgl(p,SGP[0],SGP[1]));
+let gs=1.-smoothstep(.07,.13,sgl(p,SGP[0],SGP[1]));
 n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.03);
-let c=shade(p,n,d,fw,bd,one,seam,dm,1.,select(1.,.5,t==3u));
-return vec4(c.rgb+vec3(.1,.3,.36)*gs*(.45+.6*max(dot(n,u.moon.xyz),0.)),c.a);}
+let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.35*gs,select(1.,.5,t==3u));
+var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
+return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:vec3<f32>,n0:vec3<f32>,d:vec3<f32>,fw:f32,bd:vec4<f32>,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->vec4<f32>{
 var n=n0;let dist=length(d);
@@ -330,7 +331,7 @@ let amb=u.amb.rgb*((1.85+.5*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.
 let pc=u.fog.xyz-p;let pl=length(pc);let bo=u.mc.rgb*vec3(.82,.9,1.)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.004)*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(.05,.14,ws)*(.4+1.2*sC.g)*(1.-mo)*sh;
 let gc=glc(GL)*GLOWK*oc.x;
-var col=al*(key+amb+bo+gc)+u.mc.rgb*sp;
+var col=al*(key+amb+bo+gc+sg.h.w*u.amb.rgb*(.4+.6*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;
 let wa=smoothstep(.12,.9,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
@@ -377,7 +378,7 @@ let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.)
 let key=u.mc.rgb*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
 let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*1.8;
 let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
-return vec4(key+amb+u.mc.rgb*sp+al*glc(og)*GLOWK,dl);}
+return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*GLOWK+sg.h.w*u.amb.rgb*(.4+.6*o.x)),dl);}
 // ---- additive sprites (fireflies, then dust motes): one quad per instance, positions from instance id + time. AN = 64 firefly anchors (vec4) from flora.js. Alpha is left alone by the blend state.
 @group(0)@binding(13) var<storage,read> AN:array<vec4<f32>>;
 struct Q{@builtin(position) p:vec4<f32>,@location(0) c:vec2<f32>,@location(1) @interpolate(flat) k:vec3<f32>}
@@ -448,7 +449,7 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(abs(w.x),23.3)*dt;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-56.5,w.x)*step(w.x,23.3)*dt;
 let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*SIG*ph+gf*FOG,d);}

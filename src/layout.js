@@ -10,7 +10,7 @@
 // ZONE  no geometry: ellipsoid (size=radii) where weathering is strongest (broken edges), 1 at centre -> 0 at rim.
 import { rng } from './util.js';
 import { BREACH, RUBBLE } from './light.js';
-import { mmin, F32 } from './quality.js';
+import { mmin, mmax, F32 } from './quality.js';
 export const STRIDE = 12;
 export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ZONE = 5, ADD = 0, CARVE = 1;
 // Megalithic wear, not pillows: edge rounds are scaled to RND and the 0.14 joint fillet to FIL (the feature-point projection keeps such tight arrises clean on the 0.25 m mesh).
@@ -92,29 +92,28 @@ export function testHall(seed = 1, e) { // e: also the entry corridor's records 
   E && L.push(...E.Z);
   return { prims: new F32(L.flat()), count: L.length };
 }
-// Entry corridor E, sector 1 (west of the hall's doorway, x -55.3 .. -32.25): a landing chamber behind the doorway, then a tight corbel-vaulted passage with a dog-leg (west along z 0, north along x -45.1, west along z 4.5), the floor stepping down 0.2 m every three segments, roots through the roof, one collapse that opens the roof along the moon ray (a shaft of spheres up to the grid top). Own seeded stream; every segment, rib, root and slab draws its own sizes, offsets and presence. Records west of x -32.25 only (the hall list stays at 255).
+// Entry corridor E, sector 1 (west of the hall's vestibule, x -56.3 .. -32.4): one long barrel-vaulted passage (carved wall box + half-cylinder vault, an ARCH ring of voussoirs added over each segment), its centre line wandering, every segment its own width, height, floor step and slabs (broken paving), one side niche, a rubble mound. A sky box above the thin roof lets the moon in through two authored breaches: a wide collapse over x -45 (its light lands on the floor x -52.5 .. -49.5) and a slot over x -52.9 whose blade falls on the west end wall (the sigil). Records west of x -32 only (the hall list stays at 255).
 export function entry(seed) {
-  const F = -48.6, r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], P = (...a) => (a[1] ? L : A).push(R(...a)), T = (a, p, q, y) => a ? [q, y, p] : [p, y, q]; // carves go first, all rock additions after them (a later segment's block must not fill an earlier leg's opening); T: (along, lateral, y) -> x y z
-  const B = (op, a, p, q0, q1, y0, y1, h) => P(BOX, op, 0.05, 0, T(a, p, (q0 + q1) / 2, (y0 + y1) / 2), 0, T(a, h, (q1 - q0) / 2, (y1 - y0) / 2)); // box along leg axis a (0 x, 2 z): along centre p half h, lateral [q0, q1], y [y0, y1]
-  B(CARVE, 0, -35.075, -2.6, 2.6, 0, 6.9, 2.825); B(CARVE, 0, -35.075, -1.9, 1.9, 6.9, 9.4, 2.825); // landing chamber: its east wall (x -32.25) frames the doorway; the flat lintel face above it is z +-1.9, y 6.3 .. 9.4 (a tall narrow well for the sigil)
-  let i = 0;
-  for (const [a, p0, p1, q] of [[0, -37.9, -44.1, 0], [2, -1.35, 5.85, -45.1], [0, -44.2, -55.3, 4.5]]) {
-    const d = Math.sign(p1 - p0);
-    for (let p = p0; (p1 - p) * d > 0.3; i++) {
-      const l = mmin(U(1.25, 1.85), (p1 - p) * d), c = p + d * l / 2, f = -0.2 * mmin(4, i / 3 | 0), wl = U(1.22, 1.5), wr = U(1.22, 1.5), wh = f + U(2.1, 2.35), h = l / 2 + 0.3, y = f + 3.4, u = (n) => c + J(n);
-      let lo = q - wl, hi = q + wr;
-      for (const [y0, y1, k] of [[f, wh, 0], [wh, wh + 0.55, 1], [wh + 0.55, y, 1]]) B(CARVE, a, c, lo += k * U(0.2, 0.42), hi -= k * U(0.2, 0.42), y0, y1, h); // corbel steps: each side its own width
-      r() < 0.55 && B(ADD, a, u(0.3), q - wl - 0.3, q + wr + 0.3, f + U(2.5, 2.7), f + U(3, 3.15), U(0.13, 0.24)); // rib
-      for (let n = 1 + r() * 3 | 0; n--;) { const g = U(0.5, 0.95); P(CYL, ADD, 0.12, 1, T(a, u(0.6), q + J(0.6), y + 0.05 - g / 2), 0, [U(0.05, 0.14), 0, g / 2], 0.3); } // root strands hanging from the roof (lowest end 2.3 m up)
-      if (c > -52.2 && r() < 0.8) { const m = q + J(0.45); B(ADD, a, u(0.4), m - U(0.3, 0.55), m + U(0.3, 0.55), f - 0.1, f + U(-0.01, 0.1), U(0.35, 0.65)); } // floor slab: missing, sunk or raised (none on the spawn pad)
-      p += d * l;
-    }
+  const X = -56.3, r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], Q = [], P = (...a) => (a[1] ? L : A).push(R(...a)); // carves go first, rock additions after them, the breaches after those
+  let i = 0, q = 0;
+  for (let p = -32.5; p - X > 1e-6; i++) {
+    let l = U(1.3, 1.9); if (p - l - X < 0.5) l = p - X; // the last segment ends exactly on the end wall
+    const c = p - l / 2, f = -0.2 * mmin(4, i / 3 | 0), wl = U(1.15, 1.45), wr = U(1.15, 1.45), ys = f + U(1.75, 2.05), h = l / 2 + (p - l > X ? 0.3 : 0), rv = (wl + wr) / 2, s = r() < 0.5 ? -1 : 1;
+    q = mmax(-0.4, mmin(0.4, q + J(0.3)));
+    const m = q + (wr - wl) / 2, u = (n) => c + J(n);
+    P(BOX, CARVE, 0.05, 0, [c, (f + ys) / 2, m], 0, [h, (ys - f) / 2, rv]); // walls up to the springline
+    P(CYL, CARVE, 0.05, 0, [c, ys, m], 0, [rv + 0.02, 0, h]); // the vault (a full cylinder, so the wall box and the vault overlap: no zero-thickness skin at the springline)
+    i == 8 && P(BOX, CARVE, 0.05, 0, [c, f + 0.85, m + s * (rv + 0.35)], 0, [U(0.5, 0.8), 0.85, 0.6]); // a side niche
+    r() < 0.92 && P(ARCH, ADD, 0.05, 0, [c, ys, m], 1, [rv + U(0.4, 0.6), rv, l / 2], 0.25); // voussoir ring
+    for (let n = 0; n < 2; n++) p - X > 2 && r() < 0.75 && P(BOX, ADD, 0.05, 0, [u(0.4), f + U(-0.1, 0.1) - 0.1, m + J(0.7)], 0, [U(0.3, 0.55), 0.1, U(0.35, 0.6)]); // floor slabs: sunk, raised or missing
+    p -= l;
   }
+  P(BOX, CARVE, 0.05, 0, [-44.6, 6.55, 0], 0, [11.3, 3.35, 3.4]); // sky above the thin roof (y > 3.2)
   L.push(...A);
-  const Q = []; // roots: added after the shaft is cut
-  for (let n = 0; n < 9; n++) { const h = 3.1 + 0.9 * n, c = [F + 1.2517 * h + J(0.15), -0.8 + h, 4.7 + 0.266 * h + J(0.15)]; P(ELL, CARVE, 1.2, 0, c, 0, [U(1.5, 1.9) * 1.1, U(1.5, 1.9), U(1.5, 1.8) - 0.09 * n]); n && n < 6 && Q.push(R(CYL, 0, 0.12, 2, [c[0] + J(0.4), c[1] + J(0.5), c[2]], 0, [U(0.05, 0.11), 0, 2.4], 0.3)); } // the collapse: the floor patch lands at (F, -0.8, 4.1); this shaft of fat spheres climbs the moon ray (1.25 m east and 0.27 m north per metre up) to the grid top; strands of root bridge it
+  for (const [x, y, z, a, b, c, k] of [[-45.3, 3.5, 1, 1.7, 1.1, 1.2, 0.6], [-44.1, 3.4, 1.5, 1.1, 1.1, 0.9, 0.5], [-46.5, 3.5, 0.6, 0.9, 1, 0.8, 0.5], [-53.7, 3.3, 0.8, 1.8, 1.1, 1.4, 0.3]]) P(ELL, CARVE, k, 0, [x + J(0.15), y + J(0.1), z + J(0.15)], 0, [a * U(0.9, 1.1), b * U(0.9, 1.1), c * U(0.9, 1.1)]); // the collapse (three overlapping spheres) and the slot
+  Q.push(R(ELL, ADD, 0.3, 0, [-45.2, -0.45, 0.7], 0, [1.7, 0.4, 1], 0)); // fallen roof under the collapse
   L.push(...Q);
-  for (const c of [[-40.6, 6.5, 6, 3.5, 3, 2.8], [-45.2, 2.5, 4.9, 3, 2.2, 2.6], [-45.3, -0.6, 4.9, 1.4, 0.6, 1.2]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering: shaft, hole rim, the fallen roof (the third is the decor cone centre)
+  for (const c of [[-45.3, 3.4, 1, 3, 1.6, 2], [-53.7, 3.3, 0.8, 2.1, 1.4, 1.5], [-45.2, -0.4, 0.7, 1.6, 0.6, 1.2]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering under both breaches; the third is the decor cone centre
   return { L, Z };
 }
 // The one global primitive list (all sectors' records in carve order: hall, entry corridor; every sector's ZONE records trail, the shader loops z0..count). A sector's own list is sectorPrims(world(), sector).

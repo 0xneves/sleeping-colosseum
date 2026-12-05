@@ -92,7 +92,7 @@ const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
 // dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
 export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) { // qf: quality tier cap factor (1 = full); K: the sector scattered into, taking share of the global CAP
-  const { c: [Cx, Cz], f: [Fx, Fz], fs: [Sx, Sz], poses: PS, share, h: H, y: [Y, Y2] = [3.6, 2.5] } = K, cap = CAP.map((c) => Math.round(c * qf * share));
+  const { c: [Cx, Cz], f: [Fx, Fz], fs: [Sx, Sz], poses: PS, share, h: H, y: [Y, Y2] = [3.6, 2.5], rv: [Rx0, Rx1, Rz0, Rz1, Ry, Rn, Rv, Rs, Rm, Rr] = [3, 25, -6, 6, 10, 12, 7, 1, 21, 1.4] } = K, cap = CAP.map((c) => Math.round(c * qf * share));
   const sc = () => [Cx + U(-Sx, Sx), Cz + U(-Sz, Sz)]; // a random point of the sector's scatter box
   let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O, K), out = CAP.map(() => []), lim = cap.map((c, k) => c - (H ? [300, 100, 0, 0, 0][k] : 0)), geos = plantMeshes(r);
   const rub = [];
@@ -132,14 +132,14 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
   { const r0 = r; r = rng(seed + 5); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
   // hanging growth: ceiling underside (first rock above air, bisected) near the breach rim and under the arcade arches
   const ceil = (x, z) => {
-    for (let y = Y2, a = 0; y < 21; y += 0.2) {
+    for (let y = Y2, a = 0; y < Rm; y += 0.2) {
       if (dens(x, y, z) <= 0) a = 1;
       else if (a) { let lo = y - 0.2, hi = y; for (let i = 0; i < 5; i++) { const m = (lo + hi) / 2; dens(x, m, z) > 0 ? (hi = m) : (lo = m); } return hi; }
     }
     return NaN;
   };
   const rim = [];
-  for (let x = 3; x < 25; x += 0.5) for (let z = -6; z <= 6; z += 0.5) { const y = ceil(x, z); if (y > 10 && [0, 1, 2, 3, 4, 5].some((i) => isNaN(ceil(x + C(i * 1.05) * 1.4, z + S(i * 1.05) * 1.4)))) rim.push([x, z, y]); }
+  for (let x = Rx0; x < Rx1; x += 0.5) for (let z = Rz0; z <= Rz1; z += 0.5) { const y = ceil(x, z); if (y > Ry && [0, 1, 2, 3, 4, 5].some((i) => isNaN(ceil(x + C(i * 1.05) * Rr, z + S(i * 1.05) * Rr)))) rim.push([x, z, y]); }
   const arch = [];
   for (let i = 0; i < 400; i++) { const x = U(-12, 0), z = (r() < 0.5 ? -1 : 1) * U(4.8, 7.2), y = ceil(x, z); if (y > 3.5 && y < 10.5) arch.push([x, z, y]); }
   const hang = (k, [x, z, y], L) => {
@@ -147,10 +147,10 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     let e = y - 0.3;
     while (e > 0.3 && dens(x, e, z) <= 0) e -= 0.2;
     L = M.min(L, y - e - 0.3);
-    if (L >= 1.2) out[k].push([x, y, z, r(), U(0.8, 1.3), L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (L >= 1.2) out[k].push([x, y, z, r(), U(0.8, 1.3) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
   };
   const sites = (pts, n, d) => { const s = []; for (let i = 0; i < 400 && s.length < n && pts.length; i++) { const p = pts[r() * pts.length | 0]; if (s.every((q) => M.hypot(p[0] - q[0], p[1] - q[1]) > d)) s.push(p); } return s; };
-  for (const [pts, n, nv] of [[rim, 12, 7], [arch, 6, 2]]) for (const s of sites(pts, n, 2.8)) {
+  for (const [pts, n, nv] of [[rim, Rn, Rv], [arch, 6, 2]]) for (const s of sites(pts, n, 2.8)) {
     const near2 = pts.filter((p) => M.hypot(p[0] - s[0], p[1] - s[1]) < 1.6);
     for (let i = 0; i < nv; i++) hang(3, near2[r() * near2.length | 0], U(2.5, 9));
   }

@@ -21,7 +21,7 @@ export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
 // Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; core = [[i0,j0,k0],[i1,j1,k1]] half-open sample-edge range this sector meshes (default all; neighbours that overlap on the lattice declare complementary ranges, mesh.js); c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
 const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX); return { origin, dims, vox: VOX, box: [origin, origin.map((v, a) => v + dims[a] * VOX)], ...p }; };
 export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
-  h: 1, core: [[1, 0, 0], S1_DIMS], share: 0.88, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
+  h: 1, core: [[1, 0, 0], S1_DIMS], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
   clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],
   poses: [
     { name: 'nave', position: [-19, 1.5, -3], yaw: 0.1, pitch: 0.3, fov: 0.75 },
@@ -30,16 +30,17 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
     { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
   ],
-}), sec([-109, 0, 40], [112, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule)
-  spawn: [-53.8, -0.75, 4.5, 0], share: 0.12, c: [-44.8, 2.2], d: [12.3, 4.9], ds: [12, 4.6], f: [12.2, 4.8], fs: [12, 4.6], m: 0.4, y: [2.2, 1],
+}), sec([-109, 0, 40], [112, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule); lift = ambient floor of the area (cinema-night rule: form reads in the darkest corner), rv = ceiling scan of the hanging growth [x0, x1, z0, z1, min ceiling y, sites, vines per site, vine scale, ceiling scan top, rim radius]
+  spawn: [-55.5, -0.75, 0.3, 0], share: 0.2, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-57, -33, -2, 2, 2.2, 6, 5, 1.6, 4.2, 0.7],
   core: [[0, 0, 0], [110, 48, 52]],
   poses: [
-    { name: 'corridor', position: [-54.2, 0.9, 4.5], yaw: 0, pitch: 0.08, fov: 1.2 },
-    { name: 'threshold', position: [-38.3, 1.3, 0], yaw: 0, pitch: 0.35, fov: 1.15 },
+    { name: 'corridor', position: [-39, 1.55, 0.2], yaw: Math.PI, pitch: 0.12, fov: 0.75 },
+    { name: 'threshold', position: [-40.5, 1.48, 0.2], yaw: 0, pitch: 0.06, fov: 0.85 },
+    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: Math.PI, pitch: 0.08, fov: 0.85 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
 })];
-// Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units.
-export const sgData = ({ origin, dims, vox }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), 0]);
+// Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
+export const sgData = ({ origin, dims, vox, lift = 0 }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), lift]);
 export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow)
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (the WGSL `vq` shader mirrors NFF as 260u)
 // scale: canvas backing-store scale; steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.

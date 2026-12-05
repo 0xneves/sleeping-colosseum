@@ -152,9 +152,9 @@ await t('triangle normals face the air; cull ranges tile the index buffer', () =
   for (const c of mesh.cells) { assert.equal(c.first, at); at += c.count; assert.ok(c.min[0] <= c.max[0]); }
   assert.equal(at, mesh.idx.length);
 });
-await t('poses: 7 unique finite named poses (five hall, corridor, threshold)', () => {
-  assert.equal(POSES.length, 7);
-  assert.equal(new Set(POSES.map((p) => p.name)).size, 7);
+await t('poses: 8 unique finite named poses (five hall, corridor, threshold, doorback)', () => {
+  assert.equal(POSES.length, 8);
+  assert.equal(new Set(POSES.map((p) => p.name)).size, 8);
   for (const p of POSES) {
     assert.ok(p.name && p.position.length === 3);
     assert.ok([...p.position, p.yaw, p.pitch, p.fov].every(Number.isFinite));
@@ -162,12 +162,15 @@ await t('poses: 7 unique finite named poses (five hall, corridor, threshold)', (
 });
 await t('poses: camera sits in free space (field air, 0.5 m clear)', () => {
   const W = world(1);
-  for (const [s, i] of SECTORS.map((s, i) => [s, i])) { const L = sectorPrims(W, s); for (const p of s.poses) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]])
-    assert.ok(evalDensityCPU(L.prims, L.count, p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]); }
+  for (const p of POSES) { // each pose is checked in the sector whose box holds it (doorback is listed with E but stands in the hall)
+    const s = SECTORS.find((s) => p.position.every((v, a) => v > s.box[0][a] + 1 && v < s.box[1][a] - 1)), L = sectorPrims(W, s);
+    for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]])
+      assert.ok(evalDensityCPU(L.prims, L.count, p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]);
+  }
 });
-await t('poses: lookup by name, by 1-7 index, unknown falls back', () => {
+await t('poses: lookup by name, by 1-8 index, unknown falls back', () => {
   POSES.forEach((p, i) => { assert.equal(getPose(p.name), p); assert.equal(getPose(i + 1), p); assert.equal(getPose(String(i + 1)), p); });
-  for (const q of ['nope', null, undefined, '', 0, 8, '9', '-1']) assert.equal(getPose(q), POSES[0]);
+  for (const q of ['nope', null, undefined, '', 0, 9, '10', '-1']) assert.equal(getPose(q), POSES[0]);
 });
 await t('material tag: prim ids fit the vertex byte, zones trail the geometry', () => {
   assert.ok(hall.count <= 255, 'ids are u8: ' + hall.count);
