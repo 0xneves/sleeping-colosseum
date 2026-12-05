@@ -8,7 +8,7 @@ import { makeDecor, gridDens } from './decor.js';
 import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
-import { sdfInit, stamp } from './sdf.js';
+import { collide } from './sdf.js';
 import { next, initUI } from './ui.js';
 import { P, step, spawn, lp, bobT } from './player.js';
 
@@ -56,12 +56,8 @@ async function main() {
   const tier = getTier(), q = Q[tier], fl = makeFlora(dn, op, dec.inst, 11, q.flora);
   bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
   const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D, q);
-  // Collision: D is read-only to everything above; now it becomes the walker's field and the larger rubble blocks are stamped into it (axis-aligned rounded boxes; scree, pebbles and plants stay walk-through).
-  sdfInit(D, S1_DIMS, S1_ORIGIN, VOX);
-  for (let i = 0; i < dec.inst.length; i += 12) {
-    const n = dec.inst.subarray(i, i + 12), h = 0.28 * Math.max(n[4], n[6]);
-    if (n[5] >= 0.6) stamp(n[0], n[1], n[2], h, 0.3 * n[5], h, 0.08);
-  }
+  // Collision: the walker gets its own copy of D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
+  collide(D, S1_DIMS, S1_ORIGIN, VOX, dec);
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
   let fly = dbgc, keys = {}, ba = 0, dip = 0;
