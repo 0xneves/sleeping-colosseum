@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, evt, TITLE, fpsTick } from '../src/ui.js';
+import { next, evt, TITLE, fpsTick, initUI } from '../src/ui.js';
 import { makeFlora, CAP } from '../src/flora.js';
 import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
@@ -89,14 +89,36 @@ export default async (t) => {
     assert.match(src, /\['Off', 'On'\]/, 'two fixed segments, labels never change');
     assert.match(src, /setFlag\(n, \(F\[n\] = v\)\)/);
   });
-  await t('menu.motion: every animation is scoped to the start screen, the transition to #o, backdrop-filter to the pause state; reduced motion switches all of it off', () => {
+  await t('menu.motion: every animation is scoped to the start screen, the only transition to .a1 (fade-out into play), backdrop-filter to the pause state; reduced motion switches all of it off', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
-    assert.deepEqual(anim, ['body:has(.a0) canvas'], 'only the start-state fade-in animates (the pulse and drift are cut for the byte budget)');
-    assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['.a2']);
-    assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}#o\{transition:none\}\}/);
-    assert.match(css, /#o\{transition:\.8s;/);
+    assert.deepEqual(anim, ['body:has(.a0) canvas'], 'only the start-state fade-in animates (pulse, drift and sigil are cut for the byte budget)');
+    assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['#o.a2']);
+    assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}\.a1\{transition:none\}\}/);
+    const tr = rules.filter((r) => /transition:(?!none)/.test(r[2])).map((r) => r[1].trim());
+    assert.deepEqual(tr, ['.a1'], 'only the playing state fades');
     assert.ok(!/animation:[^;}]*(infinite)[^;}]*alternate/.test(css), 'no endless drift left running');
+  });
+  await t('menu.pause: the paused state appears instantly (no transition, no animation on it or on #o) while the playing state fades out', () => {
+    const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
+    for (const r of rules) if (/\ba2\b|^#o$/.test(r[1].trim())) assert.ok(!/transition|animation/.test(r[2]), 'paused / base state: ' + r[1]);
+    assert.match(rules.find((r) => r[1].trim() == '.a1')[2], /transition:\.8s;opacity:0;visibility:hidden/);
+    assert.match(rules.find((r) => r[1].trim() == '#o.a2')[2], /background:#000a;backdrop-filter:blur\(6px\)/);
+    assert.match(readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), /o\.className = 'a' \+ s/, 'state class set synchronously, no timer');
+  });
+  await t('menu.keys: pause controls tab in DOM order (Resume, then each segment row by row), no tabindex, Resume gets focus on open', () => {
+    let html = '', focused = 0;
+    const btn = { children: [], focus() { focused++; } }, o = { set innerHTML(h) { html = h; }, querySelectorAll: () => [btn] };
+    globalThis.document = { title: '' };
+    const show = initUI(o, () => {}, [['View bob', ['Off', 'On'], 1, () => {}], ['FPS', ['Off', 'On'], 0, () => {}], ['Quality', TIERS, 2, () => {}]], ['WASD:Move']);
+    show(0); assert.equal(focused, 0, 'start screen does not steal focus'); show(1); assert.equal(focused, 0); show(2); assert.equal(focused, 1, 'Resume focused on open');
+    delete globalThis.document;
+    assert.ok(!/tabindex/i.test(html), 'nothing reorders the tab sequence');
+    const panel = html.slice(html.indexOf('<div class=p>')), order = [...panel.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+    assert.deepEqual(order, ['Resume', 'Off', 'On', 'Off', 'On', 'Low', 'Medium', 'High']);
+    assert.match(panel, /<button class=r>Resume/);
+    assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
+    assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
   });
   await t('menu.structure: data-driven rows and legend, native buttons, no tooltips or copy handlers, start camera is the nave pose', () => {
     const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -108,8 +130,10 @@ export default async (t) => {
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
     assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
     assert.match(tpl, /\.p\{[^}]*max-height:90vh;overflow:auto/, 'panel scrolls on short viewports');
-    assert.match(tpl, /\.p\{[^}]*width:min\(32em,92vw\)/, 'panel takes most of a narrow viewport');
-    assert.match(tpl, /\.i\{[^}]*text-shadow:0 0 20px #000/, 'start text keeps contrast on the bright shaft');
+    assert.match(tpl, /\.p\{[^}]*width:min\(25em,92vw\)/, 'panel takes most of a narrow viewport and no more than its content fills');
+    assert.match(tpl, /\.q\{[^}]*font-size:\.75rem/, 'segments fit three across 360 px'); assert.match(tpl, /\.w\{[^}]*gap:\.8rem/); assert.match(tpl, /kbd\{[^}]*font-size:\.8rem/);
+    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 55%,#0007\),linear-gradient\(#0000 45%,#000d 85%\)/, 'start vignette and lower third'); assert.match(tpl, /\.g\{margin-top:2em/);
+    assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 20px #000/, 'start text keeps contrast on the bright shaft');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
