@@ -34,7 +34,7 @@ import { CELL, DX, DZ } from './gen.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
-  HW = [0, 1.2, 2], DT = [0, 2.75, 3], AW = [0, 1.8, 2.5], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const t = i * Math.PI / 4, o = i & 1, a = (i + (o ? 3 : 4)) * Math.PI / 4, n = [Math.round(Math.cos(a)), Math.round(Math.sin(a))], c = o ? [2.3 * Math.sign(Math.cos(t)), 2.3 * Math.sign(Math.sin(t))] : [3.2 * Math.round(Math.cos(t)), 3.2 * Math.round(Math.sin(t))]; return { c, n, p: [c[0] + 0.25 * n[0], c[1] + 0.25 * n[1]] }; }), // END ring of 8 standing slabs round the ring centre: slab centre, unit normal of its face toward the centre (a pinwheel on the diagonals), glyph point on that face (the stone shader rebuilds the same table from ring[0])
+  HW = [0, 1.2, 2], DT = [0, 2.75, 3], AW = [0, 1.8, 2.5], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const t = i * Math.PI / 4, o = i & 1, a = (i + (o ? 3 : 4)) * Math.PI / 4, n = [Math.round(Math.cos(a)), Math.round(Math.sin(a))], c = o ? [2.4 * Math.sign(Math.cos(t)), 2.4 * Math.sign(Math.sin(t))] : [3.4 * Math.round(Math.cos(t)), 3.4 * Math.round(Math.sin(t))]; return { c, n, p: [c[0] + 0.2 * n[0], c[1] + 0.2 * n[1]] }; }), // END ring of 8 standing slabs round the ring centre: slab centre, unit normal of its face toward the centre (a pinwheel on the diagonals), glyph point on that face (the stone shader rebuilds the same table from ring[0])
   PD = [[[0.75, 2.5], [0.75, 2.25], [0.75, 2]], [[1.25, 1.5], [1, 1.75], [0.75, 2]]], // light patch sizes: a slit blade, a wide pool
   rec = (t, op, k, a, c, g, s, g2 = 0) => [t, op, k, a, ...c, g, ...s, g2],
   bx = (L, op, x0, x1, y0, y1, z0, z1, g = 0.05, k = 0.1) => L.push(rec(0, op, k, 0, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], g, [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2])),
@@ -143,19 +143,20 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     // END court: an open moonlit court. A low paved dais, a ring of 8 standing slabs (1.2-2 m, each different: east ones <= 1.6 m so the moon reaches the ring centre; one slipped, one broken with its chunk beside it), a broken rim of columns on the shadow side, a fallen column, heaps
     cy(B, 1, [rc[0], fy + 0.125, rc[1]], 3.9, 0.125); // top at fy + .25 = one voxel: a .2 m step tore the dais top into black shard holes
     const [ex, ez] = dp(d0);
-    SX.forEach(({ c, n }, i) => {
-      const h = 1.2 + 0.1 * r(9), w = 0.55 + 0.05 * r(5), x = rc[0] + c[0], z = rc[1] + c[1], tx = n[0] ? [0.25, w] : [w, 0.25], top = i == 6 ? 0.9 : i < 2 || i > 6 ? mn(h, 1.6) : h, st = (y0, y1, dx = 0, dz = 0) => bx(B, 0, x + dx - tx[0], x + dx + tx[0], y0, y1, z + dz - tx[1], z + dz + tx[1], 0.08, 0.1);
-      if (i == 3) { st(fy - 0.2, fy + top / 2); st(fy + top / 2 - 0.05, fy + top, 0.18 * n[1], 0.18 * n[0]); } // slipped: the upper half shifted sideways along the face
+    SX.forEach(({ c, n }, i) => { // slim megaliths 1.85-2.6 m (the east three <= 2 m: their shadows stop short of the ring centre), 1.1-1.3 m wide, .4 m thick; i 5 leans (stepped cap), i 3 slipped, i 6 broken short with its top fallen forward
+      const h = 1.85 + 0.08 * r(10), w = 0.55 + 0.05 * r(3), x = rc[0] + c[0], z = rc[1] + c[1], tx = n[0] ? [0.2, w] : [w, 0.2], top = i == 6 ? 0.9 : i < 2 || i > 6 ? 1.15 + 0.15 * (h - 1.85) : h, st = (y0, y1, dx = 0, dz = 0) => bx(B, 0, x + dx - tx[0], x + dx + tx[0], y0, y1, z + dz - tx[1], z + dz + tx[1], 0.08, 0.1);
+      if (i == 3) { st(fy - 0.2, fy + 1.7); st(fy + 1.65, fy + top, 0.2 * n[1], 0.2 * n[0]); } // slipped: the cap shifted sideways along the face
+      else if (i == 5) { st(fy - 0.2, fy + 1.7); st(fy + 1.65, fy + 2.15, -0.15 * n[0], -0.15 * n[1]); st(fy + 2.1, fy + top + 0.1, -0.3 * n[0], -0.3 * n[1]); } // leaning outward in two steps (a prim cannot rotate)
       else st(fy - 0.2, fy + top);
-      if (i == 6) bx(B, 0, x + 0.85 * n[0] - (n[0] ? 0.3 : 0.55), x + 0.85 * n[0] + (n[0] ? 0.3 : 0.55), fy - 0.1, fy + 0.35, z + 0.85 * n[1] - (n[0] ? 0.55 : 0.3), z + 0.85 * n[1] + (n[0] ? 0.55 : 0.3), 0.08, 0.1); // the broken top, fallen forward
+      if (i == 6) bx(B, 0, x + 0.85 * n[0] - (n[0] ? 0.3 : 0.55), x + 0.85 * n[0] + (n[0] ? 0.3 : 0.55), fy - 0.1, fy + 0.35, z + 0.85 * n[1] - (n[0] ? 0.55 : 0.3), z + 0.85 * n[1] + (n[0] ? 0.55 : 0.3), 0.08, 0.1);
     });
     for (let i = 0; i < 8; i++) {
       const u = i < 4 ? [[-5, -5], [5, -5], [-5, 5], [5, 5]][i] : [[0, -5.25], [0, 5.25], [-5.25, 0], [5.25, 0]][i - 4], x = cx + u[0], z = cz + u[1];
-      if (r(3) && Math.hypot(x - ex, z - ez) > 3.5 && Math.hypot(x - rc[0], z - rc[1]) > 4.9 && !hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], ZN)) { const tp = r(2) ? 3.4 : fy + 1.2 + 0.4 * r(6); cy(B, 1, [x, (fy - 0.2 + tp) / 2, z], 0.5, (tp - fy + 0.2) / 2); }
+      if (r(3) && u[0] <= 0 && Math.hypot(x - ex, z - ez) > 3.5 && Math.hypot(x - rc[0], z - rc[1]) > 4.9 && !hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], ZN)) { const tp = r(2) ? 3.4 : fy + 1.2 + 0.4 * r(6); cy(B, 1, [x, (fy - 0.2 + tp) / 2, z], 0.5, (tp - fy + 0.2) / 2); }
     }
-    const fx = cx + (r(2) * 2 - 1) * 4.6, fz = cz + (r(2) * 2 - 1) * 4.6;
+    const fx = cx - 4.6, fz = cz + (r(2) * 2 - 1) * 4.6;
     if (Math.hypot(fx - ex, fz - ez) > 4 && Math.hypot(fx - rc[0], fz - rc[1]) > 4.2 && !hit([fx - 1.3, fx + 1.3, fz - 1.3, fz + 1.3], ZN)) cy(B, r(2) * 2, [fx, fy + 0.45, fz], 0.45, 1.2);
-    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
+    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !(x > cx + 3 && Math.abs(z - cz) < 3.2) && !hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
   }
   const all = L.flat(), own = new F(all.flat()), u32 = new Uint32Array(own.buffer);
   let hs = 2166136261;
@@ -167,7 +168,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
-    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 0.85, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.45 : 0.85), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
+    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
     rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };

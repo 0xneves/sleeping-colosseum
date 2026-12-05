@@ -70,6 +70,44 @@ export function govArg(A) {
 // --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
 export const ARCH_VIEWS = ['straight', 'bend', 'tee', 'chamber'];
 export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS];
+// END view: outside the ring on the moon side (east, 4-5 m from the court centre: the far stones' inner faces face the moon), eye 1.6 m, half-angle .55, aimed across the ring centre at 1.1 m; the lateral offset (>= 0, the +z side shows the +z faces of the north stones) with the most unoccluded stones (CPU twin).
+const look = (name, room, p, t, fov) => ({ name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov, target: t });
+const rayAir = (dens, p, q, stop) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); for (let t = 0.08; t < L - stop; t += 0.08) if (dens(p[0] + (q[0] - p[0]) * t / L, p[1] + (q[1] - p[1]) * t / L, p[2] + (q[2] - p[2]) * t / L) > 0) return 0; return 1; };
+function endView(m, dens, V, air, E) {
+  const F = roomInfo(m, m.end), ring = F.sigil.ring, rc = F.lit, ec = [(F.cell[0] + F.cell[2]) / 2, (F.cell[1] + F.cell[3]) / 2];
+  let ep, bs = -1;
+  for (const dx of [4.4, 4, 4.8]) for (const dz of [0, 0.8, 1.6, 2.4, 3.2]) {
+    const p = [ec[0] + dx, F.fy + E, ec[1] + dz], n = ring.filter((q) => rayAir(dens, p, [q[0], F.fy + 0.9, q[2]], 0.8)).length;
+    if (air(p[0], p[1], p[2]) && air(p[0], F.fy + 0.4, p[2]) && n > bs) { bs = n; ep = p; }
+  }
+  const D = F.doors[0], [ox, oz] = [[0, -1], [1, 0], [0, 1], [-1, 0]][D.side];
+  V.end = look('end', m.end, ep || [D.p[0] - ox * 3, D.p[1] + E, D.p[2] - oz * 3], [rc[0], F.fy + 1.1, rc[2]], 0.55);
+}
+// door1 / door2: a doorway of a room (not the END) stood 2-4 m inside, looking 6 m through it, where the near room's own lit patch (1.8-6 m away) AND the far room's patch (3-14 m) are inside the frame (|u|,|w| < .9 at 16:9, half-angle .8) with a clear ray; two different rooms, the best by far distance ~7 m, near ~3.5 m, small lateral offset.
+function doorViews(m, dens, V, air, E) {
+  const I = (id) => roomInfo(m, id), O = [[0, -1], [1, 0], [0, 1], [-1, 0]], tf = Math.tan(0.8);
+  const ok = (p, t, q) => { const yw = Math.atan2(t[2] - p[2], t[0] - p[0]), pt = Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], c = Math.cos(pt), z = (e[0] * Math.cos(yw) + e[2] * Math.sin(yw)) * c + e[1] * Math.sin(pt); return z > 1 && Math.abs((e[2] * Math.cos(yw) - e[0] * Math.sin(yw)) / z / (tf * 16 / 9)) < 0.9 && Math.abs((e[1] * c - Math.sin(pt) * (e[0] * Math.cos(yw) + e[2] * Math.sin(yw))) / z / tf) < 0.9; };
+  const cs = [];
+  for (const R of m.rooms) {
+    const F = I(R.id); if (R.id == m.end || !F.lit) continue;
+    F.doors.forEach((D) => {
+      if (D.to == m.end || !I(D.to).lit) return;
+      const [ox, oz] = O[D.side], Ln = [F.lit[0], F.lit[1] + 0.1, F.lit[2]], G = I(D.to).lit, Lf = [G[0], G[1] + 0.1, G[2]], t = [D.p[0] + ox * 6, D.p[1] + D.h * 0.45, D.p[2] + oz * 6];
+      for (const k of [2, 2.5, 3, 3.5, 4]) for (const s of [0, 1, -1]) {
+        const p = [D.p[0] - ox * k - oz * s, D.p[1] + E, D.p[2] - oz * k + ox * s], dn = Math.hypot(Ln[0] - p[0], Ln[2] - p[2]), df = Math.hypot(Lf[0] - p[0], Lf[2] - p[2]);
+        if (dn > 1.8 && dn < 6 && df > 3 && df < 14 && ok(p, t, Ln) && ok(p, t, Lf)) cs.push({ id: R.id, p, t, Ln, Lf, sc: Math.abs(df - 7) + 0.5 * Math.abs(dn - 3.5) + 0.3 * Math.abs(s) });
+      }
+    });
+  }
+  cs.sort((a, b) => a.sc - b.sc);
+  const pk = [];
+  for (const c of cs) {
+    if (pk.length > 1) break;
+    if (pk.some((q) => q.id == c.id) || !air(c.p[0], c.p[1], c.p[2]) || !air(c.p[0], I(c.id).fy + 0.4, c.p[2]) || !rayAir(dens, c.p, c.t, 0) || !rayAir(dens, c.p, c.Ln, 0.3) || !rayAir(dens, c.p, c.Lf, 0.3)) continue;
+    pk.push(c);
+  }
+  pk.forEach((c, i) => { V['door' + (i + 1)] = look('door' + (i + 1), c.id, c.p, c.t, 0.8); });
+}
 // Archetype views (Node only, for the capture harness): per archetype present in the maze, one composed view from eye height 1.6 m inside a room (spawn / END excluded, a room used once), looking at the middle of the moon beam (patch up to 2.4 m on the moon ray, the points that lie in air)
 // so the light well, the beam and the patch share the frame; the standing spot is picked from a 0.5 m grid with the CPU density twin dens (air at the eye, knees and along the lines to the beam points; 2.6..7.5 m from the target; prefers a spot
 // not in line with the moon azimuth and near a doorway). tee falls back to a cross room. -> { name: { name, room, position, yaw, pitch, fov, target } }, absent archetypes have no entry.
@@ -92,6 +130,7 @@ export function archViews(m, dens) {
   };
   for (const a of ARCH_VIEWS) pick(a, a);
   if (!V.tee) pick('tee', 'cross');
+  if (dens) { endView(m, dens, V, air, E); doorViews(m, dens, V, air, E); }
   return V;
 }
 export function seedArg(A) {

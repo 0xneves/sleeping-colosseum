@@ -227,8 +227,8 @@ let b=.25+.3*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*(.45+.5*hr(s,8.,3.))*g+.07*hr(
 return d;}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);var d=sgl(p,c,vec4(n.xyz,a.w),m);
-if (u32(RP[B+2u].w)&2u)>0u&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;let cs=vec2(cos(t),sin(t));let ct=select(3.2*round(cs),2.3*sign(cs),od);let an=(f32(i)+select(4.,3.,od))*.7854;let nn=round(vec2(cos(an),sin(an)));d=min(d,sgl(p,vec4(a.x-2.95+ct.x+.25*nn.x,a.y-select(0.,.4,i==6),a.z+ct.y+.25*nn.y,n.w),vec4(nn.x,0.,nn.y,a.w+f32(i)),m));}}
-return d;}
+if (u32(RP[B+2u].w)&2u)>0u&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;let cs=vec2(cos(t),sin(t));let ct=select(3.4*round(cs),2.4*sign(cs),od);let an=(f32(i)+select(4.,3.,od))*.7854;let nn=round(vec2(cos(an),sin(an)));d=min(d,sgl(p,vec4(a.x-3.2+ct.x+.2*nn.x,a.y-select(0.,.5,i==6),a.z+ct.y+.2*nn.y,n.w),vec4(nn.x,0.,nn.y,a.w+f32(i)),m));}}
+d=d*select(1.,.7,(u32(RP[B+2u].w)&2u)>0u);return d;}
 @fragment fn fs(i:V)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
@@ -302,7 +302,7 @@ let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width come
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z);
+let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
@@ -320,7 +320,7 @@ var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
-al=al*mix(vec3(1.),vec3(.46,.48,.52),st)*(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.));
+al=al*select(vec3(1.),vec3(.6,.7,.88),(u32(RP[rb()+2u].w)&2u)>0u)*mix(vec3(1.),vec3(.46,.48,.52),st)*(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.));
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
 al=al*(1.-.85*crack*amp)*mix(1.,.1+.15*sg.h.w,gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
@@ -347,8 +347,8 @@ let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
 var tq=.15;var cl=9.;for(var k=0;k<18;k=k+1){let dv=-dd(p+rf*tq);cl=min(cl,dv/tq);tq=tq+max(dv,.3);} // march the reflected ray through the hall: does it leave through the breach?
 let vis=ss(0.,.03,cl)*ss(RP[0].x-1.2,RP[0].x,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
 let gz=pow(1.-clamp(dot(nw,-r0),0.,1.),3.);let fr=min(1.,(.12+.88*gz));
-let rs=sky(rf,u.F.w)*vis+(u.amb.rgb*1.1*(.4+.6*oc.y)+vec3(.05,.08,.12)*(.4+gz))*(1.-vis);
-col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.35,wa);}
+let rs=(sky(rf,u.F.w)+u.amb.rgb*.5)*vis+(u.amb.rgb*1.1*(.4+.6*oc.y)+vec3(.05,.08,.12)*(.4+gz))*(1.-vis);
+col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.6,wa);}
 return vec4(col,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
 @group(0)@binding(6) var<storage,read> IN:array<V4>;
@@ -361,7 +361,7 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.3,1.,ss(0.,.9,p.y-i.m.y)),.3);}
+let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.66,1.,ss(0.,.45,p.y-i.m.y)),.3);}
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2) c:V2,@location(3) @interpolate(flat) m:V2}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{

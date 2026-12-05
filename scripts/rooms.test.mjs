@@ -23,7 +23,7 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 3080417222], [12345, 127807436], [0xdeadbeef, 4182390628]];
+const GOLD = [[1, 3167055218], [12345, 2137999854], [0xdeadbeef, 2493885580]];
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -47,6 +47,15 @@ const stand = (d, x, y, z) => d(x, y - 0.1, z) > 0 && [0.3, 0.9, 1.5].every((h) 
 // ray toward the moon from a floor point: free of rock until it is above the rock top, then free to y TOP + 6
 const U = (() => { const l = Math.hypot(...MOON); return MOON.map((v) => v / l); })();
 const litRay = (d, p) => { for (let t = 0; ; t += (t < 9 ? 0.1 : 0.5)) { const q = [p[0] + U[0] * t, p[1] + 0.05 + U[1] * t, p[2] + U[2] * t]; if (q[1] > TOP + 6) return true; if (d(...q) >= 0) return false; } };
+
+// Camera of a view (render.js basis: r = norm(-f.z, 0, f.x), up = r x f, vertical half angle fov, 16:9): q -> [u, w, depth] (|u|, |w| < 1 = inside the frame)
+const projector = (v) => {
+  const [px, py, pz] = v.position, fw = [Math.cos(v.yaw) * Math.cos(v.pitch), Math.sin(v.pitch), Math.sin(v.yaw) * Math.cos(v.pitch)], rr = [-fw[2], 0, fw[0]], rl = Math.hypot(rr[0], rr[2]); rr[0] /= rl; rr[2] /= rl;
+  const up = [rr[1] * fw[2] - rr[2] * fw[1], rr[2] * fw[0] - rr[0] * fw[2], rr[0] * fw[1] - rr[1] * fw[0]], tf = Math.tan(v.fov), asp = 16 / 9;
+  const prj = (q) => { const e = [q[0] - px, q[1] - py, q[2] - pz], z = e[0] * fw[0] + e[1] * fw[1] + e[2] * fw[2]; return [(e[0] * rr[0] + e[2] * rr[2]) / z / (tf * asp), (e[0] * up[0] + e[1] * up[1] + e[2] * up[2]) / z / tf, z]; };
+  return { fw, prj };
+};
+const rayClear = (d, p, q, stop = 0.3) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); for (let t = 0.05; t < L - stop; t += 0.05) if (d(p[0] + (q[0] - p[0]) * t / L, p[1] + (q[1] - p[1]) * t / L, p[2] + (q[2] - p[2]) * t / L) > 0) return false; return true; };
 
 const run = async (t) => {
   const stats = {};
@@ -173,13 +182,35 @@ const run = async (t) => {
     });
     for (let i = 0; i < 20; i++) { // END court (roofless): the floor at the ring centre and the tops of >= 5 of the 8 standing stones are directly lit (moon ray through the assembled density), and not every ring sigil is (the faces away from the moon stay dark)
       const m = mz(i), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), f = c.info[m.end], tops = f.sigil.ring.filter((r, k) => {
-        const n = [Math.round(Math.cos((k + (k & 1 ? 3 : 4)) * Math.PI / 4)), Math.round(Math.sin((k + (k & 1 ? 3 : 4)) * Math.PI / 4))], x = r[0] - 0.25 * n[0], z = r[2] - 0.25 * n[1];
+        const n = [Math.round(Math.cos((k + (k & 1 ? 3 : 4)) * Math.PI / 4)), Math.round(Math.sin((k + (k & 1 ? 3 : 4)) * Math.PI / 4))], x = r[0] - 0.2 * n[0], z = r[2] - 0.2 * n[1];
         let y = f.fy + 3; while (y > f.fy && d(x, y, z) < 0) y -= 0.02;
         return y > f.fy + 0.5 && litRay(d, [x, y + 0.02, z]); // y + .02 on the stone, litRay lifts it .05
       }).length;
       assert.ok(litRay(d, f.lit), `seed ${i} END ring centre is lit`);
       assert.ok(tops >= 5, `seed ${i} END: tops of ${tops} of 8 stones lit`);
     }
+    const comp = [];
+    for (let i = 0; i < 20; i++) { // END view composition (real fov / 16:9 aspect, CPU twin): the whole ring in frame, a clear sightline, lit inner faces facing the camera, a wide ring, nothing near the lens
+      const m = mz(i), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), f = c.info[m.end], v = archViews(m, d).end, [px, py, pz] = v.position;
+      const { fw, prj } = projector(v);
+      let inFrame = 0, clear = 0, face = 0, lo = 9, hi = -9;
+      f.sigil.ring.forEach((r, k) => {
+        const n = [Math.round(Math.cos((k + (k & 1 ? 3 : 4)) * Math.PI / 4)), Math.round(Math.sin((k + (k & 1 ? 3 : 4)) * Math.PI / 4))], q = [r[0] - 0.2 * n[0], f.fy + 0.9, r[2] - 0.2 * n[1]], [u, w, z] = prj(q);
+        if (z > 0 && Math.abs(u) < 1 && Math.abs(w) < 1) inFrame++;
+        for (const dd of [-0.5, 0.5]) { const [uu] = prj([q[0] + dd * n[1], q[1], q[2] + dd * n[0]]); lo = Math.min(lo, uu); hi = Math.max(hi, uu); }
+        const L = Math.hypot(q[0] - px, q[2] - pz); let ok = 1; for (let t = 0; t < L - 0.8; t += 0.05) if (d(px + (q[0] - px) * t / L, py + (q[1] - py) * t / L, pz + (q[2] - pz) * t / L) > 0) { ok = 0; break; }
+        clear += ok;
+        const dir = [(px - r[0]) / Math.hypot(px - r[0], pz - r[2]), (pz - r[2]) / Math.hypot(px - r[0], pz - r[2])];
+        if (dir[0] * n[0] + dir[1] * n[1] > 0.3 && litRay(d, [r[0] + 0.06 * n[0], r[1] - 0.05, r[2] + 0.06 * n[1]])) face++;
+      });
+      for (let t = 0; t <= 2.5; t += 0.1) assert.ok(d(px + fw[0] * t, py + fw[1] * t, pz + fw[2] * t) < 0, `seed ${i} END view: solid ${t.toFixed(1)} m ahead of the lens`);
+      assert.ok(inFrame >= 7, `seed ${i} END view: ${inFrame} of 8 stones in frame`);
+      assert.ok(clear >= 6, `seed ${i} END view: ${clear} of 8 stones unoccluded`);
+      assert.ok(face >= 3, `seed ${i} END view: ${face} lit inner faces facing the camera`);
+      assert.ok((hi - lo) / 2 >= 0.45, `seed ${i} END view: ring spans ${((hi - lo) * 50).toFixed(0)}% of the frame width`);
+      comp.push([inFrame, clear, face, +((hi - lo) * 50).toFixed(0)]);
+    }
+    stats.endView = `20 seeds min stones in frame ${Math.min(...comp.map((q) => q[0]))}, unoccluded ${Math.min(...comp.map((q) => q[1]))}, lit faces ${Math.min(...comp.map((q) => q[2]))}, ring width % ${Math.min(...comp.map((q) => q[3]))}`;
     // negative control: drop the room's light-well records from the global list: every non-court room goes dark
     const m = mz(3), c = roomsOf(m);
     for (const o of m.rooms) {
@@ -311,7 +342,7 @@ const run = async (t) => {
     stats.real = `${done} seeds through 3 rooms / 2 doorways`;
   });
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
-  console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}`);
+  console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}\n     rooms: END view ${stats.endView}`);
   console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
   await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {
@@ -331,6 +362,21 @@ const run = async (t) => {
       }
       assert.equal(seen.size, 7, 'door1 and door2 are two different places');
     }
+    let dn = 0;
+    for (const seed of [1, 42, 7, 99, 12345]) { // door views: the near room's own lit patch AND the far room's patch (through the doorway) are inside the frame with a clear ray
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...views(m, d), ...archViews(m, d) }, rooms = new Set();
+      for (const n of ['door1', 'door2']) {
+        const v = V[n], f = c.info[v.room], D = f.doors.find((D) => Math.abs(Math.hypot(v.target[0] - D.p[0], v.target[2] - D.p[2]) - 6) < 0.05), g = c.info[D.to], { prj } = projector(v);
+        for (const [what, L] of [['near', f.lit], ['far', g.lit]]) {
+          const q = [L[0], L[1] + 0.1, L[2]], [u, w, z] = prj(q);
+          assert.ok(z > 0 && Math.abs(u) < 1 && Math.abs(w) < 1, `seed ${seed} ${n}: ${what} patch in frame (${u.toFixed(2)}, ${w.toFixed(2)})`);
+          assert.ok(rayClear(d, v.position, q), `seed ${seed} ${n}: ${what} patch ray is clear`);
+        }
+        rooms.add(v.room); dn++;
+      }
+      assert.equal(rooms.size, 2, `seed ${seed}: door1 and door2 stand in different rooms`);
+    }
+    assert.equal(dn, 10);
   });
 };
 export default run;

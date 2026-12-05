@@ -95,6 +95,8 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
   const lw = (x, z) => 1 - ss(0, 2.2, M.hypot(M.max(lx0 - x, 0, x - lx1), M.max(lz0 - z, 0, z - lz1))); // 1 on the moonlit patch, fading over 2.2 m
   const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, fy + 0.5, z + S(i * 1.05) * 0.8) > 0);
   const put = (k, x, z, s, tint) => {
+    if (end && (M.hypot(x - lc[0], z - lc[1]) < 3.05 || (x > (X0 + X1) / 2 + 3 && M.abs(z - (Z0 + Z1) / 2) < 3))) return 0; // END: the ring interior and the camera's lane stay bare
+    if (end && x > lc[0] + 2.5 && r() < 0.7) return 0; // and the east foreground (the camera's side) stays sparse
     if (k == 1 && lw(x, z) > 0.99 && r() < 0.7) return 0; // ferns thin out on the moonlit patch itself (they hid it)
     if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
     const g = ground(x, z);
@@ -103,7 +105,8 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     return 1;
   };
   const at = (x, z, d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; };
-  const pt = () => { const q = r(); if (q < 0.45) return at(lc[0], lc[1], M.hypot(lx1 - lx0, lz1 - lz0) / 2 + 1.8); if (q < 0.55 && end) return at((X0 + X1) / 2, (Z0 + Z1) / 2, 5.4); return [U(X0, X1), U(Z0, Z1)]; };
+  const pt = () => { const q = r(); if (end && q < 0.45) { const a = U(0, 6.28), d = U(3.2, 4.2); return [lc[0] + C(a) * d, lc[1] + S(a) * d]; } if (q < 0.2 && !end) { const d = o.doors[(r() * o.doors.length) | 0], e = [[0, -1], [1, 0], [0, 1], [-1, 0]][d.side]; return at(d.p[0] - e[0] * 3.2, d.p[2] - e[1] * 3.2, 2.2); } // the doorway's near field (door views stand here): tufts and ferns at the wall bases beside it
+    if (q < 0.45) return at(lc[0], lc[1], M.hypot(lx1 - lx0, lz1 - lz0) / 2 + 1.8); if (q < 0.55 && end) return at((X0 + X1) / 2, (Z0 + Z1) / 2, 5.4); return [U(X0, X1), U(Z0, Z1)]; };
   for (let i = 0, n = 0; i < 2600 && n < 3; i++) {
     if (i % 40 == 39) yield;
     const [x, z] = pt(), l = lw(x, z), wl = near(x, z), t = r();
