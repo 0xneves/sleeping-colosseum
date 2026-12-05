@@ -6,9 +6,9 @@ import { MOON, POOL, lightMatrix } from './light.js';
 import { S1_DIMS } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
-const MC = [1.1, 1.45, 2]; // moon key colour (linear HDR, cold silver-blue)
-const AMB = [0.12, 0.17, 0.27, 0]; // night-sky ambient (linear), scaled by openness in the shader
-const BOUNCE = 0.09; // fake bounce strength off the moon pool
+const MC = [.98, .95, .91]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
+const AMB = [0.11, 0.19, 0.29, 0]; // night-sky ambient (linear), scaled by openness in the shader
+const BOUNCE = 0.25; // fake bounce strength off the moon pool
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
 const NB = 5; // bloom levels (1/2 .. 1/32 resolution)
 const SMS = 4096; // baked moon shadow map size
