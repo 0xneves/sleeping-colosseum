@@ -21,12 +21,12 @@ export function shapeGeo(r, h) {
   return new F32(v);
 }
 
-// Density sampler over the CPU field grid (D from the density grid): nearest in x/z, linear in y (the floor height is what matters); outside the grid = rock. > 0 is rock, like evalDensityCPU.
+// Density sampler over the CPU field grid (D from the density grid): trilinear (nearest in x/z left floors up to 14 cm off the true surface at fillets and steps: pieces hovered or sank); outside the grid = rock. > 0 is rock, like evalDensityCPU.
 export const gridDens = (D, [nx, ny, nz], o, v) => (x, y, z) => {
-  const i = mround((x - o[0]) / v), k = mround((z - o[2]) / v), f = (y - o[1]) / v, j = mfloor(f);
-  if (i < 0 || k < 0 || j < 0 || i >= nx || k >= nz || j >= ny - 1) return 1;
-  const a = D[i + nx * (j + ny * k)];
-  return a + (D[i + nx * (j + 1 + ny * k)] - a) * (f - j);
+  const u = (x - o[0]) / v, w = (z - o[2]) / v, f = (y - o[1]) / v, i = mfloor(u), k = mfloor(w), j = mfloor(f);
+  if (i < 0 || k < 0 || j < 0 || i >= nx - 1 || k >= nz - 1 || j >= ny - 1) return 1;
+  const a = u - i, c = w - k, e = f - j, T = (j) => { const n = i + nx * (j + ny * k), p = D[n] + (D[n + 1] - D[n]) * a, q = D[n + nx * ny] + (D[n + 1 + nx * ny] - D[n + nx * ny]) * a; return p + (q - p) * c; }, p = T(j);
+  return p + (T(j + 1) - p) * e;
 };
 // Floor height under (x,z): scan down from y 3.6 to the first rock, bisected (stays on the rock side); NaN where rock already fills y 3.6.
 export const floorY = (dens, x, z, y = 3.6) => {
@@ -55,24 +55,30 @@ export const decorGeo = () => {
 export const RCAP = 56; // rubble pieces per room at quality 1 (twice that in the END court)
 // Generator (yield = slice boundary). Rubble rests on the room's floor (dens > 0 is rock): a fan under the light well and the moonlit patch, small heaps at the descriptor's rubble anchors, scree along the wall bases, a fallen drum or broken column. Low (<~0.55 m), not collidable, kept off the door corridors and the door-to-door lanes.
 // Returns { inst: F32 (12 f32 each: pos, hash | scale, floorY | quat), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 6] }.
-export function* rubbleG(o, dens, G, qf = 1) {
+export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact density (the CPU twin) that seats pieces; dens (the coarse grid) places them
   const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, r = rng(o.growth.seed ^ 0x9e3779b9), U = (a, b) => a + (b - a) * r(), cap = mround(RCAP * (0.5 + 0.5 * qf)) * (end ? 2 : 1), out = G.sh.map(() => []), [lx0, lz0, lx1, lz1] = o.litBox;
   const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2];
   const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
   const lane = (x, z, m) => seg.some(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = mmin(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return mhypot(x - a[0] - dx * t, z - a[1] - dz * t) < 0.7 + m; });
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
   const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {
-    if (n() >= cap || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || lane(x, z, s * 0.5)) return 0;
+    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || lane(x, z, s * 0.5)) return 0;
     const g = floorY(dens, x, z, fy + 1.7);
     if (!(g === g) || dens(x, g + s * 0.6 + 0.12, z) > 0) return 0;
     const sc = k == 5 ? [U(0.9, 1.5), s, s] : [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
-    let low = 9;
-    for (let i = 0; i < sh[k].length; i += 4) low = mmin(low, dot(row, [0, 1, 2].map((c) => sh[k][i + c] * sc[c])));
-    out[k].push([x, g - low - (r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1)), z, r(), ...sc, g, ...q]);
+    const R0 = [1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - w1 * z1), 2 * (x1 * z1 + w1 * y1)], R2 = [2 * (x1 * z1 - w1 * y1), 2 * (y1 * z1 + w1 * x1), 1 - 2 * (x1 * x1 + y1 * y1)], W = [];
+    let low = 9, hi = -9;
+    for (let i = 0; i < sh[k].length; i += 4) { const v = [0, 1, 2].map((c) => sh[k][i + c] * sc[c]), wy = dot(row, v); W.push([wy, x + dot(R0, v), z + dot(R2, v)]); low = mmin(low, wy); hi = Math.max(hi, wy); }
+    let y0 = -9, fl = 0; // seat the piece on the floor under ITS OWN bottom corners (not the one under its centre: on a ledge, a step or a wall-base fillet that left corners hovering): the highest of (floor - corner height) lets no bottom corner sink, and a lowest corner left > 2 cm above its floor (rocking on a ledge) refuses the spot; corners inside a wall are ignored
+    for (const [wy, wx, wz] of W) if (wy < low + 0.12) { const f = floorY(ex, wx, wz, g + 0.5); if (f === f) { if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
+    if (y0 == -9) y0 = g - low; else if (fl && y0 + low - fl > 0.02) return 0;
+    out[k].push([x, y0 - Math.max(0.03, mmin(r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1), 0.2 * (hi - low))), z, r(), ...sc, g, ...q]);
     return 1;
   };
   const at = (c, d) => { const a = U(0, 6.28), q = Math.sqrt(r()) * d; return [c[0] + mcos(a) * q, c[1] + msin(a) * q]; }, sz = (big) => big ? 0.15 + 0.4 * r() ** 1.5 : 0.1 + 0.25 * r() ** 2.2;
   for (let i = 0, m = mround(U(7, 12)); i < 90 && m > 0; i++) { i % 15 == 14 && (yield); m -= add(...at(r() < 0.6 ? cc : lc, U(0.8, 1.9)), sz(r() < 0.25)); } // the debris fan under the well and its patch
+  if (end) for (let i = 0; i < 8; i++) for (let j = 0, m = 1 + (r() < 0.6); j < 6 && m > 0; j++) m -= add(...at([lc[0] + 3.9 * mcos(i * 0.7854), lc[1] + 3.9 * msin(i * 0.7854)], 0.4), sz(0) * 0.8); // low scree at the stone bases
+  if (!end) for (const d of o.doors) for (let i = 0, m = 2; i < 24 && m > 0; i++) m -= add(...at([d.p[0] - DX[d.side] * 3, d.p[2] - DZ[d.side] * 3], 2.4), sz(0)); // rubble beside each doorway's near field
   for (const [x, , z, rr] of o.rubble) for (let i = 0, m = mround(U(3, 6)); i < 20 && m > 0; i++) m -= add(...at([x, z], rr + 0.9), sz(0)); // heaps at the anchors
   for (let i = 0, m = mround(U(6, 12)) * (end ? 2 : 1); i < 160 && m > 0; i++) { // scree along the wall bases
     i % 40 == 39 && (yield);

@@ -49,4 +49,26 @@ export default async (t) => {
     } }
     assert.ok(n > 300, 'checked ' + n);
   });
+  await t('decor.seat: with the renderer\'s coarse grid sampler, every piece\'s lowest corner is within 2 cm above / a third of its height below the TRUE floor under that corner (CPU twin)', () => {
+    let n = 0, worst = [0, 0];
+    for (const seed of [1, 42]) for (const id of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
+      const f = fix(seed, (m) => id < m.rooms.length ? m.rooms[id].id : m.path[1]), tr = (x, y, z) => evalDensityCPU(f.prims, f.count, x, y, z), g = drain(rubbleG(f.info, f.dens, G, 1, tr));
+      g.draws.forEach(([, , c, i0], k) => { for (let i = i0; i < i0 + c; i++, n++) {
+        const q = Array.from(g.inst.subarray(i * 12, i * 12 + 12)), [x, y, z, , sx, sy, sz, , qx, qy, qz, qw] = q, S = [sx, sy, sz], sh = G.sh[k];
+        let lo = [0, 9, 0], hi = -9;
+        for (let v = 0; v < sh.length; v += 4) {
+          const a = [0, 1, 2].map((c) => sh[v + c] * S[c]), t = [qy * a[2] - qz * a[1], qz * a[0] - qx * a[2], qx * a[1] - qy * a[0]].map((e) => 2 * e), w = [a[0] + qw * t[0] + qy * t[2] - qz * t[1], a[1] + qw * t[1] + qz * t[0] - qx * t[2], a[2] + qw * t[2] + qx * t[1] - qy * t[0]];
+          if (y + w[1] < lo[1]) lo = [x + w[0], y + w[1], z + w[2]]; hi = Math.max(hi, y + w[1]);
+        }
+        if (tr(lo[0], lo[1] + 0.5, lo[2]) > 0) continue; // the corner is inside a wall (a piece leaning on it): no floor under it
+        let fl = lo[1] + 0.5; while (fl > -1 && tr(lo[0], fl, lo[2]) < 0) fl -= 0.01; // true floor: first rock below the corner's own (x, z), from half a metre above it
+        const h = hi - lo[1];
+        assert.ok(lo[1] <= fl + 0.02, `seed ${seed} room ${id} kind ${k} piece ${i}: lowest corner ${(lo[1] - fl).toFixed(3)} m above the floor (hovers)`);
+        assert.ok(lo[1] >= fl - Math.max(h / 3, 0.05), `seed ${seed} room ${id} kind ${k} piece ${i}: buried ${(fl - lo[1]).toFixed(3)} m of ${h.toFixed(2)}`);
+        worst = [Math.max(worst[0], lo[1] - fl), Math.max(worst[1], fl - lo[1])];
+      } });
+    }
+    console.log(`     decor.seat: ${n} pieces, worst hover ${worst[0].toFixed(3)} m, worst burial ${worst[1].toFixed(3)} m`);
+    assert.ok(n > 300);
+  });
 };
