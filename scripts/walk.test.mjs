@@ -183,4 +183,10 @@ export default async (t) => {
     console.log(`     controller ${ms.toFixed(3)} ms per 60 Hz frame (${n} frames)`);
     assert.ok(ms < 5);
   });
+  await t('walk: main.js frame loop draws the camera every frame (regression: blank page when draw(cam) was dropped)', async () => {
+    const src = (await import('node:fs')).readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    const fr = src.slice(src.indexOf('const frame = ('), src.indexOf('requestAnimationFrame(frame);'));
+    assert.match(fr, /busy \? 0 : draw\(cam\)/);
+    assert.ok(fr.indexOf('draw(cam)') < fr.indexOf('window.__ready = true'));
+  });
 };

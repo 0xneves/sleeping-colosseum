@@ -122,6 +122,7 @@ async function main() {
         cam.p = [P[0] - sy * l, P[11] + v - dip, P[2] + cy * l];
       }
     }
+    const k = busy ? 0 : draw(cam);
     iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
     window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;
     if (++ready >= 4) window.__ready = true;
