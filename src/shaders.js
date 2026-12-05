@@ -114,9 +114,11 @@ textureStore(o,id,c);}
 // the fragment picks the nearest of those 3 prims by evaluating their SDFs at the pixel, so a prim seam is a pixel-exact line on the real edge.
 // The prim only chooses the joint frame (planar / cylindrical / voussoir); every tint, grain, moss and stain term is a continuous WORLD-space field.
 // u.moon.xyz = unit vector TOWARD the moon, u.mc = moon light colour, u.amb.xyz = cold ambient, u.amb.w = fog density, u.fog = clear colour, u.cam.w = first ZONE record, u.moon.w = record count.
-export const SOLID_WGSL = SDF + `
-// cam.w = first ZONE record, moon = (dir, prim count), mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
+const UD = `
 struct U{vp:mat4x4<f32>,cam:vec4<f32>,moon:vec4<f32>,mc:vec4<f32>,amb:vec4<f32>,fog:vec4<f32>,lm:mat4x4<f32>,F:vec4<f32>,R:vec4<f32>,Q:vec4<f32>}
+`;
+export const SOLID_WGSL = SDF + UD + `
+// cam.w = first ZONE record, moon = (dir, prim count), mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(8) var SM:texture_depth_2d;
 @group(0)@binding(9) var CS:sampler_comparison;
@@ -274,11 +276,11 @@ let wk=1.-wt.x*.85;
 n=bump(n,p,vec2(dpdx(hc*wk)+select(dpdx(hf*wk),0.,seam),dpdy(hc*wk)+select(dpdy(hf*wk),0.,seam)));
 // ---- albedo: one cold quarry (grey with a little blue/green/warm drift), small per-block value change
 let hh=hr(bd.y,7.,1.)*.7+sA.b*.3;
-let vv=(.78+.44*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.5);
+let vv=(.78+.44*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.9)*mix(vec3(1.),vec3(1.07,1.,.9)+(vec3(.9,1.,1.15)-vec3(1.07,1.,.9))*hr(bd.y,11.,1.),flr*.8);
 var al=vec3(.125,.133,.142)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,smoothstep(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
-al=mix(al,vec3(.42,.43,.44),smoothstep(.55,.95,n.y)*(.07+.2*sA.r)*(1.-mo));
-al=al*(1.+.45*ch*(1.-gd));
+al=mix(al,vec3(.3,.31,.33),smoothstep(.55,.95,n.y)*(.03+.09*sA.r)*(1.-mo));
+al=al*(1.+.45*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 al=al*mix(vec3(1.),vec3(.55,.57,.6),st);
 al=mix(al,vec3(.55,.57,.52),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.5,.48,.34),lich*.4*select(1.,0.,sD.b>.35));
@@ -292,11 +294,11 @@ al=al*(1.-.5*wt.x-.35*wt.y*(1.-wt.x));
 let ng=n0;let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
 let oc=occ(p,ng);
 let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*smoothstep(0.,.08,nl)*smoothstep(0.,.12,oc.z);
-let key=u.mc.rgb*max(l,0.)*sh*(.55+.45*oc.x);
-let amb=u.amb.rgb*(.4+3.*oc.y)*mix(.6,1.,n.y*.5+.5)*oc.x*oc.x;
+let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x);
+let amb=u.amb.rgb*(.8+3.*oc.y)*mix(.6,1.,n.y*.5+.5)*oc.x*oc.x*(.5+.5*oc.x);
 let pc=u.fog.xyz-p;let pl=length(pc);let bo=u.mc.rgb*u.fog.w*clamp(dot(n,pc)/pl,0.,1.)/(1.+pl*pl*.03)*oc.x;
 let v=-d/dist;
-let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(16.,70.,ws))*mix(.03,.35,ws)*(1.-mo)*sh;
+let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(16.,70.,ws))*mix(.03,.14,ws)*(1.-mo)*sh;
 return vec4(al*(key+amb+bo)+u.mc.rgb*sp,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
 @group(0)@binding(6) var<storage,read> IN:array<vec4<f32>>;
@@ -325,16 +327,59 @@ let th=sqrt(max(2.*(1.-dot(d,u.moon.xyz)),0.));let md=1.-smoothstep(.04-ps,.04+p
 c=c+vec3(.6,.82,1.)*(.04*exp(-th*34.)+.012*exp(-th*7.))*14.+md*vec3(.95,.97,1.)*26.*(.8+.2*sqrt(max(1.-th*th*625.,0.)));
 return vec4(c,120.);}
 `;
-export const POST_WGSL = `
+export const POST_WGSL = UD + `
 @group(0)@binding(0) var H:texture_2d<f32>;
-const EXPOSURE=2.;
+@group(0)@binding(1) var<uniform> u:U;
+@group(0)@binding(2) var T:texture_3d<f32>;
+@group(0)@binding(3) var S:sampler;
+@group(0)@binding(8) var SM:texture_depth_2d;
+@group(0)@binding(9) var CS:sampler_comparison;
+@group(0)@binding(12) var SH:texture_2d<f32>;
+@group(0)@binding(13) var BL:texture_2d<f32>;
+const EXPOSURE=1.95; // linear HDR gain before the filmic curve
+const STEPS=24; // moon-shaft march steps (half resolution)
+const SIG=.011; // shaft scattering per metre
+const FA=.026;const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
+const BLOOM=.05; // bloom strength
+fn rd(x:f32,y:f32)->vec3<f32>{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
 @vertex fn pv(@builtin(vertex_index) k:u32)->@builtin(position) vec4<f32>{return vec4(f32((k<<1u)&2u)*2.-1.,f32(k&2u)*2.-1.,0.,1.);}
-// V2-b hook: composite volumetric shafts, fog and bloom onto the linear HDR colour here (h.a = view distance in m, 120 = sky; shadow map/matrix: render.js).
-fn hook(c:vec3<f32>,h:vec4<f32>,px:vec2<i32>)->vec3<f32>{return c;}
+// half-res moon shafts: rgb = in-scattered moonlight along the view ray, a = nearest scene distance of the 2x2 block. Fixed Bayer jitter per pixel (the bilateral blur in shf() removes it), noise drifts slowly.
+@fragment fn sf(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
+let q=vec2<i32>(p.xy);let fs=vec2<f32>(textureDimensions(H));let dm=vec2<i32>(fs)-1;var d=120.;
+for(var i=0;i<4;i=i+1){d=min(d,textureLoad(H,min(q*2+vec2(i&1,i>>1),dm),0).a);}
+let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
+if e.y>.01{tm=min(tm,(11.4-O.y)/e.y);}
+let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
+let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
+for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
+let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
+let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.12-.03*t)*step(abs(w.x),23.3)*dt;}
+let ph=.3+.9*pow(max(dot(e,u.moon.xyz),0.),8.);
+return vec4(u.mc.rgb*s*SIG*ph,d);}
+// bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
+fn tp(uv:vec2<f32>,o:f32)->vec3<f32>{let r=o/vec2<f32>(textureDimensions(H));
+return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
+@fragment fn bd(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{return vec4(tp(p.xy*2./vec2<f32>(textureDimensions(H)),1.),1.);}
+@fragment fn bu(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{return vec4(tp(p.xy*.5/vec2<f32>(textureDimensions(H)),.5)*.8,0.);}
+// depth-aware upsample of the half-res shafts: tent over 4x4 taps x depth similarity (no bleed over foreground columns)
+fn shf(q:vec2<i32>,dd:f32)->vec3<f32>{
+let hp=(vec2<f32>(q)+.5)*.5-.5;let b=floor(hp);let dm=vec2<i32>(textureDimensions(SH))-1;var s=vec3(0.);var ws=0.;
+for(var i=0;i<16;i=i+1){let tq=b+vec2(f32(i&3)-1.,f32(i>>2)-1.);let v=textureLoad(SH,clamp(vec2<i32>(tq),vec2(0),dm),0);
+let w=(2.-abs(tq.x-hp.x))*(2.-abs(tq.y-hp.y))*exp(-12.*abs(v.a-dd)/(dd+1.))+1e-5;s=s+v.rgb*w;ws=ws+w;}
+return s/ws;}
+// scene colour in -> fog, shafts, bloom out (linear HDR). h.a = view distance in m, 120 = sky.
+fn hook(c:vec3<f32>,h:vec4<f32>,px:vec2<i32>)->vec3<f32>{
+let fs=vec2<f32>(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=h.a;
+if h.a>100.{t=70.;if e.y>.01{t=min(t,(11.4-y0)/e.y);}}
+let k=FB*e.y*t;let tau=FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001);let tr=exp(-tau);
+let m=pow(max(dot(e,u.moon.xyz),0.),3.);let fc=mix(vec3(.022,.05,.08),vec3(.14,.22,.32),m*.5);
+let sh=shf(px,h.a);return c*tr+fc*(1.-tr)+sh/(1.+.6*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(vec2<f32>(px)+.5)/fs,0.).rgb*BLOOM;}
 @fragment fn pf(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
 let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*EXPOSURE;
+let l=dot(c,vec3(.3,.5,.2));c=c*mix(vec3(.9,1.,1.12),vec3(1.),smoothstep(0.,.5,l));c=mix(c,vec3(l),smoothstep(.8,3.,l)*.35);
 let v=p.xy/vec2<f32>(textureDimensions(H))*2.-1.;c=c*(1.-.34*dot(v,v)*.5);
 c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3(0.),vec3(1.));
-c=pow(c,vec3(.4545))+(fract(52.98*fract(dot(p.xy,vec2(.0671,.00583))))-.5)/255.;
+c=pow(c,vec3(.4545));c=mix(c,c*c*(3.-2.*c),.3)+(fract(52.98*fract(dot(p.xy,vec2(.0671,.00583))))-.5)/255.;
 return vec4(c,1.);}
 `;

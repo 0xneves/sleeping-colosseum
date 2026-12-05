@@ -6,10 +6,11 @@ import { MOON, POOL, lightMatrix } from './light.js';
 import { S1_DIMS } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
-const MC = [1.4, 1.85, 2.7]; // moon key colour (linear HDR, cold silver-blue)
-const AMB = [0.1, 0.15, 0.25, 0]; // night-sky ambient (linear), scaled by openness in the shader
+const MC = [1.1, 1.45, 2]; // moon key colour (linear HDR, cold silver-blue)
+const AMB = [0.12, 0.17, 0.27, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.09; // fake bounce strength off the moon pool
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
+const NB = 5; // bloom levels (1/2 .. 1/32 resolution)
 const SMS = 4096; // baked moon shadow map size
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
@@ -26,7 +27,9 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const pipe = device.createRenderPipeline({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format: HDR }] } });
   const pi = device.createRenderPipeline({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format: HDR }] } });
   const pk = device.createRenderPipeline({ ...base, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
-  const pp = device.createRenderPipeline({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: 'pf', targets: [{ format }] } });
+  const fp = (e, target = {}) => device.createRenderPipeline({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : HDR, ...target }] } });
+  const one = { srcFactor: 'one', dstFactor: 'one' };
+  const pp = fp('pf'), psf = fp('sf'), pbd = fp('bd'), pbu = fp('bu', { blend: { color: one, alpha: one } }); // final grade, half-res shafts, bloom down / up
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth32float'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: hall mesh + rubble instances
   const ps = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } });
   const psi = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
@@ -62,15 +65,24 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     pass.end();
     device.queue.submit([enc.finish()]);
   }
-  let depth, msaa, hdr, bgp;
+  let depth, msaa, hdr, sht, bgp, bgs, shv, bl = [], bgd = [], bgu = [];
+  const clamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' }), t0 = performance.now();
+  const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
   const draw = (cam) => { // returns number of cull cells drawn
     const W = canvas.width, H = canvas.height;
     if (!depth || depth.width != W || depth.height != H) {
-      depth && (depth.destroy(), msaa.destroy(), hdr.destroy());
+      depth && (depth.destroy(), msaa.destroy(), hdr.destroy(), sht.destroy(), bl.forEach((b) => b.destroy()));
       depth = device.createTexture({ size: [W, H], format: 'depth24plus', sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT });
       msaa = device.createTexture({ size: [W, H], format: HDR, sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT });
       hdr = device.createTexture({ size: [W, H], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-      bgp = device.createBindGroup({ layout: pp.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdr.createView() }] });
+      const mk = (w, h) => device.createTexture({ size: [Math.ceil(w), Math.ceil(h)], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), hv = hdr.createView();
+      sht = mk(W / 2, H / 2); shv = sht.createView();
+      bl = [...Array(NB)].map((_, k) => mk(W / 2 ** (k + 1), H / 2 ** (k + 1)));
+      const bv = bl.map((b) => b.createView());
+      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp);
+      bgd = bv.map((_, k) => bgf(pbd, k ? bv[k - 1] : hv, null, null, clamp));
+      bgu = bv.map((_, k) => k < NB - 1 && bgf(pbu, bv[k + 1], null, null, clamp));
+      bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0]);
     }
     const { p, yaw, pitch } = cam, cp = Math.cos(pitch);
     const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];
@@ -78,7 +90,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
     const t = 1 / Math.tan(cam.fov || 0.6), n = 0.1, z = 120;
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
-    U.set(vp, 0); U.set(p, 16);
+    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000;
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
     device.queue.writeBuffer(ub, 0, U);
     const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
@@ -97,6 +109,10 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     for (const [n, f, c, i] of dec.draws) c && pass.draw(n, c, f, i);
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.end();
+    const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
+    rp(shv, bgs, psf);
+    bl.forEach((b, k) => rp(b.createView(), bgd[k], pbd));
+    for (let k = NB - 2; k >= 0; k--) rp(bl[k].createView(), bgu[k], pbu, 'load');
     const pp2 = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
     pp2.setPipeline(pp); pp2.setBindGroup(0, bgp); pp2.draw(3); // HDR -> exposure, filmic curve, vignette, dither (V2-b hook: `hook` in POST_WGSL)
     pp2.end();
