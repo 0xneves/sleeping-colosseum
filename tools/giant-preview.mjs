@@ -2,9 +2,9 @@
 // It seek()s src/giant.js, takes the real mesh of src/giantgfx.js genMesh, applies the mass transforms X, and rasterises it (z-buffer, 2x2 supersampling, perspective exactly like the page:
 // half vertical angle = fov, default 0.7) lit by the real moon (src/light.js) with lambert + cold ambient * the mesh's per-vertex AO + a per-stone tint + a hard moon shadow map + rim light, on a night sky,
 // with scale references: the flat arena floor ellipse, the stepped tier ring (from arenaGround) and a 1.7 m walker marker. PNGs (zlib only) go to shots/preview/ (git-ignored).
-//   node tools/giant-preview.mjs still --state dormant|rise|stand|stride --cam west|mouth|floor [--t T] [--walker x,z] [--w 1280 --h 720] [--out file.png]
-//   node tools/giant-preview.mjs sheet rise|gait|states [--cam west|mouth|floor|3q] [--cols 3 --w 640 --h 360]
-//   node tools/giant-preview.mjs all        (the final set: 4 states x 3 standpoints + the 3 contact sheets)
+//   node tools/giant-preview.mjs still --state dormant|rise|stand|stride|hold --cam west|mouth|floor|front|eye [--t T] [--walker x,z] [--w 1280 --h 720] [--out file.png]
+//   node tools/giant-preview.mjs sheet rise|gait|states [--cam west|mouth|floor|front|3q|riseq] [--n 6] [--cols 3 --w 640 --h 360]   (n = frames of a rise / gait sheet)
+//   node tools/giant-preview.mjs all        (the final set: 4 states x 3 standpoints, a front-on standing still, a hold still from the walker's eye, the 3 contact sheets)
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -15,7 +15,7 @@ import { MOON } from '../src/light.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), OUT = resolve(ROOT, 'shots/preview'), E = 45 / 35, NV = 11;
 // timeline of the four states / the rise / one gait cycle (walker fixed at WK). Keep in step with the report.
-export const TL = { dormant: 0, rise: 8, stand: 17.2, stride: 31.2, rise0: 0.5, rise1: 15.5, gait0: 26.5, gaitLen: 7.6 };
+export const TL = { dormant: 0, rise: 8.7, stand: 17.4, stride: 22.9, hold: 46, rise0: 0.5, rise1: 15.8, gait0: 19.6, gaitLen: 8.5 };
 const WK = [86.5, 5.8, -6.3], MOUTH = [84.4, -6.3], FOV = { far: 0.55, mid: 0.8, near: 0.9 };
 const args = process.argv.slice(2), flag = (k, d) => { const i = args.indexOf('--' + k); return i < 0 ? d : args[i + 1]; };
 const cmd = args[0];
@@ -156,10 +156,12 @@ const aim = (pos, t, fov) => ({ p: pos, yaw: Math.atan2(t[2] - pos[2], t[0] - po
 function gstate(T, wk) { G.seek(T, wk[0], wk[1], wk[2]); let cx = 0, cy = 0, cz = 0; const n = G.X.length / 7; for (let i = 0; i < n; i++) { cx += G.X[i * 7] / n; cy += G.X[i * 7 + 1] / n; cz += G.X[i * 7 + 2] / n; } return { cx, cy, cz, top: G.ST[G.I.HTOP] }; }
 function camera(name, T, wk) {
   const g = gstate(T, wk), tgt = [g.cx, Math.max(g.cy, g.top * 0.55), g.cz];
+  if (name == 'front') return aim([MOUTH[0], 7.5, g.cz], [g.cx, 13, g.cz], 0.6); // front-on from the arena mouth, level with the giant's lateral position
+  if (name == 'eye') return aim([wk[0], wk[1] + 1.7, wk[2]], [g.cx - 6, g.top * 0.75, g.cz], FOV.near); // the walker's own eye
   if (name == 'west') return aim([66.4, 12.4, 5.7], tgt, FOV.far); // west top tier
   if (name == 'mouth') return aim([84.4, 7.5, -6.3], tgt, FOV.mid); // arena mouth
   if (name == '3q' || name == 'riseq') { // strips: ONE fixed three-quarter camera per strip (it does not follow the giant): from the walker's side, 24 m in front of the giant's position at the strip's start / middle
-    const f = gstate(name == '3q' ? TL.gait0 + TL.gaitLen / 2 : 12, wk), z = name == '3q' ? 13 : -13; return aim([f.cx - 24, 8.5, f.cz + z], [f.cx, 11, f.cz], 0.75);
+    const f = gstate(name == '3q' ? TL.gait0 + TL.gaitLen / 2 : 12, wk), z = name == '3q' ? 14 : -14; return name == '3q' ? aim([f.cx - 21, 7.5, f.cz + z], [f.cx - 2, 11, f.cz], 0.75) : aim([f.cx - 30, 9, f.cz + z * 0.7], [f.cx - 2, 10, f.cz], 0.75);
   }
   // floor: 10 m horizontal from the nearest mass, eye 1.7 m, looking up at the figure
   let q = MOUTH; for (let k = 0; k <= 200; k++) { const x = MOUTH[0] + (g.cx - MOUTH[0]) * k / 200, z = MOUTH[1] + (g.cz - MOUTH[1]) * k / 200; q = [x, z]; if (G.near(x, z) <= 10) break; }
@@ -173,19 +175,21 @@ function sheet(name, frames, cols, W, H, wk) { // frames: [{ T, cam }]
 }
 const W0 = +flag('w', 1280), H0 = +flag('h', 720), wk = flag('walker', null) ? flag('walker').split(',').map(Number) : [WK[0], WK[2]];
 const WKP = [wk[0], 5.8, wk[1]];
-const stT = (s) => TL[s];
+const stT = (s) => TL[s], NF = +flag('n', 6);
 if (cmd == 'still') {
   const state = flag('state', 'stand'), T = flag('t', null) != null ? +flag('t') : stT(state), cn = flag('cam', 'west');
   save(flag('out', `still-${state}-${cn}.png`), renderFrame(T, camera(cn, T, WKP), WKP, W0, H0), W0, H0);
 } else if (cmd == 'sheet') {
   const kind = flag('sheet', args[1] || 'states'), cols = +flag('cols', 3), W = +flag('w', 640), H = +flag('h', 360), cn = flag('cam', null);
-  if (kind == 'rise') sheet(flag('out', 'sheet-rise.png'), Array.from({ length: 6 }, (_, k) => { const T = TL.rise0 + (TL.rise1 - TL.rise0) * k / 5; return { T, cam: camera(cn || 'riseq', T, WKP) }; }), cols, W, H, WKP);
-  else if (kind == 'gait') sheet(flag('out', 'sheet-gait.png'), Array.from({ length: 6 }, (_, k) => { const T = TL.gait0 + TL.gaitLen * k / 6; return { T, cam: camera(cn || '3q', T, WKP) }; }), cols, W, H, WKP);
-  else sheet(flag('out', 'sheet-states.png'), ['dormant', 'rise', 'stand', 'stride'].map((s) => ({ T: TL[s], camName: cn || 'west', label: s[0] + ' ' + TL[s] + 's' })), 2, W, H, WKP);
+  if (kind == 'rise') sheet(flag('out', 'sheet-rise.png'), Array.from({ length: NF }, (_, k) => { const T = TL.rise0 + (TL.rise1 - TL.rise0) * k / (NF - 1); return { T, cam: camera(cn || 'riseq', T, WKP) }; }), cols, W, H, WKP);
+  else if (kind == 'gait') sheet(flag('out', 'sheet-gait.png'), Array.from({ length: NF }, (_, k) => { const T = TL.gait0 + TL.gaitLen * k / NF; return { T, cam: camera(cn || '3q', T, WKP) }; }), cols, W, H, WKP);
+  else sheet(flag('out', 'sheet-states.png'), ['dormant', 'rise', 'stand', 'stride', 'hold'].map((s) => ({ T: TL[s], camName: cn || 'west', label: s[0] + ' ' + TL[s] + 's' })), 3, W, H, WKP);
 } else if (cmd == 'all') {
   for (const s of ['dormant', 'rise', 'stand', 'stride']) for (const cn of ['west', 'mouth', 'floor']) save(`still-${s}-${cn}.png`, renderFrame(TL[s], camera(cn, TL[s], WKP), WKP, W0, H0), W0, H0);
+  save('still-stand-front.png', renderFrame(TL.stand, camera('front', TL.stand, WKP), WKP, W0, H0), W0, H0);
+  save('still-hold-eye.png', renderFrame(TL.hold, camera('eye', TL.hold, WKP), WKP, W0, H0), W0, H0); // the walker's own eye (86.5, 1.7 m) at the stop distance
   const W = 640, H = 360;
   sheet('sheet-rise.png', Array.from({ length: 6 }, (_, k) => { const T = TL.rise0 + (TL.rise1 - TL.rise0) * k / 5; return { T, cam: camera('riseq', T, WKP) }; }), 3, W, H, WKP);
   sheet('sheet-gait.png', Array.from({ length: 6 }, (_, k) => { const T = TL.gait0 + TL.gaitLen * k / 6; return { T, cam: camera('3q', T, WKP) }; }), 3, W, H, WKP);
-  sheet('sheet-states.png', ['dormant', 'rise', 'stand', 'stride'].map((s) => ({ T: TL[s], camName: 'west', label: s[0] + ' ' + TL[s] + 's' })), 2, W, H, WKP);
+  sheet('sheet-states.png', ['dormant', 'rise', 'stand', 'stride', 'hold'].map((s) => ({ T: TL[s], camName: 'west', label: s[0] + ' ' + TL[s] + 's' })), 3, W, H, WKP);
 } else console.log('usage: node tools/giant-preview.mjs still|sheet|all (see the header of this file)');
