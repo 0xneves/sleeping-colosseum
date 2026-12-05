@@ -63,7 +63,7 @@ export function getFlag(n, d, s = ls()) { try { const v = s.getItem(PX + n); ret
 export function setFlag(n, v, s = ls()) { try { s.setItem(PX + n, +v); } catch {} }
 // Backing-store size from the CSS size w x h, device ratio d, tier scale s and governor scale g: the pixel budget is 3686400 x s^2 (2560x1440 on High), so the ratio is capped at s * 1920 / sqrt(w * h); never upscaled.
 export const fit = (w, h, d, s, g = 1) => { const r = s * mmin(d, 1920 / (w * h) ** 0.5) * g; return [w, h].map((v) => mmax(1, mround(v * r))); };
-// Dynamic-resolution governor, a pure step: s = state, ms = frame cost (GPU ms, or the rAF stand-in of rafMs), now = ms clock (> 0), returns the new state. ms null = no new sample (state kept); outside play or a gap (0 / >= 100) restarts the run. n = scale in steps of 0.05 (10 .. 20; the render scale is n / 20, linear, on the capped size); every change restarts the smoothing and drops the next k samples, so changes are >= 1 s apart. Lower: smoothed ms (e) > 15.5 for 1 s. Raise: < 12.5 for 3 s (a raise cannot trigger a lower by itself: 12.5 x (0.55 / 0.5)^2 = 15.1 < 15.5); a lower within 8 s of a raise (r) backs the next raise off (w = earliest time, 120 s). d / a = direction of the current run (1 slow, -1 fast, 0 between) and its start.
+// Dynamic-resolution governor, a pure step: s = state, ms = frame cost (GPU ms, or the rAF stand-in of rafMs), now = ms clock (> 0), returns the new state. ms null = no new sample (state kept); outside play or a gap (0 / >= 100) restarts the run. n = scale in steps of 0.05 (10 .. 20; the render scale is n / 20, linear, on the capped size); every change restarts the smoothing and drops the next k samples, so changes are >= 1 s apart. Lower: smoothed ms (e) > 13.6 for 1 s (the GPU query reads ~1 ms under wall time, so this holds p95 <= 16 ms wall at 60 Hz). Raise: < 11 for 3 s (a raise cannot trigger a lower by itself: 11 x (0.55 / 0.5)^2 = 13.3 < 13.6); a lower within 8 s of a raise (r) backs the next raise off (w = earliest time, 120 s). d / a = direction of the current run (1 slow, -1 fast, 0 between) and its start.
 export const GOV0 = { n: 20, k: 4 }; // the rest (e, d, a, r, w) starts undefined: falsy / NaN comparisons behave as 0 / never
 export function gov(s, ms, now) {
   s = { ...s };
@@ -71,7 +71,7 @@ export function gov(s, ms, now) {
   if (!(ms > 0 && ms < 100)) s.e = s.d = 0;
   else if (s.k) s.k--;
   else {
-    const e = s.e ? s.e + (ms - s.e) * 0.1 : ms, d = e > 15.5 ? 1 : e < 12.5 ? -1 : 0, n = s.n - d;
+    const e = s.e ? s.e + (ms - s.e) * 0.1 : ms, d = e > 13.6 ? 1 : e < 11 ? -1 : 0, n = s.n - d;
     if (d != s.d) s.a = now;
     s.d = d; s.e = e;
     if (d && now - s.a >= 1e3 + 2e3 * (d < 0) && n >= 10 && n <= 20 && (d > 0 || !(now < s.w))) {
@@ -81,5 +81,5 @@ export function gov(s, ms, now) {
   }
   return s;
 }
-// rAF fallback (no timestamp-query): a vsync-locked display reports its period (16.7 ms) even when the GPU needs 5, so a frame counts as slow only when it overran the learned display period p by 30% (p falls fast to shorter deltas, creeps up over ~30 s so a 120 -> 60 Hz display move recovers but a constant heavy load is not learned as the period within the time the governor needs to cut it; fed on every frame, menus included); on time = 11 ms (raise-eligible, so the scale is probed upward under the back-off above). Returns [p, ms].
-export const rafMs = (p, d) => { p = p ? p + (d - p) * (d < p ? 0.1 : 5e-4) : d; return [p, d > p * 1.3 ? d : 11]; };
+// rAF fallback (no timestamp-query): a vsync-locked display reports its period (16.7 ms) even when the GPU needs 5, so a frame counts as slow only when it overran the learned display period p by 30% (p falls fast to shorter deltas, creeps up over ~30 s so a 120 -> 60 Hz display move recovers but a constant heavy load is not learned as the period within the time the governor needs to cut it; fed on every frame, menus included); on time = 9 ms (below the 11 ms raise trigger, so raise-eligible, so the scale is probed upward under the back-off above). Returns [p, ms].
+export const rafMs = (p, d) => { p = p ? p + (d - p) * (d < p ? 0.1 : 5e-4) : d; return [p, d > p * 1.3 ? d : 9]; };

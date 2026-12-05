@@ -33,20 +33,26 @@ export default async (t) => {
     assert.ok(gaps(ch).every((x) => x >= 1000), gaps(ch).join());
     assert.ok(ch.every((c, i) => c[1] == +(1 - 0.05 * (i + 1)).toFixed(2)));
     assert.ok(ch[0][0] - 1000 < 2000, 'first change within ~2 s');
+    // the timestamp readings that used to sit under the 15.5 trigger (wall 16+ ms) now lower; 13.7 lowers, 13.5 holds
+    for (const v of [13.7, 14.9, 15.4]) assert.equal(run(() => v, 5).ch[0][1], 0.95, 'ms ' + v);
+    assert.equal(run(() => 13.5, 30).ch.length, 0);
   });
   await t('gov.recover: sustained 8 ms raises back to 1 and never above', () => {
     const { ch, s } = run(() => 8, 60, { ...GOV0, n: 12 });
     assert.equal(s.n, 20); assert.ok(ch.every((c) => c[1] <= 1)); assert.equal(ch.length, 8);
     assert.ok(gaps(ch).every((x) => x >= 1000));
     assert.equal(run(() => 8, 30).ch.length, 0, 'already at the ceiling');
+    // raise only below 11 ms, after 3 s
+    assert.equal(run(() => 11.1, 60, { ...GOV0, n: 12 }).ch.length, 0);
+    const up = run(() => 10.9, 60, { ...GOV0, n: 12 }); assert.equal(up.s.n, 20); assert.ok(up.ch[0][0] - 1000 >= 3000, 'first raise after 3 s');
   });
-  await t('gov.hysteresis: constant 14 ms, alternating 13/15 ms and 12.6..15.4 hold the scale', () => {
-    for (const f of [() => 14, (n) => (Math.floor(n / 16.67) % 2 ? 15 : 13), (n) => (Math.floor(n / 16.67) % 2 ? 15.4 : 12.6)])
+  await t('gov.hysteresis: constant 12 ms, alternating 11.5/13 ms and 11.1..13.5 hold the scale', () => {
+    for (const f of [() => 12, (n) => (Math.floor(n / 16.67) % 2 ? 13 : 11.5), (n) => (Math.floor(n / 16.67) % 2 ? 13.5 : 11.1)])
       for (const g of [1, 0.8]) assert.equal(run(f, 120, { ...GOV0, n: g * 20 }).ch.length, 0);
   });
-  await t('gov.noise: seeded noisy 14 ms signal (sd ~1.7) makes no change over 5 minutes', () => {
+  await t('gov.noise: seeded noisy 12.3 ms signal (sd ~1.7) makes no change over 5 minutes', () => {
     const r = rng(7);
-    for (const g of [1, 0.75]) assert.equal(run(() => 14 + (r() - 0.5) * 6, 300, { ...GOV0, n: g * 20 }).ch.length, 0);
+    for (const g of [1, 0.75]) assert.equal(run(() => 12.3 + (r() - 0.5) * 6, 300, { ...GOV0, n: g * 20 }).ch.length, 0);
   });
   await t('gov.gating: gaps, non-play (0), resize skips and missing samples feed nothing', () => {
     // 20 ms frames interrupted every 0.9 s by a menu / tab-hidden gap: windows restart, never reach 1 s
@@ -59,24 +65,24 @@ export default async (t) => {
     assert.equal(a.k, 4); assert.equal(a.e, 0);
     const b = gov(gov(gov(gov(a, 5, 9e3), 5, 9e3), 5, 9e3), 5, 9e3); assert.equal(b.e, 0); assert.equal(gov(b, 5, 9e3).k, 0);
   });
-  await t('gov.loop: plant ms = k g^2 (k 18.6 and 30, GPU signal) settles under 15.5 ms with zero changes in a long tail', () => {
+  await t('gov.loop: plant ms = k g^2 (k 18.6 and 30, GPU signal) settles under 13.6 ms with zero changes in a long tail', () => {
     for (const k of [18.6, 30, 60]) {
       const { ch } = run((n, g) => k * g * g, 600);
       const last = ch.at(-1), g = last[1];
-      assert.ok(k * g * g < 15.5 && g >= 0.5 || g == 0.5, `k ${k} g ${g}`);
+      assert.ok(k * g * g < 13.6 && g >= 0.5 || g == 0.5, `k ${k} g ${g}`);
       assert.ok(last[0] < 1000 + 12e3, 'settled within 12 s'); // tail of 588 s without a change
       assert.ok(gaps(ch).every((x) => x >= 1000));
     }
-    // the ideal settling scale: 0.9 for 18.6, 0.7 for 30
-    assert.equal(run((n, g) => 18.6 * g * g, 60).s.n, 18); assert.equal(run((n, g) => 30 * g * g, 60).s.n, 14);
+    // the settling scale under 13.6 ms: 0.85 for 18.6, 0.65 for 30
+    assert.equal(run((n, g) => 18.6 * g * g, 60).s.n, 17); assert.equal(run((n, g) => 30 * g * g, 60).s.n, 13);
   });
   await t('gov.loop: noisy plant (seeded +-1.5 ms) settles and holds', () => {
     const r = rng(11), { ch } = run((n, g) => 18.6 * g * g + (r() - 0.5) * 3, 600);
     assert.ok(ch.at(-1)[0] < 30e3 && ch.at(-1)[1] <= 0.95, ch.length + ' changes, last ' + ch.at(-1));
   });
   await t('gov.backoff: a raise that fails is followed by a 120 s pause before the next probe', () => {
-    // true plant: 14 ms at g >= 0.9, 17 ms above (the raise predictor cannot see the cliff)
-    const { ch } = run((n, g) => (g > 0.9 ? 17 : 12), 400, { ...GOV0, n: 17 });
+    // true plant: 10 ms at g <= 0.9, 17 ms above (the raise predictor cannot see the cliff)
+    const { ch } = run((n, g) => (g > 0.9 ? 17 : 10), 400, { ...GOV0, n: 17 });
     const up = ch.filter((c, i) => i && c[1] > ch[i - 1][1]).map((c) => c[0]);
     assert.ok(up.length >= 2 && up.length <= 6, 'probes ' + up.length);
     const d = up.slice(1).map((x, i) => x - up[i]); assert.ok(d.every((x) => x >= 12e4), 'fixed 120 s pause: ' + d.join());
@@ -97,8 +103,11 @@ export default async (t) => {
     const hv = sim(40, 600); // GPU 40 ms at g = 1 (3 periods): must lower; the plant is a staircase (periods), so probing is allowed but must back off
     assert.ok(hv.at(-1)[1] <= 0.75 && hv.length < 40, 'changes ' + hv.length + ' last ' + hv.at(-1));
     const late = hv.filter((c) => c[0] > 300e3).length; assert.ok(late <= 4, 'late changes ' + late);
+    // 60 Hz: isolated misses (one 33 ms frame per 2 s) never lower; a miss on every 3rd frame does; raises stay reachable (on time < 11)
+    const miss = (every) => { let p = 16.667, st = { ...GOV0 }, now = 1000, i = 0; for (; now < 61e3; i++) { const d = i % every ? 16.667 : 33.3; now += d; const [np, ms] = rafMs(p, d); p = np; st = gov(st, ms, now); } return st.n; };
+    assert.equal(miss(120), 20); assert.ok(miss(3) < 20); assert.ok(rafMs(16.667, 16.667)[1] < 11);
     // display period: a 120 Hz display stays on time at 8.3 ms deltas, and its slow frames are seen
-    assert.equal(rafMs(8.33, 8.33)[1], 11); assert.equal(rafMs(8.33, 16.7)[1], 16.7); assert.ok(rafMs(16.7, 250)[0] < 17 && rafMs(16.7, 250)[1] == 250);
+    assert.equal(rafMs(8.33, 8.33)[1], 9); assert.equal(rafMs(8.33, 16.7)[1], 16.7); assert.ok(rafMs(16.7, 250)[0] < 17 && rafMs(16.7, 250)[1] == 250);
   });
   await t('gov.wiring: main feeds the governor only in play, resizes on a change, shows the scale vs native', () => {
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
