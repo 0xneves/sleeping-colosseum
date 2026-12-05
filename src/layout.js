@@ -126,12 +126,24 @@ export function area(seed) {
   const r = rng(seed * 17 + 3), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], Z = [], P = (...a) => L.push(R(...a));
   const B = (c, s, k = 0.05, o = CARVE) => P(BOX, o, k, 0, c, 0, s), O = (c, s, k = 0.3, o = CARVE) => P(ELL, o, k, 0, c, 0, s);
   const FU = 1.5, FA = 5.8, CX = 108, E = 45 / 35, ZS = -6.3, XS = 41;
+  const BV = [[], , []]; // the barrels' own [c, w, sp, l0, l1] by axis (0: x-running, 2: z-running)
   const bar = (a, c, l0, l1) => {
     const w = U(1.8, 2.05), sp = U(1.05, 1.3), m = (l0 + l1) / 2, h = (l1 - l0) / 2, at = (y) => a ? [c, y, m] : [m, y, c];
+    BV[a].push([c, w, sp, l0, l1]);
     B(at(FU + sp / 2), a ? [w, sp / 2, h] : [h, sp / 2, w]);
     P(CYL, CARVE, 0.05, a, at(FU + sp), 1, [w, 0, h]);
   };
   for (const [a, c, l0, l1] of [[0, ZS, 38.2, 55.6], [0, 0, 28.9, 49.5], [0, 6.1, 33.4, 52.4], [2, 34.2, -2.3, 8.5], [2, 40.3, -8.7, 8.5], [2, 46.8, -8.7, 2.4], [2, 53, -8.8, -3.4]]) bar(a, c + J(0.2), l0 + (l0 > 29) * J(0.3), l1 + (c != ZS) * J(0.4));
+  // transverse voussoir ribs on the pier lines (unequal, some missing, one broken)
+  let nb = 0;
+  for (const a of [0, 2]) for (const [c, w, sp, l0, l1] of BV[a]) for (let i = 0, T = BV[2 - a]; i < T.length - 1; i++) {
+    const m = (T[i][0] + T[i + 1][0]) / 2 + J(0.12), y = FU + sp;
+    if (m > l0 + 0.9 && m < l1 - 0.9 && r() > 0.3) P(ARCH, ADD, 0.1, a, a ? [c, y, m] : [m, y, c], 1, [w + 0.45, w - 0.25, U(0.22, 0.34)], 0.12), ++nb == 5 && O(a ? [c, y + w - 0.2, m] : [m, y + w - 0.2, c], [0.5, 0.55, 0.5]);
+  }
+  for (const [i, j] of [[0, 1], [1, 0], [2, 0]]) { // squat piers: a plinth and an impost band round the pier cells between the barrels
+    const [Z0, Z1, X0, X1] = [BV[2][i], BV[2][i + 1], BV[0][j], BV[0][j + 1]], gx = Z1[0] - Z1[1] - Z0[0] - Z0[1], gz = X1[0] - X1[1] - X0[0] - X0[1], c = [(Z0[0] + Z1[0]) / 2, (X0[0] + X1[0]) / 2];
+    B([c[0], FU + 0.25, c[1]], [gx / 2 + 0.18, 0.25, gz / 2 + 0.18], 0.05, ADD); B([c[0], FU + 1.1, c[1]], [gx / 2 + 0.14, 0.1, gz / 2 + 0.14], 0.05, ADD);
+  }
   O([43.5, FU + 1.55, 3], [1.8, 1.55, 1.5]); // the missing pier
   O([40.4, FU + 2.9, 6.1], [2.4, 1, 2.4]); // a bay fallen in (its rubble below)
   for (let i = 0; i < 3; i++) B([XS - 1.6, 4.4, i * 0.9 - 0.4], [2.5, 0.8, 0.5]), B([XS, 5.75, i * 0.9 - 0.3], [2.5, 0.65, 0.28]); // the grate: three slanted slots (0.56 m wide: too narrow to fall through)
@@ -148,8 +160,8 @@ export function area(seed) {
   for (let i = 0; i < 24; i++) B([55.75 + i * 0.5, FU + 1.35 + 0.1792 * (i + 1), ZS], [0.3, 1.35, 1.3]); // the ramp, x 55.5 .. 67.5
   B([76.4, FA + 1.35, ZS], [8.9, 1.35, 1.3]); // the vomitorium passage under the bank, open to the sky once the bank is lower than its roof
   for (let i = 0; i < 36; i++) {
-    const t = 0.1745 * (i + 0.5) + J(0.04), y = FA + 9.1 + J(0.4), q = U(0.9, 1.3);
-    r() > 0.15 && O([CX + 44.1 * mcos(t), y, 44.1 * msin(t) / E], [q, U(1.3, 1.7), q]); // arcade windows, some missing
+    const t = 0.1745 * (i + 0.5) + J(0.04), y = FA + 9.3 + J(0.35), q = U(0.8, 1.1), X = CX + 44.1 * mcos(t), Z = 44.1 * msin(t) / E;
+    if (r() > 0.15) { P(CYL, CARVE, 0.1, 1, [X, y, Z], 1, [q, 0, 1]); O([X, y + 1, Z], [q, U(1, 1.5), q]); } // arcade: a tall round-headed opening (shaft + dome), some bays missing
   }
   for (const [x, y, z, a, b, c] of [[152.6, 14.3, 4, 4.2, 5.5, 4.6], [150.3, 11.8, 2.2, 3.4, 4, 3.4], [153.6, 16.8, 6.8, 3, 4, 3.2], [149.5, 15.3, 6, 2.6, 3.2, 2.6]]) O([x + J(0.2), y, z + J(0.2)], [a, b, c], 1); // the great collapse
   O([147, 11.2, 3], [2.2, 1.2, 2], 0.8, ADD);

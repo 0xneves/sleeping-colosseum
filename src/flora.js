@@ -103,7 +103,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z, Y), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && !K.wild && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
-    out[k].push([x, g, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
+    out[k].push([x, g, z, r(), s *= K.sz || 1, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
   const hv = (i, j) => { const t = S(i * 127.1 + j * 311.7) * 43758.5; return t - M.floor(t); }, sm = (t) => t * t * (3 - 2 * t);
@@ -121,7 +121,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     if (lush) drift(...at(0.6));
     return 1;
   };
-  PS.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
+  PS.forEach((p) => { for (let j = 0; j < 9 * (K.sz || 1); j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
   for (let i = 0; i < 16000 && (out[0].length < lim[0] || out[1].length < lim[1]); i++) {
     const [x, z] = sc(), g = floorY(dens, x, z, Y);
     if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z)[1] ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);

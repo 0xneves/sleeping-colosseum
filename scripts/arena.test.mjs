@@ -295,6 +295,7 @@ export default async (t) => {
   // ---- M2 B1b: undercroft U (sector 3) and arena A (sector 2) on the real sector table
   const AR = area(1), W = world(1);
   AR.L = AR.L.map((r) => Array.from(new Float32Array(r)));
+  const HS = (x, y, z) => { let h = (Math.imul(x, 0x9E3779B1) ^ Math.imul(y, 0x85EBCA77) ^ Math.imul(z, 0xC2B2AE3D)) >>> 0; h = (h ^ (h >>> 15)) >>> 0; h = Math.imul(h, 0x2C1B3C6D) >>> 0; h = (h ^ (h >>> 12)) >>> 0; h = Math.imul(h, 0x297A2D39) >>> 0; return ((h ^ (h >>> 15)) >>> 8) / 16777216; }; // the field.js hash
   const SS = twoSectors(), F = Math.fround, E = 45 / 35, CX = 108, FA = 5.8, FU = 1.5;
   const ZS = AR.L.find((r) => r[0] === 0 && r[1] === 1 && r[8] === F(0.3) && r[10] === F(1.3))[6]; // the ramp's centre line
   const G = (L) => ({ prims: new Float32Array(L.flat()), count: L.length });
@@ -322,7 +323,7 @@ export default async (t) => {
   });
   await t('area: RING twin: the WGSL ring block and the CPU twin use the same constants; STAIR (t 4) is bit-identical to the old code path', () => {
     const num = (x) => new Set((x.replace(/[A-Za-z_]\w*/g, ' ').match(/\d*\.\d+|\d+\.?/g) || []).map(parseFloat).filter((v) => !Number.isInteger(v) || v >= 6));
-    const w = DENS_WGSL.slice(DENS_WGSL.indexOf('if t==6u{'), DENS_WGSL.indexOf('let m0')) + DENS_WGSL.slice(DENS_WGSL.indexOf('fn jt'), DENS_WGSL.indexOf('fn sd'));
+    const w = DENS_WGSL.slice(DENS_WGSL.indexOf('if t==6u{'), DENS_WGSL.indexOf('let m0')) + DENS_WGSL.slice(DENS_WGSL.indexOf('fn pr'), DENS_WGSL.indexOf('fn sd'));
     const src = readFileSync(new URL('../src/field.js', import.meta.url), 'utf8'), a = src.indexOf('if (t === 6) { const w'), c = src.indexOf('m0 = Math.min'), j = src.indexOf('const jt'), twin = src.slice(a, src.indexOf('\n', a)) + src.slice(j, c);
     const A = [...num(w)].sort(), B = [...num(twin)].sort();
     assert.deepEqual(A, B, 'WGSL ' + A + ' twin ' + B);
@@ -390,35 +391,52 @@ export default async (t) => {
     assert.ok(!reach.some((p) => p[0] > 34 && p[0] < 60 && Math.abs(p[2]) < 9 && Math.abs(p[1] - FA) < 0.3), 'the light court is not walkable from the map');
     for (let m = 0; m < 18; m++) assert.ok(reach.some((p) => Math.abs(Pw(p[0], p[2]) - (25.5 + m * 1.011)) < 0.55 && p[1] > FA + 0.33 * m * 0.8 && p[1] < FA + 0.33 * (m + 1) * 1.2 + 0.1), 'tier ' + m + ' is reached');
   });
-  await t('area: tier climbing: the real walker climbs every one of 72 radials (5 degree steps, up to the top tier and back to the floor) outside the collapse zone; a sunk seat may be walked around within 4.5 m sideways; the biggest riser anywhere (swell + jitter, no sunk seat) is <= 0.42 m', () => {
+  await t('area: tier climbing: seats are 2-step tiers (0.7 m high, 2 m deep) except in the aisle wedges (fine 0.33 m risers): the real walker climbs every aisle wedge from the floor to the top tier and back; from the middle of every other wedge at three tiers it walks along the tread to an aisle; the biggest riser in an aisle (swell + jitter, no sunk seat) is <= 0.42 m', () => {
     collideAll();
-    const CZ = Math.atan2(4.5 * E, 152 - CX), ang = (k) => k * Math.PI / 36, zone = (a) => Math.abs(Math.atan2(Math.sin(a - CZ), Math.cos(a - CZ))) < 0.35 || Math.abs(a - 3.4) < 0.14, // the collapse (east, about +-20 degrees) and the vomitory tunnel cut through the west bank (190 .. 200 degrees: a doorway, not seating)
-     at = (a, r, o = 0) => [CX + r * Math.cos(a) - o * Math.sin(a), (r * Math.sin(a) + o * Math.cos(a)) / E];
+    const aisle = [...Array(36).keys()].map((k) => k - 18).filter((i) => !(HS(i, 36, 7) < 0.78)), AW = (i) => aisle.includes(((i + 18) % 36 + 36) % 36 - 18);
+    assert.ok(aisle.length >= 5 && aisle.includes(-16) && aisle.includes(-18), 'aisles flank the vomitory wedge -17: ' + aisle);
+    const q4 = [0, 0, 0, 0]; aisle.forEach((i) => q4[i < -9 ? 0 : i < 0 ? 1 : i < 9 ? 2 : 3]++); assert.ok(q4.every((n) => n >= 1), 'an aisle in every quadrant ' + q4);
+    const at = (a, r, o = 0) => [CX + r * Math.cos(a) - o * Math.sin(a), (r * Math.sin(a) + o * Math.cos(a)) / E], wa = (i) => (i + 0.5) * Math.PI / 18;
     const to = (x, z) => { for (let i = 0; i < 240; i++) { step(1, 0, Math.atan2(z - P[2], x - P[0]), 0, 0, 1 / 60); if (Math.hypot(x - P[0], z - P[2]) < 0.3) return 1; } return 0; };
-    const leg = (a, r) => to(...at(a, r)) || [2, -2, 4.5, -4.5].some((o) => to(...at(a, r, o)) && to(...at(a, r))); // straight, else around a sunk seat
-    const fail = [], inZone = []; let around = 0;
-    for (let k = 0; k < 72; k++) {
-      const a = ang(k), [x, z] = at(a, 23.2); respawn(); [P[0], P[1], P[2]] = [x, FA + 0.02, z]; P[11] = FA + 1.7; step(0, 0, 0, 0, 0, 0.05);
-      let ok = 1, top = 0, st = 0;
+    const leg = (a, r) => to(...at(a, r)) || [1, -1, 2, -2].some((o) => to(...at(a, r, o)) && to(...at(a, r)));
+    const fail = []; let up = 0;
+    for (const i of aisle) {
+      const a = wa(i), [x, z] = at(a, 23.2); respawn(); [P[0], P[1], P[2]] = [x, FA + 0.02, z]; P[11] = FA + 1.7; step(0, 0, 0, 0, 0, 0.05);
+      let ok = 1, st = 0;
       for (let r = 24; r <= 42.2 && ok; r += 1) (ok = leg(a, r)) || (st = r);
-      top = P[1]; ok = ok && top > FA + 4.5;
+      ok = ok && P[1] > FA + 4.5;
       for (let r = 41; r >= 23.5 && ok; r -= 1) (ok = leg(a, r)) || (st = -r);
       ok = ok && Math.abs(P[1] - FA) < 0.2;
-      if (!ok) (zone(a) ? inZone : fail).push(k * 5 + '@' + st + ' y' + P[1].toFixed(2));
+      if (ok) up++; else fail.push(i + '@' + st + ' y' + P[1].toFixed(2));
+    }
+    // every other wedge: three tiers, walk along the tread (the arc at constant ellipse radius) to the nearest aisle wedge, either way round
+    const sideFail = []; let side = 0, tot = 0;
+    for (let i = -18; i < 18; i++) if (!AW(i) && i !== -17) for (const m of [4, 9, 14]) {
+      tot++; const r = 25 + (m + 0.5) * (18.2 / 18); let done = 0;
+      const dn = (w) => { let n = 0; while (!AW(i + w * n)) n++; return n; }, dirs = [1, -1].sort((p, q) => dn(p) - dn(q));
+      for (const w of dirs) {
+        if (done) break;
+        const [x, z] = at(wa(i), r); respawn(); [P[0], P[1], P[2]] = [x, FA + 14, z]; P[11] = P[1] + 1.7; for (let k = 0; k < 90; k++) step(0, 0, 0, 0, 0, 1 / 30);
+        if (Math.abs(P[1] - FA) < 0.5) continue; // landed on the floor: not on this tier
+        let ok = 1; const n = dn(w);
+        for (let k = 1; k <= n * 4 && ok; k++) { const c = wa(i) + w * k * Math.PI / 72; ok = to(...at(c, r)) || (to(...at(c, r, 1.5)) && to(...at(c, r))); }
+        done = ok;
+      }
+      if (done) side++; else sideFail.push(i + '/' + m);
     }
     // the riser itself: every step of every wedge, from the CPU twin
     let mr = 0;
     {
       const tier = AR.L.find((r) => r[0] === RING && r[11] === 18), Gr = G([[0, 1, 0.05, 0, CX, FA + 10, 0, 0, 60, 30, 60, 0], tier]);
-      for (let i = -18; i < 18; i++) for (let sub = 0; sub < 3; sub++) {
+      for (const i of aisle) for (let sub = 0; sub < 3; sub++) {
         const a = (i + 0.2 + sub * 0.3) * Math.PI / 18, h = (m) => { const rm = 25 + (m + 0.5) * (18.2 / 18), x = CX + rm * Math.cos(a), z = rm * Math.sin(a) / E; let lo = FA, hi = FA + 9; for (let q = 0; q < 30; q++) { const mid = (lo + hi) / 2; evalDensityCPU(Gr.prims, 2, x, mid, z) > 0 ? (lo = mid) : (hi = mid); } return lo; };
         const hs = [...Array(18).keys()].map(h), d = hs.map((v, m) => v - (m ? hs[m - 1] : FA)), g = [...d].sort((p, q) => p - q)[9], sunk = hs.map((v, m) => v - FA - g * (m + 1) < -0.1); // g = this wedge's own riser (median); jitter moves a seat by 0.017 m, a sunk seat by 0.2
         d.forEach((v, m) => { if (!sunk[m] && !(m && sunk[m - 1])) mr = Math.max(mr, v); });
       }
     }
-    console.log(`     radials: ${72 - fail.length - inZone.length} of 72 climb up and down; every one outside the collapse and the vomitory (${72 - inZone.length} of them) passes, the ${inZone.length} that do not lie inside them (${inZone}); biggest ordinary riser ${mr.toFixed(3)} m`);
-    assert.deepEqual(fail, [], 'radials that cannot be climbed (degrees): ' + fail);
-    assert.ok(inZone.length <= 8, 'few deliberate failures: ' + inZone);
+    console.log(`     aisle wedges ${aisle} (${up} of ${aisle.length} climb up and down); tread walks to an aisle: ${side} of ${tot} (35 seat wedges less the vomitory tunnel wedge -17, x tiers 4, 9, 14); biggest aisle riser ${mr.toFixed(3)} m`);
+    assert.deepEqual(fail, [], 'aisle wedges that cannot be climbed: ' + fail);
+    assert.deepEqual(sideFail, [], 'wedge/tier from which no aisle is reachable along the tread: ' + sideFail);
     assert.ok(mr <= 0.42, 'riser ' + mr);
   });
   await t('area: seam continuity at the new portals: hall <-> U (apse doorway, 0.25 m both) and U <-> A (ramp, 0.25 m <-> 0.5 m): the walker field jumps < 0.12 m across 0.01 m (interior < 0.02) in 1500 random points of each portal window, and across the grid planes', () => {
@@ -483,7 +501,7 @@ export default async (t) => {
     assert.ok(tier && wall);
     const top = (rec, rm, i, hi) => { const Gr = G([[0, 1, 0.05, 0, CX, FA + 10, 0, 0, 60, 30, 60, 0], rec]), a = (i + 0.5) * Math.PI / 18, x = CX + rm * Math.cos(a), z = rm * Math.sin(a) / E; let lo = FA + 0.02; assert.ok(evalDensityCPU(Gr.prims, 2, x, lo, z) > 0 && evalDensityCPU(Gr.prims, 2, x, hi, z) < 0, 'bracket ' + [rm, i, evalDensityCPU(Gr.prims, 2, x, lo, z), evalDensityCPU(Gr.prims, 2, x, hi, z)]); for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (evalDensityCPU(Gr.prims, 2, x, m, z) > 0) lo = m; else hi = m; } return lo; };
     const H = new Set(), sunk = []; let dup = '';
-    for (let m = 0; m < 18; m++) for (let i = -18; i < 18; i++) { const h = top(tier, 25 + (m + 0.5) * (18.2 / 18), i, FA + 0.33 * (m + 1) * 1.15 + 0.1); if (H.has(h.toFixed(6))) dup += [m, i, h]; H.add(h.toFixed(6)); if (h < FA + 0.33 * (1 + 0.14 * Math.sin((i + 0.5) * Math.PI / 18 + 1.3)) * (m + 1) - 0.15) sunk.push([m, i]); }
+    for (let m = 0; m < 18; m++) for (let i = -18; i < 18; i++) { const h = top(tier, 25 + (m + 0.5) * (18.2 / 18), i, FA + 0.33 * (m + 2) * 1.15 + 0.1); if (H.has(h.toFixed(6))) dup += [m, i, h]; H.add(h.toFixed(6)); if (h < FA + 0.33 * (1 + 0.14 * Math.sin((i + 0.5) * Math.PI / 18 + 1.3)) * (m + 1 + (HS(i, 36, 7) < 0.78 && m % 2 === 0 ? 1 : 0)) - 0.15) sunk.push([m, i]); }
     assert.equal(H.size, 648, 'tier instances differ: ' + H.size + ' ' + dup);
     const Wh = new Set(); let wsunk = 0;
     for (let i = -18; i < 18; i++) { const h = top(wall, 44.1, i, FA + 12 * 1.15 + 1); Wh.add(h.toFixed(6)); wsunk += h < FA + 12 * 0.5; }

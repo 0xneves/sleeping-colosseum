@@ -36,8 +36,8 @@ const sd = (P, o, px, py, pz) => {
   if (t === 4 || t === 6) { // STAIR; t 6 = ring stair (twin of the WGSL `jt` + ring block: same constants)
     const n = P[o + 11], tr = 2 * sx / n; let gg = g, v = 0, i = 0, X = x, Z = z;
     if (t === 6) { const w = z * sy, h = Math.atan2(w, x) * 0.1592; i = Math.floor(h * 36); v = 1; gg = g * (1 + 0.14 * Math.sin(h * 6.28 + 1.3)); X = Math.hypot(x, w) - a; Z = 0; }
-    const jt = (m) => { if (!v) return 0; const q = hs(m, i, a | 0); return g * (0.1 * (q - 0.5) - 0.6 * (q >= 0.94 ? 1 : 0)); }, m0 = Math.min(Math.max(Math.floor((X + sx) / tr), 0), n - 1), m1 = Math.min(m0 + 1, n - 1);
-    const h0 = (gg * (m0 + 1) + jt(m0)) * 0.5, h1 = (gg * (m1 + 1) + jt(m1)) * 0.5;
+    const jt = (m) => { if (!v) return 0; const q = hs(m, i, a | 0); return g * (0.1 * (q - 0.5) - 0.6 * (q >= 0.94 ? 1 : 0)); }, pr = (m) => v && hs(i, 36, 7) < 0.78 && n > 2.5 ? 1 - (m % 2) : 0, m0 = Math.min(Math.max(Math.floor((X + sx) / tr), 0), n - 1), m1 = Math.min(m0 + 1, n - 1);
+    const h0 = (gg * (m0 + 1 + pr(m0)) + jt(m0)) * 0.5, h1 = (gg * (m1 + 1 + pr(m1)) + jt(m1)) * 0.5;
     return Math.min(bx(X - (tr * (m0 + 0.5) - sx), y - h0, Z, tr * 0.5, h0, sz, 0), bx(X - (tr * (m1 + 0.5) - sx), y - h1, Z, tr * 0.5, h1, sz, 0));
   }
   const u = a === 0 ? y : x, v = a === 2 ? y : z, w = a === 0 ? x : a === 1 ? y : z, l = Math.hypot(u, v);
