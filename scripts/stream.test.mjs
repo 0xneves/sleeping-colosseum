@@ -10,6 +10,7 @@ import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
 import { evalGridCPU } from '../src/field.js';
 import * as pl from '../src/player.js';
+import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 
 const SEEDS = 60, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
@@ -209,6 +210,10 @@ const run = async (t) => {
     }
     assert.ok(ev > 0, 'cap 4 never evicted: vacuous');
     console.log(`     stream walk (CPU twin): ${frames} walking frames over 3 seeds, ${ev} evictions`);
+  });
+  await t('shaders: door plug entries exist; no v1 position-keyed terms (arena x > 60, cam.x > 27.5, x fades) remain in the scene / shaft shaders a room can trigger', () => {
+    assert.match(SOLID_WGSL, /fn vl\(/); assert.match(SOLID_WGSL, /fn fv\(/);
+    for (const w of [SOLID_WGSL, POST_WGSL]) for (const bad of ['sg.o.x>60.', 'cam.x>27.5', 'step(62.,p.x)', 'step(64.,w.x)', 'step(-63.,w.x)']) assert.ok(!w.includes(bad), bad);
   });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;
