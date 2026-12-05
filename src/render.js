@@ -2,8 +2,7 @@ import { SOLID_WGSL, POST_WGSL } from './shaders.js';
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
-import { MOON, POOL, lightMatrix, bakeOpen } from './light.js';
-import { gridDens } from './decor.js';
+import { MOON, POOL, lightMatrix } from './light.js';
 import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
@@ -34,6 +33,10 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth32float'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: hall mesh + rubble instances
   const ps = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } });
   const psi = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
+  const pfl = device.createRenderPipeline({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
+  const psl = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vf' } });
+  const dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
+  const sb = (a) => mkBuf(device, a.byteLength, GPUBufferUsage.STORAGE, a);
   const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.STORAGE, mesh.idx);
   const ub = mkBuf(device, 256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), ub2 = mkBuf(device, 256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
@@ -45,12 +48,15 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: S1_DIMS[0] * 2, rowsPerImage: S1_DIMS[1] }, S1_DIMS);
   // openness bake: rg8 3D texture, OPEN_STEP-metre cells over the same 58 x 24 x 28 m box as the density texture; r = zenith cone, g = moon cone (see bakeOpen)
   const on = S1_DIMS.map((d) => Math.round(d * VOX / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rg8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: ot }, bakeOpen(gridDens(D, S1_DIMS, S1_ORIGIN, VOX), S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP), { bytesPerRow: on[0] * 2, rowsPerImage: on[1] }, on);
+  device.queue.writeTexture({ texture: ot }, dec.op, { bytesPerRow: on[0] * 2, rowsPerImage: on[1] }, on);
   const ce = [ub, pb, tex, smp].map((b, binding) => ({ binding, resource: binding > 1 ? b : { buffer: b } })); // bindings shared by both scene pipelines
   ce.push({ binding: 8, resource: smv }, { binding: 9, resource: cmp }, { binding: 10, resource: dt.createView() }, { binding: 11, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 12, resource: ot.createView() });
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [...ce, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
-  const ibuf = mkBuf(device, dec.inst.byteLength, GPUBufferUsage.STORAGE, dec.inst), gbuf = mkBuf(device, dec.geo.byteLength, GPUBufferUsage.STORAGE, dec.geo);
+  const ibuf = sb(dec.inst), gbuf = sb(dec.geo);
   const bgi = device.createBindGroup({ layout: pi.getBindGroupLayout(0), entries: [...ce, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] });
+  const fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo);
+  const fbg = (pl, ub, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 6, resource: { buffer: fib } }, { binding: 7, resource: { buffer: fgb } }, ...e] });
+  const bgl = fbg(pfl, ub, ...ce.filter((c) => [8, 9, 11, 12].includes(c.binding)));
   const bgk = device.createBindGroup({ layout: pk.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });
   const U = new Float32Array(64), lm = lightMatrix();
   U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
@@ -65,7 +71,9 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     pass.setPipeline(ps); pass.setBindGroup(0, device.createBindGroup({ layout: ps.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub2 } }, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] }));
     pass.draw(mesh.idx.length);
     pass.setPipeline(psi); pass.setBindGroup(0, device.createBindGroup({ layout: psi.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub2 } }, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] }));
-    for (const [n, f, c, i] of dec.draws) c && pass.draw(n, c, f, i);
+    dr(pass, dec.draws);
+    pass.setPipeline(psl); pass.setBindGroup(0, fbg(psl, ub2));
+    dr(pass, fl.draws.slice(0, 3)); // ground plants cast (vines are left out: they move)
     pass.end();
     device.queue.submit([enc.finish()]);
   }
@@ -110,7 +118,9 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     for (const c of mesh.cells)
       if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
     pass.setPipeline(pi); pass.setBindGroup(0, bgi); // instanced blocks: one draw per shape
-    for (const [n, f, c, i] of dec.draws) c && pass.draw(n, c, f, i);
+    dr(pass, dec.draws);
+    pass.setPipeline(pfl); pass.setBindGroup(0, bgl); // foliage: one draw per plant kind
+    dr(pass, fl.draws);
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };

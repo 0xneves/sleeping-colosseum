@@ -27,19 +27,21 @@ export const gridDens = (D, [nx, ny, nz], o, v) => (x, y, z) => {
   const a = D[i + nx * (j + ny * k)];
   return a + (D[i + nx * (j + 1 + ny * k)] - a) * (f - j);
 };
+// Floor height under (x,z): scan down from y 3.6 to the first rock, bisected (stays on the rock side); NaN where rock already fills y 3.6.
+export const floorY = (dens, x, z) => {
+  let y = 3.6;
+  if (dens(x, y, z) > 0) return NaN;
+  while (y > -1 && dens(x, y, z) <= 0) y -= 0.2;
+  for (let i = 0, d = 0.1; i < 4; i++, d /= 2) y += dens(x, y + d, z) > 0 ? d : 0;
+  return y;
+};
 // Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] }. inst = 12 f32 each: pos, hash | scale, floorY | quat.
 export function makeDecor(P, count, dens, seed = 7) {
   let z0 = 0;
   while (P[z0 * 12] !== 5) z0++; // third ZONE record = rubble cone centre
   const r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((z0 + 2) * 12 + 4);
   const sh = SPEC.map((s) => shapeGeo(r, s)), out = sh.map(() => []);
-  const ground = (x, z) => {
-    let y = 3.6;
-    if (dens(x, y, z) > 0) return NaN;
-    while (y > -1 && dens(x, y, z) <= 0) y -= 0.2;
-    for (let i = 0, d = 0.1; i < 4; i++, d /= 2) y += dens(x, y + d, z) > 0 ? d : 0; // bisect the floor crossing (y stays on the rock side)
-    return y;
-  };
+  const ground = (x, z) => floorY(dens, x, z);
   const add = (x, z, s, o = {}) => {
     if (Math.abs(x) > 22.5 || Math.abs(z) > 11.3 || (s > 0.3 && Math.abs(z) < 1.1 && x < 18.5) || POSES.some((p) => Math.hypot(x - p.position[0], z - p.position[2]) < 2.5 + s)) return 0; // pose clearings; nave lane = pebbles only
     const g = ground(x, z);

@@ -314,6 +314,28 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
 let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.3,1.,smoothstep(0.,.9,p.y-i.m.y)),.3);}
+// Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
+struct F{@builtin(position) p:vec4<f32>,@location(0) w:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec2<f32>,@location(3) @interpolate(flat) m:vec2<f32>}
+@vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{
+let a=IN[j*3u];let s=IN[j*3u+1u];let q=IN[j*3u+2u];let g=GM[k*2u];let h=GM[k*2u+1u];let kd=floor(s.z);let t=u.amb.w;let ph=a.w*6.28;
+var am=.05;if(kd!=1.&&kd<3.){am=.07;}
+let wv=vec3(sin(t*.8+ph-a.x*.3),0.,.6*sin(t*1.3+ph+a.z*.4))*(.55+.45*sin(t*.3-a.x*.15))*am*g.w*g.w*s.y;
+let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x))+wv;
+return F(u.vp*vec4(p,1.),p,qr(q,h.xyz),vec2(g.w,h.w),vec2(a.w,s.z));}
+@fragment fn ff(i:F)->@location(0) vec4<f32>{
+PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let dl=length(d);let e=d/dl;var n=normalize(i.n);n=n*select(-1.,1.,dot(n,-e)>=0.);
+let kd=floor(i.m.y);let tn=fract(i.m.y)*1.001;let hh=i.m.x;let h=i.c.x;let mt=i.c.y;let L=u.moon.xyz;
+var al=mix(mix(vec3(.02,.07,.032),vec3(.1,.16,.04),fract(hh*3.7+tn*.5)*.7+h*.4),vec3(.06,.1,.085),step(.78,fract(hh*5.1))*.8);
+var ao=mix(.3,1.,smoothstep(0.,.55,h));
+if(mt>.5){al=mix(mix(vec3(.8,.78,.72),vec3(.46,.33,.8),smoothstep(.3,.36,tn)),vec3(.9,.66,.15),smoothstep(.64,.7,tn));ao=1.;}
+if(mt>1.8){al=vec3(.9,.5,.05);}
+let o=textureSampleLevel(OP,SC,(p+vec3(0.,select(.3,0.,kd>2.),0.)-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.).rg;
+let sh=msh(p+n*.06)*smoothstep(.1,.4,o.y);
+let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
+let key=u.mc.rgb*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
+let amb=u.amb.rgb*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*2.2;
+let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
+return vec4(key+amb+u.mc.rgb*sp,dl);}
 // ---- night sky: drawn at depth 1 only where no geometry covers it. Stars are world-space 3-D cells (jittered, sized by the pixel footprint), moon disc + halo sit exactly on the moon vector.
 struct K{@builtin(position) p:vec4<f32>,@location(0) d:vec2<f32>}
 @vertex fn vk(@builtin(vertex_index) k:u32)->K{let x=f32((k<<1u)&2u)*2.-1.;let y=f32(k&2u)*2.-1.;return K(vec4(x,y,1.,1.),vec2(x,y));}

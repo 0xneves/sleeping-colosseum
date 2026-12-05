@@ -40,6 +40,7 @@ const zones = Array.from({ length: hall.count }, (_, i) => hall.prims.subarray(i
 const inZone = (x, y, z) => zones.some((r) => Math.hypot((x - r[4]) / r[8], (y - r[5]) / r[9], (z - r[6]) / r[10]) < 1);
 const ms = (fn) => { const t0 = performance.now(); const r = fn(); return [r, performance.now() - t0]; };
 const [field, tField] = ms(() => evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX));
+globalThis.__field = field; // shared with the flora tests
 const [mesh, tMesh] = ms(() => surfaceNets(field, S1_DIMS, S1_ORIGIN, VOX));
 const nt = mesh.idx.length / 3;
 await t('layout is deterministic per seed', () => {
@@ -214,5 +215,6 @@ await t('timing (informational)', () => {
 await (await import('./tools.test.mjs')).default(t);
 await (await import('./decor.test.mjs')).default(t);
 await (await import('./light.test.mjs')).default(t);
+await (await import('./flora.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);
