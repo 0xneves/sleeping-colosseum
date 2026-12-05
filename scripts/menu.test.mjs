@@ -190,10 +190,11 @@ export default async (t) => {
     const { execSync } = await import('node:child_process'), { existsSync } = await import('node:fs');
     const old = new RegExp('hypo' + 'geum', 'i'), files = execSync('git ls-files', { encoding: 'utf8' }).split('\n').filter((f) => f && existsSync(f) && !/\.(png|jpg|ico)$/.test(f));
     const hits = [], named = [];
-    for (const f of files) readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (old.test(l)) hits.push(f + ':' + (i + 1)); if (l.includes(TITLE)) named.push(f + ':' + (i + 1)); });
+    for (const f of files) readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (old.test(l)) hits.push(f + ':' + (i + 1)); if (l.includes(TITLE) && !f.startsWith('releases/')) named.push(f + ':' + (i + 1)); });
     assert.deepEqual(hits, []);
     assert.equal(named.length, 1, named.join(' '));
     assert.equal(named[0].split(':')[0], 'src/ui.js');
+    for (const f of ['releases/README.md', 'releases/sleeping-colosseum-v1.html']) assert.ok(readFileSync(f, 'utf8').includes(TITLE), f + ' carries the title');
     if (existsSync('dist/index.html')) assert.ok(!old.test(readFileSync('dist/index.html', 'utf8')));
     assert.ok(!/<title/i.test(readFileSync('template.html', 'utf8')));
   });
