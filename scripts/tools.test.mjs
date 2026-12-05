@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg } from '../tools/viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harnessHash, harnessFiles, makeStamp, checkStamp, gate, REMEDY, MAX_AGE_MS } from '../tools/stamp.mjs';
@@ -47,6 +47,12 @@ export default async (t) => {
     assert.equal(sizeSuffix([[1600, 900]], [1600, 900]), '');
     assert.equal(sizeSuffix([[390, 844]], [390, 844]), '-390x844');
     assert.equal(sizeSuffix([[1600, 900], [390, 844]], [1600, 900]), '-1600x900');
+  });
+  await t('tools.quiet-test: expected PNG names follow --seed/--views and skip absent views', () => {
+    const D = ['spawn', 'lit', 'door', 'end'];
+    assert.deepEqual(expectedViewShots([], '', D), ['seed1-spawn', 'seed1-lit', 'seed1-door', 'seed1-end']);
+    assert.deepEqual(expectedViewShots(['--dev', '--seed=1,42', '--views=bend,tee'], 'seed 42: no tee view (archetype absent)\n', D), ['seed1-bend', 'seed1-tee', 'seed42-bend']);
+    assert.deepEqual(expectedViewShots(['--seed', '7'], '', D), ['seed7-spawn', 'seed7-lit', 'seed7-door', 'seed7-end']);
   });
   await t('tools.shots args: --menu name list, repeatable ;-separated --cam, shot plan names, bounded probe options', () => {
     assert.equal(menuArg(['--label', 'x']), undefined);

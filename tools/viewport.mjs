@@ -108,3 +108,8 @@ export function viewsArg(A) {
   if (l.some((x) => !VIEW_NAMES.includes(x))) throw new Error(`bad --views "${v}" (want ${VIEW_NAMES.join(',')})`);
   return [...new Set(l)];
 }
+// Room-view PNG names a shots run must have written for these forwarded flags: seeds x views (default: the four default views of seed 1), minus views the harness reported absent ("seed N: no V view (archetype absent)").
+export function expectedViewShots(A, harnessOut, defaults) {
+  const seeds = seedArg(A) || [1], views = viewsArg(A) || defaults, absent = new Set([...String(harnessOut).matchAll(/seed (\d+): no (\w+) view \(archetype absent\)/g)].map((m) => `${m[1]}:${m[2]}`));
+  return seeds.flatMap((z) => views.filter((v) => !absent.has(`${z}:${v}`)).map((v) => `seed${z}-${v}`));
+}

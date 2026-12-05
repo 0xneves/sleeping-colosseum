@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { chromeTree, psRows, frontPid } from './procs.mjs';
 import { pngStats, isBlank } from './pngstats.mjs';
 import { VIEWS } from '../src/poses.js';
+import { expectedViewShots } from './viewport.mjs';
 import { stampPath, writeStamp, clearStamp } from './stamp.mjs';
 
 const root = new URL('.', import.meta.url).pathname;
@@ -47,8 +48,7 @@ clearInterval(timer);
 for (const p of survivors) { try { process.kill(p, 'SIGKILL'); } catch {} } // only this test's marker
 
 const dir = resolve(root, '..', 'shots', label), shots = [];
-const sd = (extra.find((x) => x.startsWith('--seed='))?.slice(7) || '1').split(',');
-for (const name of sd.flatMap((z) => VIEWS.map((v) => `seed${z}-${v}`))) { // the default shots run = the four room views of seed 1 (or of every --seed given)
+for (const name of expectedViewShots(extra, out, VIEWS)) { // exactly the PNGs the forwarded --seed/--views flags request (default: the four room views of seed 1)
   const f = join(dir, `${name}.png`);
   try { const s = pngStats(readFileSync(f)); shots.push({ name, ...s, blank: isBlank(s) || s.width !== 1600 || s.height !== 900 }); } catch (e) { shots.push({ name, err: e.message, blank: true }); }
 }
