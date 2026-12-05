@@ -189,12 +189,12 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:V3,n:V3,d:f32,nz:V2,o:f32,j:f32)->f32{
 let top=ss(.5,.95,n.y);let fl=top*(1.-ss(.1,.4,p.y));let vt=1.-top;
-let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+(.1+.5*hr(RP[rb()+2u].z,3.,9.))*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))+.25*fl*ss(.48,.62,nz.x);
+let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+(.1+.5*hr(RP[rb()+2u].z,3.,9.))*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))+.12*fl*ss(.54,.68,nz.x)*(.3+.7*hr(RP[rb()+2u].z,5.,9.));
 return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
 let u0=sg.h.w*step(sg.h.w,.5);let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0)); // the undercroft floor (lift .45) lies at 1.5 m: wetter there
-let th=.74+.12*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo); // moonlit floor stays dry
+let th=.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo); // moonlit floor stays dry
 return vec2(ss(th-.04,th+.24,nz),ss(th-.24,th,nz))*fl;}
 fn bump(n:V3,p:V3,g:V2)->V3{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
@@ -381,7 +381,7 @@ if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),ss(.3,.36,tn)),vec3(.36,.
 if(mt>1.8){al=vec3(.5,.26,.04);}
 let og=textureSampleLevel(OP,SC,gp(p+vec3(0.,select(.3,0.,kd>2.),0.)),0.);let o=og.rg;
 if kd>3.5{ // glowing fungi: emissive HDR, gills brightest, slow per-cluster pulse
-let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(.08,.14+.14*h,mt>.5),.34,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
+let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(.06,.09+.09*h,mt>.5),.22,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
 return vec4(cc*em*(1.+.3*fract(hh*7.))*(.5+.5*clamp(n.y*.7+.4,0.,1.)),dl);}
 let sh=msh(p+n*.06)*ss(.1,.4,o.y);
 let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
