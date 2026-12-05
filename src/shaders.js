@@ -180,7 +180,7 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 fn mossM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:vec2<f32>,o:f32,j:f32)->f32{
 let top=smoothstep(.5,.95,n.y);let fl=top*(1.-smoothstep(.1,.4,p.y));let vt=1.-top;
 let h=1.-smoothstep(0.,2.,p.y);let g=.5*d+.22*smoothstep(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl)+.25*fl*smoothstep(.48,.62,nz.x);
-return smoothstep(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.3*sg.h.w-(1.-o)*.7);}
+return smoothstep(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:f32,j:f32,mo:f32)->vec2<f32>{
 let fl=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
@@ -208,15 +208,13 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
-// ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: a gapped ring arc and four strokes, mirrored on the vertical axis (no dots: a pair of dots over a curve reads as a face). sgl = distance to the nearest line in glyph units (9 = off the face).
-const SGP=array<vec4<f32>,2>(vec4(-56.3,.6,-.1,.75),vec4(1.,0.,0.,186.));
+// ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: five open spiral arms, five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face).
+const SGP=array<vec4<f32>,2>(vec4(-58.65,.15,-1.24,.4),vec4(0.,0.,1.,3.));
 fn sgl(p:vec3<f32>,c:vec4<f32>,f:vec4<f32>)->f32{
 let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
 if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
-let m=vec2(abs(q.x),q.y);let s=f.w;
-if fract(atan2(m.y,m.x)*.32*(2.+floor(hr(s,0.,0.)*3.))+hr(s,1.,0.))<.6{d=abs(length(m)-.7-.2*hr(s,2.,0.));}
-for(var k=0;k<4;k++){let a=f32(k);let A=vec2(hr(s,a,3.)*.6,hr(s,a,4.)-.5)*1.4;let B=(vec2(hr(s,a,5.),hr(s,a,6.))-.5)*.8+.001;
-d=min(d,length(m-A-B*clamp(dot(m-A,B)/dot(B,B),0.,1.)));}}
+var g=atan2(q.y,q.x);g=g-1.2566*floor(g/1.2566);let s=f.w;
+let b=.3+.2*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*.8*g/1.2566);}
 return d;}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
@@ -321,8 +319,8 @@ al=mix(al,mc,smoothstep(0.,.6,mo)*.9);
 al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
-let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*smoothstep(0.,.08,nl)*smoothstep(0.,.12,oc.z);
-let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.))*(1.+.5*sg.h.w);let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w);
+let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*smoothstep(0.,.08,nl)*max(smoothstep(0.,.12,oc.z),sg.h.w);
+let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w);
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*((1.85+.5*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
@@ -442,7 +440,7 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-56.5,w.x)*step(w.x,23.3)*(1.+8.*step(w.x,-30.))*dt;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-63.,w.x)*step(w.x,23.3)*(1.+3.*step(w.x,-30.))*dt;
 let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.0185*ph+gf*.04,d);}

@@ -40,7 +40,7 @@ export default async (t) => {
   await t('walk: spawn stands at the west end of the entry corridor facing east; a drop in the nave lands and rests with no drift', () => {
     all();
     respawn();
-    assert.ok(clear() > 0 && spawn[3] === 0 && spawn[0] < -50);
+    assert.ok(clear() > 0 && spawn[3] === 3.1416 && spawn[0] < -50);
     run(2, idle); assert.ok(P[6] === 1 && Math.abs(P[1] - spawn[1]) < 0.06, 'rests on the spawn floor ' + P[1]);
     real();
     put(-12, 3, 1);

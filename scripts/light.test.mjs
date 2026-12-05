@@ -57,13 +57,15 @@ export default async (t) => {
   // ---- cinema-night rule, reusable per sector: every area has an authored moonlight event (rays toward the FIXED moon through the density twin of the whole world)
   const W = world(1), dW = (x, y, z) => evalDensityCPU(W.prims, W.count, x, y, z), POSE = Object.fromEntries(POSES.map((p) => [p.name, p]));
   const sees = (c, p) => { const v = p.map((q, i) => q - c[i]), n = Math.hypot(...v); for (let s = 0.1; s < n - 0.1; s += 0.1) if (dW(...c.map((q, i) => q + v[i] * s / n)) > 0) return false; return true; };
-  const reach = (p, top) => { for (let s = 0.05; s < 40; s += 0.05) { const y = p[1] + MOON[1] * s; if (y > top) return true; if (dW(p[0] + MOON[0] * s, y, p[2] + MOON[2] * s) > 0) return false; } return true; };
+  // honest moon ray: free only if the segment toward the moon meets no rock in ANY sector's density (the hall's west mass included, up to its grid top) until it leaves the union of the sector boxes
+  const inBoxes = (x, y, z) => SECTORS.some((s) => [x, y, z].every((v, a) => v >= s.box[0][a] && v <= s.box[1][a]));
+  const reach = (p) => { for (let s = 0.05; s < 90; s += 0.05) { const x = p[0] + MOON[0] * s, y = p[1] + MOON[1] * s, z = p[2] + MOON[2] * s; if (!inBoxes(x, y, z)) return true; if (dW(x, y, z) > 0) return false; } return true; };
   // area of lit floor cells (0.25 m grid over box [x0, x1, z0, z1], floor found between y1 and y0) and the largest 4-connected lit patch, plus the cells the pose sees
   const patches = (sec, box, [y1, y0], pose) => {
-    const top = sec.box[1][1] - 0.3, cells = new Map(), K = (i, k) => i + ',' + k;
+    const cells = new Map(), K = (i, k) => i + ',' + k;
     for (let x = box[0]; x < box[1]; x += 0.25) for (let z = box[2]; z < box[3]; z += 0.25) {
       let y = y1; while (y > y0 && dW(x, y, z) <= 0) y -= 0.05;
-      if (y > y0 && dW(x, y + 0.08, z) <= 0 && reach([x, y + 0.08, z], top)) cells.set(K(Math.round(x / 0.25), Math.round(z / 0.25)), [x, y + 0.08, z]);
+      if (y > y0 && dW(x, y + 0.08, z) <= 0 && reach([x, y + 0.08, z])) cells.set(K(Math.round(x / 0.25), Math.round(z / 0.25)), [x, y + 0.08, z]);
     }
     let best = 0, seen = new Set(), vis = 0;
     for (const [k, c] of cells) {
@@ -76,25 +78,26 @@ export default async (t) => {
     return { all: cells.size * 0.0625, patch: best * 0.0625, vis: vis * 0.0625 };
   };
   await t('light: every sector has an authored moonlight event: a contiguous lit floor patch >= 3 m2 (rays toward the moon reach the sky), part of it in view of the sector\'s pose', () => {
-    for (const [i, box, ys, pose] of [[0, [-9, -3, -5.5, -0.5], [1.2, -0.5], 'breach'], [1, [-56, -46, -1.4, 1.4], [1.4, -1.2], 'corridor']]) {
+    for (const [i, box, ys, pose] of [[0, [-9, -3, -5.5, -0.5], [1.2, -0.5], 'breach'], [1, [-62.2, -57.2, -1.4, 1.4], [1.4, -1.2], 'corridor']]) {
       const r = patches(SECTORS[i], box, ys, pose);
       console.log(`     sector ${i}: lit floor ${r.all.toFixed(1)} m2, largest patch ${r.patch.toFixed(1)} m2, ${r.vis.toFixed(1)} m2 seen from '${pose}'`);
       assert.ok(r.patch >= 3, `sector ${i} patch ${r.patch}`); assert.ok(r.vis >= 1.5, `sector ${i} sees ${r.vis}`);
     }
   });
-  await t('light: the corridor breaches are authored inside the shadow frustum and the field grid (the moon is not let in by accident), and the slot throws a lit blade on the end wall seen from the corridor and doorback poses', () => {
+  await t('light: the corridor collapse is authored inside the shadow frustum and the field grid (the moon is not let in by accident), and the shaft lands on the end wall (seen from the corridor pose); the hall mass keeps the east stretch dark', () => {
     const E = SECTORS[1], br = entry(1).L.filter((r) => r[0] === ELL && r[1] === CARVE);
     assert.ok(br.length >= 3, 'breach records ' + br.length);
     for (const r of br) for (let a = 0; a < 3; a++) {
       assert.ok(r[4 + a] - r[8 + a] > BOUNDS[0][a] && r[4 + a] + r[8 + a] < BOUNDS[1][a], 'breach inside BOUNDS axis ' + a);
       assert.ok(r[4 + a] - r[8 + a] > E.box[0][a] && r[4 + a] + r[8 + a] < E.box[1][a], 'breach inside the E grid axis ' + a);
     }
-    const top = E.box[1][1] - 0.3; let n = 0, v = 0, vd = 0;
+    assert.ok(!reach([-52, -0.7, 0]) && !reach([-45, -0.7, 0]), 'the east stretch gets no moon: the hall mass shadows it (the ray helper counts the hall)');
+    let n = 0, v = 0;
     for (let y = -0.8; y < 2.4; y += 0.1) for (let z = -1; z < 0.9; z += 0.1) {
-      const p = [-56.2, y, z]; if (dW(...p) > 0 || !reach(p, top)) continue;
-      n++; v += sees(POSE.threshold.position, p); vd += sees(POSE.doorback.position, p);
+      const p = [-62.1, y, z]; if (dW(...p) > 0 || !reach(p)) continue;
+      n++; v += sees(POSE.corridor.position, p);
     }
-    console.log(`     end wall: ${(n * 0.01).toFixed(2)} m2 lit, ${(v * 0.01).toFixed(2)} m2 seen from threshold, ${(vd * 0.01).toFixed(2)} m2 from doorback`);
-    assert.ok(n * 0.01 >= 1.5 && v * 0.01 >= 1.5 && vd * 0.01 >= 0.8);
+    console.log(`     end wall: ${(n * 0.01).toFixed(2)} m2 lit, ${(v * 0.01).toFixed(2)} m2 seen from corridor`);
+    assert.ok(n * 0.01 >= 1.5 && v * 0.01 >= 1.5);
   });
 };

@@ -65,12 +65,12 @@ export function plantMeshes(r, rt) {
   });
   // hanging strand: local y runs 0 (root) to -1 (tip) and is stretched by the instance length; leaves keep their size (their drop is divided by a nominal 5 m)
   const strand = (w, k = 0) => {
-    const c = (t) => [0.13 * S(t * 8.8 + 1), -t, 0.1 * S(t * 6.7 + 1)];
+    const c = (t) => [(rt ? 0.04 : 0.13) * S(t * 8.8 + 1), -t, (rt ? 0.03 : 0.1) * S(t * 6.7 + 1)];
     for (const a of k ? [0, 1.05, 2.1] : [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21)), 0, S(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21))], t, [-S(a), 0, C(a)]]; }), 0, 2);
     return c;
   };
   kind(() => { // leafy vine: thick crossed-ribbon strand, small round leaves rooted on its centre line (leaf drop divided by the nominal 5 m)
-    const c = strand(rt ? 0.04 : 0.026, rt ? 0.4 : 0);
+    const c = strand(rt ? 0.04 : 0.026, rt ? 0.12 : 0);
     for (let i = 2; i < 16; i++) for (const q of rt ? [] : [0, 1]) {
       const t = i / 16, l = (0.17 - 0.07 * t) * (1 - 0.3 * q), b = c(t);
       strip(arch(b, i * 2.4 + q * 3.1, l, 1.3, 2.1, 4, (u) => l * 0.42 * S(M.PI * u ** 0.7) ** 0.6).map(([p, d, u, n]) => [[p[0], b[1] + (p[1] - b[1]) / 5, p[2]], d, 0.55 + 0.4 * t, n]), 0);
@@ -143,16 +143,16 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
   const arch = [];
   for (let i = 0; i < 400; i++) { const x = U(-12, 0), z = (r() < 0.5 ? -1 : 1) * U(4.8, 7.2), y = ceil(x, z); if (y > 3.5 && y < 10.5) arch.push([x, z, y]); }
   const hang = (k, [x, z, y], L) => {
-    if (out[k].length >= cap[k] || pose(x, z, 2.5)) return;
+    if (out[k].length >= (K.lift ? 44 : cap[k]) || pose(x, z, K.lift ? 1 : 2.5) || (K.sg && M.hypot(x - K.sg[0], z - K.sg[1]) < 0.9)) return; // K.sg: the sigil's wall spot (xz), no root hangs across it
     let e = y - 0.3;
-    while (e > 0.3 && dens(x, e, z) <= 0) e -= 0.2;
+    while (e > (K.lift ? -0.7 : 0.3) && dens(x, e, z) <= 0) e -= 0.2;
     L = M.min(L, y - e - 0.3);
-    if (L >= 1.2) out[k].push([x, y + (K.lift ? 0.12 : 0), z, r(), U(0.8, 1.3) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (L >= (K.lift ? 0.6 : 1.2)) out[k].push([x, y + (K.lift ? 0.12 : 0), z, r(), (K.lift ? U(0.3, 1.3) ** 2 : U(0.8, 1.3)) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
   };
   const sites = (pts, n, d) => { const s = []; for (let i = 0; i < 400 && s.length < n && pts.length; i++) { const p = pts[r() * pts.length | 0]; if (s.every((q) => M.hypot(p[0] - q[0], p[1] - q[1]) > d)) s.push(p); } return s; };
-  for (const [pts, n, nv] of [[rim, Rn, Rv], [arch, 6, 2]]) for (const s of sites(pts, n, 2.8)) {
+  for (const [pts, n, nv] of [[rim, Rn, Rv], [arch, 6, 2]]) for (const s of sites(pts, n, K.lift ? 1.3 : 2.8)) {
     const near2 = pts.filter((p) => M.hypot(p[0] - s[0], p[1] - s[1]) < 1.6);
-    for (let i = 0; i < nv; i++) hang(3, near2[r() * near2.length | 0], U(2.5, 9));
+    for (let i = 0; i < nv; i++) hang(3, near2[r() * near2.length | 0], U(2.5, 9) * (K.lift ? r() ** 2 : 1));
   }
   // glowing fungi: tight clusters on any surface (floor, column bases, rubble, walls), mostly where the moon does not reach. Each row of fg = [x, y, z, normal xyz, species, glow amount].
   const gr = (x, y, z) => norm([dens(x - 0.1, y, z) - dens(x + 0.1, y, z), dens(x, y - 0.1, z) - dens(x, y + 0.1, z), dens(x, y, z - 0.1) - dens(x, y, z + 0.1)]);

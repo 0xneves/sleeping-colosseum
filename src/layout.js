@@ -94,26 +94,26 @@ export function testHall(seed = 1, e) { // e: also the entry corridor's records 
 }
 // Entry corridor E, sector 1 (west of the hall's vestibule, x -56.3 .. -32.4): one long barrel-vaulted passage (carved wall box + half-cylinder vault, an ARCH ring of voussoirs added over each segment), its centre line wandering, every segment its own width, height, floor step and slabs (broken paving), one side niche, a rubble mound. A sky box above the thin roof lets the moon in through two authored breaches: a wide collapse over x -45 (its light lands on the floor x -52.5 .. -49.5) and a slot over x -52.9 whose blade falls on the west end wall (the sigil). Records west of x -32 only (the hall list stays at 255).
 export function entry(seed) {
-  const X = -56.3, r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], Q = [], P = (...a) => (a[1] ? L : A).push(R(...a)); // carves go first, rock additions after them, the breaches after those
+  const X = -62.3, r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], Q = [], P = (...a) => (a[1] ? L : A).push(R(...a)); // carves go first, rock additions after them, the breaches after those
   let i = 0, q = 0;
   for (let p = -32.5; p - X > 1e-6; i++) {
     let l = U(1.3, 1.9); if (p - l - X < 0.5) l = p - X; // the last segment ends exactly on the end wall
-    const c = p - l / 2, f = -0.2 * mmin(4, i / 3 | 0), wl = U(1.15, 1.45), wr = U(1.15, 1.45), ys = f + U(1.75, 2.05), h = l / 2 + (p - l > X ? 0.3 : 0), rv = (wl + wr) / 2, s = r() < 0.5 ? -1 : 1;
-    q = mmax(-0.4, mmin(0.4, q + J(0.3)));
+    const c = p - l / 2, f = -0.2 * mmin(4, i / 3 | 0), wl = U(1.25, 1.4), wr = U(1.25, 1.4), ys = f + U(1.85, 2.0), h = l / 2 + (p - l > X ? 0.3 : 0), rv = (wl + wr) / 2, s = r() < 0.5 ? -1 : 1;
+    q = mmax(-0.4, mmin(0.4, q + J(0.12)));
     const m = q + (wr - wl) / 2, u = (n) => c + J(n);
     P(BOX, CARVE, 0.05, 0, [c, (f + ys) / 2, m], 0, [h, (ys - f) / 2, rv]); // walls up to the springline
     P(CYL, CARVE, 0.05, 0, [c, ys, m], 0, [rv + 0.02, 0, h]); // the vault (a full cylinder, so the wall box and the vault overlap: no zero-thickness skin at the springline)
     i == 8 && P(BOX, CARVE, 0.05, 0, [c, f + 0.85, m + s * (rv + 0.35)], 0, [U(0.5, 0.8), 0.85, 0.6]); // a side niche
-    r() < 0.92 && P(ARCH, ADD, 0.05, 0, [c, ys, m], 1, [rv + U(0.4, 0.6), rv, l / 2], 0.25); // voussoir ring
+    r() < 0.92 && P(ARCH, ADD, 0.05, 0, [c, ys, m], 1, [rv + U(0.45, 0.55), rv, l / 2], 0.25); // voussoir ring
     for (let n = 0; n < 2; n++) p - X > 2 && r() < 0.75 && P(BOX, ADD, 0.05, 0, [u(0.4), f + U(-0.16, 0.16) - 0.1, m + J(0.7)], 0, [U(0.3, 0.55), 0.1, U(0.35, 0.6)]); // floor slabs: sunk, raised or missing
     p -= l;
   }
-  P(BOX, CARVE, 0.05, 0, [-44.6, 6.55, 0], 0, [11.3, 3.35, 3.4]); // sky above the thin roof (y > 3.2)
+  P(BOX, CARVE, 0.05, 0, [-47.55, 6.55, 0], 0, [14.25, 3.35, 3.4]); // sky above the thin roof (y > 3.2)
   L.push(...A);
-  for (const [x, y, z, a, b, c, k] of [[-45.3, 3.5, 1, 1.7, 1.1, 1.2, 0.6], [-44.1, 3.4, 1.5, 1.1, 1.1, 0.9, 0.5], [-46.5, 3.5, 0.6, 0.9, 1, 0.8, 0.5], [-53.7, 3.3, 0.8, 1.8, 1.1, 1.4, 0.3]]) P(ELL, CARVE, k, 0, [x + J(0.15), y + J(0.1), z + J(0.15)], 0, [a * U(0.9, 1.1), b * U(0.9, 1.1), c * U(0.9, 1.1)]); // the collapse (three overlapping spheres) and the slot
-  Q.push(R(ELL, ADD, 0.3, 0, [-45.2, -0.45, 0.7], 0, [1.7, 0.4, 1], 0)); // fallen roof under the collapse
+  for (const [x, y, z, a, b, c, k] of [[-55.8, 2.7, 0.5, 2.3, 1.3, 1.5, 0.6], [-53.8, 3.1, 0.3, 1.3, 1.1, 1.1, 0.5], [-60.9, 2.8, -0.2, 2, 1.3, 1.2, 0.5]]) P(ELL, CARVE, k, 0, [x + J(0.15), y + J(0.1), z + J(0.15)], 0, [a * U(0.9, 1.1), b * U(0.9, 1.1), c * U(0.9, 1.1)]); // the collapse (three overlapping ellipsoids)
+  Q.push(R(ELL, ADD, 0.3, 0, [-55.9, -0.55, -0.95], 0, [1.1, 0.4, 0.55], 0), R(ELL, ADD, 0.3, 0, [-60.6, -0.55, -0.6], 0, [1, 0.35, 0.6], 0)); // fallen roof under the collapse
   L.push(...Q);
-  for (const c of [[-45.3, 3.4, 1, 3, 1.6, 2], [-53.7, 3.3, 0.8, 2.1, 1.4, 1.5], [-45.2, -0.4, 0.7, 1.6, 0.6, 1.2]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering under both breaches; the third is the decor cone centre
+  for (const c of [[-55.8, 2.7, 0.5, 3.2, 1.6, 2], [-59, -0.4, 0.3, 1.6, 0.6, 1.2], [-55.9, -0.4, -0.6, 1.4, 0.55, 1.1]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering under both breaches; the third is the decor cone centre
   return { L, Z };
 }
 // The one global primitive list (all sectors' records in carve order: hall, entry corridor; every sector's ZONE records trail, the shader loops z0..count). A sector's own list is sectorPrims(world(), sector).

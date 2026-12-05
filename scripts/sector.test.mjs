@@ -42,7 +42,7 @@ export default async (t) => {
     assert.deepEqual(SECTORS[0].dims, S1_DIMS);
   });
   await t('sector: BOUNDS from the sector table is the union of the boxes rounded out to 0.1 m; spawn and poses come from the table', () => {
-    assert.deepEqual(BOUNDS, [[-57.4, -2.2, -14.2], [27.9, 21.9, 13.9]]); // the hall's old literal, extended west by E
+    assert.deepEqual(BOUNDS, [[-63.4, -2.2, -14.2], [27.9, 21.9, 13.9]]); // the hall's old literal, extended west by E
     assert.equal(spawn, SECTORS[1].spawn);
     assert.deepEqual(POSES, SECTORS.flatMap((s) => s.poses));
   });

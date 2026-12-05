@@ -30,14 +30,14 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
     { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
   ],
-}), sec([-109, 0, 40], [112, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule); lift = ambient floor of the area (cinema-night rule: form reads in the darkest corner), rv = ceiling scan of the hanging growth [x0, x1, z0, z1, min ceiling y, sites, vines per site, vine scale, ceiling scan top, rim radius]
-  spawn: [-55.5, -0.75, 0.3, 0], share: 0.12, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-57, -33, -2, 2, 2.2, 6, 5, 1.6, 4.2, 0.7],
-  core: [[0, 0, 0], [110, 48, 52]],
+}), sec([-133, 0, 40], [136, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule); lift = ambient floor of the area (cinema-night rule: form reads in the darkest corner), rv = ceiling scan of the hanging growth [x0, x1, z0, z1, min ceiling y, sites, vines per site, vine scale, ceiling scan top, rim radius]
+  spawn: [-57.9, -0.75, 0.3, 3.1416], sg: [-58.65, -1.24], share: 0.12, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-61.5, -55, -2, 2, 2.2, 9, 12, 1.6, 4.2, 0.7],
+  core: [[0, 0, 0], [134, 48, 52]],
   poses: [
-    { name: 'corridor', position: [-53, 0.75, 0.1], yaw: 0, pitch: 0.12, fov: 0.85 },
-    { name: 'threshold', position: [-33.7, 1.5, 0.3], yaw: 3.14, pitch: 0.02, fov: 0.8 },
+    { name: 'corridor', position: [-45.5, 0.9, 0.2], yaw: 3.1416, pitch: 0.1, fov: 0.5 },
+    { name: 'threshold', position: [-37, 1.4, 0.3], yaw: 0, pitch: 0.03, fov: 0.5 },
     { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 2.94, pitch: 0.06, fov: 0.6 },
-    { name: 'sigil', position: [-53.55, 0.8, 0.35], yaw: 3.3, pitch: -0.09, fov: 0.45 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
+    { name: 'sigil', position: [-56.3, 0.4, 0.4], yaw: -2.51, pitch: -0.1, fov: 0.35 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
 })];
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
