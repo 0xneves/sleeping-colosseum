@@ -74,7 +74,7 @@ export default async (t) => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
     const c = collide(SECTORS[0], D, makeDecor(hall.prims, hall.count, dens));
     assert.equal(c.length, D.length);
-    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), 'ec591be7f25bb3c1e65523d3');
+    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '1f4010034bc574aed5f58acd');
   });
   await t('menu.title: the old name is gone everywhere; the working title is one line in one tracked file; template has no name', async () => {
     const { execSync } = await import('node:child_process'), { existsSync } = await import('node:fs');

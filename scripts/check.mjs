@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { rng } from '../src/util.js';
-import { testHall, STRIDE, BOX, CYL, CARVE, ADD } from '../src/layout.js';
+import { testHall, world, sectorPrims, STRIDE, BOX, CYL, CARVE, ADD } from '../src/layout.js';
 import { evalDensityCPU, evalGridCPU, projectCPU, primAt } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
-import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
+import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS, SECTORS } from '../src/quality.js';
 import { DENS_WGSL, SOLID_WGSL, TEX_WGSL } from '../src/shaders.js';
 import { POSES, getPose } from '../src/poses.js';
 import { minifyWGSL } from '../build.mjs';
@@ -85,7 +85,7 @@ await t('wgsl minifier shortens and keeps attributes and fn names', () => {
 await t('field boundary is solid rock (except the open sky on the top plane)', () => {
   const [nx, ny, nz] = S1_DIMS;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx; i++)
-    if (i === 0 || j === 0 || k === 0 || i === nx - 1 || k === nz - 1) assert.ok(field[i + nx * (j + ny * k)] > 0);
+    if (i === 0 || j === 0 || k === 0 || i === nx - 1 || k === nz - 1) assert.ok(field[i + nx * (j + ny * k)] > 0 || (i === 0 && Math.abs(S1_ORIGIN[2] + k * VOX) < 2.2 && S1_ORIGIN[1] + j * VOX < 6.4), 'open boundary sample ' + [i, j, k]); // except the doorway window: the vestibule is open to the entry corridor sector
 });
 await t('mesh: manifold outside the weathering zones, consistently wound; open edges only on the top (sky) plane', () => {
   const und = new Map(), dir = new Set(), fv = new Float32Array(mesh.vbuf);
@@ -96,15 +96,15 @@ await t('mesh: manifold outside the weathering zones, consistently wound; open e
     und.set(ku, (und.get(ku) || 0) + 1);
     if (dir.has(kd)) badDir++; dir.add(kd);
   }
-  let bnd = 0, nm = 0, nmZone = 0, bndLow = 0;
+  let bnd = 0, nm = 0, nmZone = 0, bndLow = 0, mouth = 0;
   const ytop = S1_ORIGIN[1] + (S1_DIMS[1] - 1) * VOX;
   for (const [k, c] of und) {
-    if (c === 1) { bnd++; const a = Math.floor(k / 4294967296), b = k % 4294967296; if (Math.min(fv[a * 4 + 1], fv[b * 4 + 1]) < ytop - 2 * VOX) bndLow++; }
+    if (c === 1) { bnd++; const a = Math.floor(k / 4294967296), b = k % 4294967296; if (Math.min(fv[a * 4 + 1], fv[b * 4 + 1]) < ytop - 2 * VOX) { if (Math.max(fv[a * 4], fv[b * 4]) < S1_ORIGIN[0] + 2 * VOX && Math.abs(fv[a * 4 + 2]) < 2.6) mouth++; else bndLow++; } }
     else if (c !== 2) { const a = Math.floor(k / 4294967296); if (inZone(fv[a * 4], fv[a * 4 + 1], fv[a * 4 + 2])) nmZone++; else nm++; }
   }
   console.log(`     mesh: ${mesh.vcount} vertices, ${nt} triangles, ${bnd} open edges (${bndLow} below the top plane), ${nm} non-manifold edges outside weathering zones (${nmZone} inside), ${mesh.cells.length} cull cells`);
   assert.ok(nt > 1000);
-  assert.equal(bndLow, 0); assert.equal(nm, 0); assert.ok(badDir <= 2 * nmZone, 'winding breaks only at in-zone non-manifold edges: ' + badDir);
+  assert.equal(bndLow, 0); assert.ok(mouth > 40 && mouth < 120, 'open edges at the doorway mouth (the seam to sector E): ' + mouth); assert.equal(nm, 0); assert.ok(badDir <= 2 * nmZone, 'winding breaks only at in-zone non-manifold edges: ' + badDir);
 });
 await t('vertex projection: |field| ~ 0 after Newton, unit gradient normals toward air', () => {
   const fv = new Float32Array(mesh.vbuf), r = rng(3), d = (p) => evalDensityCPU(hall.prims, hall.count, ...p);
@@ -152,21 +152,22 @@ await t('triangle normals face the air; cull ranges tile the index buffer', () =
   for (const c of mesh.cells) { assert.equal(c.first, at); at += c.count; assert.ok(c.min[0] <= c.max[0]); }
   assert.equal(at, mesh.idx.length);
 });
-await t('poses: 5 unique finite named poses', () => {
-  assert.equal(POSES.length, 5);
-  assert.equal(new Set(POSES.map((p) => p.name)).size, 5);
+await t('poses: 7 unique finite named poses (five hall, corridor, threshold)', () => {
+  assert.equal(POSES.length, 7);
+  assert.equal(new Set(POSES.map((p) => p.name)).size, 7);
   for (const p of POSES) {
     assert.ok(p.name && p.position.length === 3);
     assert.ok([...p.position, p.yaw, p.pitch, p.fov].every(Number.isFinite));
   }
 });
 await t('poses: camera sits in free space (field air, 0.5 m clear)', () => {
-  for (const p of POSES) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]])
-    assert.ok(evalDensityCPU(hall.prims, hall.count, p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]);
+  const W = world(1);
+  for (const [s, i] of SECTORS.map((s, i) => [s, i])) { const L = sectorPrims(W, s); for (const p of s.poses) for (const [dx, dy, dz] of [[0, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]])
+    assert.ok(evalDensityCPU(L.prims, L.count, p.position[0] + dx, p.position[1] + dy, p.position[2] + dz) < -0.05, p.name + ' blocked at ' + [dx, dy, dz]); }
 });
-await t('poses: lookup by name, by 1-5 index, unknown falls back', () => {
+await t('poses: lookup by name, by 1-7 index, unknown falls back', () => {
   POSES.forEach((p, i) => { assert.equal(getPose(p.name), p); assert.equal(getPose(i + 1), p); assert.equal(getPose(String(i + 1)), p); });
-  for (const q of ['nope', null, undefined, '', 0, 6, '9', '-1']) assert.equal(getPose(q), POSES[0]);
+  for (const q of ['nope', null, undefined, '', 0, 8, '9', '-1']) assert.equal(getPose(q), POSES[0]);
 });
 await t('material tag: prim ids fit the vertex byte, zones trail the geometry', () => {
   assert.ok(hall.count <= 255, 'ids are u8: ' + hall.count);
@@ -227,6 +228,7 @@ await (await import('./walk.test.mjs')).default(t);
 await (await import('./hall.test.mjs')).default(t);
 await (await import('./menu.test.mjs')).default(t);
 await (await import('./sector.test.mjs')).default(t);
+await (await import('./map.test.mjs')).default(t);
 await (await import('./gpu.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

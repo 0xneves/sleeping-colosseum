@@ -4,7 +4,8 @@ import { evalGridCPU } from '../src/field.js';
 import { makeDecor, gridDens } from '../src/decor.js';
 import { makeFlora, plantMeshes, litAt, LIT, CAP } from '../src/flora.js';
 import { bakeOpen, bakeGlow } from '../src/light.js';
-import { POSES } from '../src/poses.js';
+import { SECTORS as SC } from '../src/quality.js';
+const POSES = SC[0].poses; // the hall's own poses (the E poses are covered in map.test.mjs)
 import { rng } from '../src/util.js';
 import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from '../src/quality.js';
 

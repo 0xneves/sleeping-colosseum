@@ -1,3 +1,6 @@
+// Math aliases (shared by the modules: byte golf, every use saves 5 bytes).
+export const F32 = Float32Array; // alias: every use saves 10 bytes
+export const { min: mmin, max: mmax, hypot: mhypot, abs: mabs, floor: mfloor, ceil: mceil, round: mround, sin: msin, cos: mcos } = Math;
 // Quality tiers: one table, every knob monotonic Low < Medium < High; High is the unmodified look. All knobs apply at load (a tier change reloads the page once).
 export const TIERS = ['Low', 'Medium', 'High'];
 const KEY = '97.q';
@@ -18,7 +21,7 @@ export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
 // Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; core = [[i0,j0,k0],[i1,j1,k1]] half-open sample-edge range this sector meshes (default all; neighbours that overlap on the lattice declare complementary ranges, mesh.js); c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
 const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX); return { origin, dims, vox: VOX, box: [origin, origin.map((v, a) => v + dims[a] * VOX)], ...p }; };
 export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
-  spawn: [-19, 0.05, 0.5, 0], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
+  h: 1, core: [[1, 0, 0], S1_DIMS], share: 0.88, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
   clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],
   poses: [
     { name: 'nave', position: [-19, 1.5, -3], yaw: 0.1, pitch: 0.3, fov: 0.75 },
@@ -27,9 +30,16 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
     { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
   ],
+}), sec([-109, 0, 40], [112, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule)
+  spawn: [-53.8, -0.75, 4.5, 0], share: 0.12, c: [-44.8, 2.2], d: [12.3, 4.9], ds: [12, 4.6], f: [12.2, 4.8], fs: [12, 4.6], m: 0.4, y: [2.2, 1],
+  core: [[0, 0, 0], [110, 48, 52]],
+  poses: [
+    { name: 'corridor', position: [-52.2, 0.9, 4.3], yaw: 0.02, pitch: 0.2, fov: 0.9 },
+    { name: 'threshold', position: [-37, 1.7, 0], yaw: 0, pitch: 0.28, fov: 1 },
+  ],
 })];
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units.
-export const sgData = ({ origin, dims, vox }, z0, n) => new Float32Array([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), 0]);
+export const sgData = ({ origin, dims, vox }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), 0]);
 export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow)
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (the WGSL `vq` shader mirrors NFF as 260u)
 // scale: canvas backing-store scale; steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.

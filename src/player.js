@@ -1,10 +1,10 @@
 // Capsule walker (3 spheres) on the sdf collision field. Fixed 120 Hz sub-steps, deterministic, no DOM.
 import { sdf, grad } from './sdf.js';
 import { BOUNDS } from './light.js';
-import { SECTORS } from './quality.js';
+import { SECTORS, mabs, mceil, mhypot, mmax, mmin, mcos, msin } from './quality.js';
 const R = 0.3, H = [0.3, 0.9, 1.5], G = 18, JV = 6, VT = 28, DT = 1 / 120, ST = 0.4, WK = 0.64;
 export const EYE = 1.7;
-export const spawn = SECTORS[0].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the hall's nave end, looking down at the breach
+export const spawn = SECTORS[1].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the west end of the entry corridor, looking east along it
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
 export const respawn = () => { P.fill(0); [P[0], P[1], P[2]] = spawn; P[11] = P[1] + EYE; };
@@ -25,7 +25,7 @@ const res = () => {
       if (e < 0) {
         for (let a = 0; a < 3; a++) P[3 + a] -= e * g[a];
         if (g[1] <= lw && g[1] > 0.1 && P[4] > 0) { // too steep to walk: no climbing
-          const m = Math.hypot(g[0], g[2]), f = (P[3] * g[0] + P[5] * g[2]) / m;
+          const m = mhypot(g[0], g[2]), f = (P[3] * g[0] + P[5] * g[2]) / m;
           P[4] = 0;
           if (f < 0) { P[3] -= f * g[0] / m; P[5] -= f * g[2] / m; }
         }
@@ -35,7 +35,7 @@ const res = () => {
 };
 // move by (x,y,z) in <= 0.1 m pieces so nothing tunnels; stops at the first walkable contact if s
 const mv = (x, y, z, s) => {
-  const n = Math.ceil(Math.hypot(x, y, z) / 0.1);
+  const n = mceil(mhypot(x, y, z) / 0.1);
   for (let i = 0; i < n && !(s && gc); i++) { P[0] += x / n; P[1] += y / n; P[2] += z / n; res(); }
 };
 // ground probe / snap: move down up to d; keep it only if it ends on walkable ground
@@ -46,47 +46,47 @@ const drop = (d, l = 0.4) => {
   return gc;
 };
 const sub = (ix, iz, up, sprint) => {
-  const gr = P[6], jump = gr && up, sp = sprint ? 4.5 : 1.6, k = Math.min(1, (gr ? 14 : 1.5) * DT);
+  const gr = P[6], jump = gr && up, sp = sprint ? 4.5 : 1.6, k = mmin(1, (gr ? 14 : 1.5) * DT);
   P[3] += (ix * sp - P[3]) * k; P[5] += (iz * sp - P[5]) * k;
   const x = P[0], y = P[1], z = P[2], ux = ix * sp, uz = iz * sp;
   if (gr) P[4] = jump ? JV : 0;
   const v = P[4];
-  if (!gr || jump) P[4] = Math.max(v - G * DT, -VT);
+  if (!gr || jump) P[4] = mmax(v - G * DT, -VT);
   const vy = P[4];
   gc = 0; mv(P[3] * DT, (v + P[4]) / 2 * DT, P[5] * DT);
-  let r = gc, f = Math.hypot(P[0] - x, P[2] - z);
-  cp(13, 0); const want = Math.hypot(ux, uz) * DT;
+  let r = gc, f = mhypot(P[0] - x, P[2] - z);
+  cp(13, 0); const want = mhypot(ux, uz) * DT;
   if (gr && !jump && f < want * 0.7) { // blocked: if walkable ground 0.4 m ahead is a low ledge up (<= ST), lift onto it
     const l = want / DT;
     P[0] = x + ux / l * 0.4; P[1] = y + ST; P[2] = z + uz / l * 0.4;
     const e = drop(ST + 0.1, WK), u = P[1] - y;
     cp(0, 13);
     if (e && u > 0.01 && u < ST + 0.02) {
-      P[0] = x; P[1] = y + Math.min(u, 0.08); P[2] = z; P[3] = ux; P[4] = 0; P[5] = uz; gc = 0;
+      P[0] = x; P[1] = y + mmin(u, 0.08); P[2] = z; P[3] = ux; P[4] = 0; P[5] = uz; gc = 0;
       mv(ux * DT, 0, uz * DT);
-      const g = Math.hypot(P[0] - x, P[2] - z);
+      const g = mhypot(P[0] - x, P[2] - z);
       if (drop(ST) && g > f + 2e-3) r = 1, f = g;
       else cp(0, 13);
     }
   }
   if (gr && !jump && !r) r = drop(ST);
-  if (!gr && r) P[8] = Math.max(P[8], -vy);
+  if (!gr && r) P[8] = mmax(P[8], -vy);
   P[6] = r && !jump ? 1 : 0;
   if (P[6]) P[7] += f, P[12] += f / stride(P[10]);
 };
 // fw,rt in [-1,1] relative to yaw; dt: frame seconds, capped at 0.05 (at most 6 sub-steps, so a slow frame cannot snowball).
 export const step = (fw, rt, yaw, jump, sprint, dt) => {
-  const c = Math.cos(yaw), s = Math.sin(yaw), m = Math.max(1, Math.hypot(fw, rt));
-  P[8] = 0; P[9] += Math.min(dt, 0.05);
+  const c = mcos(yaw), s = msin(yaw), m = mmax(1, mhypot(fw, rt));
+  P[8] = 0; P[9] += mmin(dt, 0.05);
   for (; P[9] >= DT; P[9] -= DT) sub((c * fw - s * rt) / m, (s * fw + c * rt) / m, jump, sprint);
   for (let i = 0; i < 3; i++) if (P[i] < BOUNDS[0][i] || P[i] > BOUNDS[1][i]) { respawn(); break; }
-  P[10] = Math.hypot(P[3], P[5]);
+  P[10] = mhypot(P[3], P[5]);
   const d = P[1] + EYE - P[11];
-  P[11] += Math.abs(d) > 1 ? d : d * Math.min(1, dt * 14);
+  P[11] += mabs(d) > 1 ? d : d * mmin(1, dt * 14);
 };
 // Camera helpers: exponential low-pass step (frame-rate independent); head bob.
 export const lp = (s, t, dt, tau) => s + (t - s) * (1 - Math.exp(-dt / tau));
-export const bobT = () => P[6] * Math.min(1, P[10]); // fade target: 0 airborne, full from 1 m/s
+export const bobT = () => P[6] * mmin(1, P[10]); // fade target: 0 airborne, full from 1 m/s
 export const stride = (v) => 0.525 + 0.2276 * v; // metres per step: 0.89 at walk (1.8 steps/s), 1.55 at sprint (2.9 steps/s)
 // Pure bob offset [vertical, lateral] m. ph = steps walked (distance / stride), v speed m/s, a fade 0..1, g grounded, on = setting. Vertical peak 2 cm walk -> 3.5 cm sprint, one cycle per step; lateral 0.8 cm, one cycle per two steps; zero in the air or when off.
-export const bob = (ph, v, a, g, on) => { const m = g && on ? a : 0; return [m * (0.02 + (v - 1.6) * 0.0052) * Math.sin(ph * 6.283), m * 0.008 * Math.sin(ph * 3.14)]; };
+export const bob = (ph, v, a, g, on) => { const m = g && on ? a : 0; return [m * (0.02 + (v - 1.6) * 0.0052) * msin(ph * 6.283), m * 0.008 * msin(ph * 3.14)]; };

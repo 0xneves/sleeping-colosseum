@@ -6,6 +6,7 @@ import { BOUNDS } from '../src/light.js';
 import { rng } from '../src/util.js';
 import { sdfInit, sdf, grad, stamp } from '../src/sdf.js';
 import { P, step, respawn, spawn, EYE, lp, bobT, bob, stride } from '../src/player.js';
+import { collideAll } from './map.test.mjs';
 
 // Synthetic field: f(x,y,z) = density (> 0 rock) on a 16 x 12 x 8 m box, origin 0 (outside the grid is solid).
 const synth = (f, dims = [64, 48, 32], org = [0, 0, 0]) => {
@@ -24,7 +25,7 @@ const idle = () => [0, 0, 0, 0, 0];
 
 export default async (t) => {
   const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-  const real = () => sdfInit(D, S1_DIMS, S1_ORIGIN, VOX), syn = (...a) => sdfInit(...synth(...a));
+  const real = () => sdfInit(D, S1_DIMS, S1_ORIGIN, VOX), all = () => collideAll(), syn = (...a) => sdfInit(...synth(...a));
   await t('sdf: metric near the surface, normals unit, outside the grid is solid, stamp makes rock', () => {
     real();
     let n = 0, s = 0;
@@ -36,10 +37,12 @@ export default async (t) => {
     stamp(8, 1, 4, 0.5, 0.5, 0.5, 0.2);
     assert.ok(sdf(8, 1, 4) < -0.6 && Math.abs(sdf(8, 2.2, 4) - 0.5) < 0.06 && Math.abs(sdf(5, 1, 4) - 1) < 1e-6);
   });
-  await t('walk: spawn stands in the nave facing the breach; drop lands and rests with no drift', () => {
-    real();
+  await t('walk: spawn stands at the west end of the entry corridor facing east; a drop in the nave lands and rests with no drift', () => {
+    all();
     respawn();
-    assert.ok(clear() > 0 && spawn[3] === 0);
+    assert.ok(clear() > 0 && spawn[3] === 0 && spawn[0] < -50);
+    run(2, idle); assert.ok(P[6] === 1 && Math.abs(P[1] - spawn[1]) < 0.06, 'rests on the spawn floor ' + P[1]);
+    real();
     put(-12, 3, 1);
     run(3, idle);
     const y = P[1];
@@ -143,7 +146,7 @@ export default async (t) => {
   });
   await t('bob: the landing dip is not part of the bob (stays when bob is off), main.js applies it unconditionally', async () => {
     const src = (await import('node:fs')).readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-    assert.match(src, /dip = Math\.max\(lp\(dip, 0, dt, 0\.15\), Math\.min\(0\.06/);
+    assert.match(src, /dip = mmax\(lp\(dip, 0, dt, 0\.15\), mmin\(0\.06/);
     assert.match(src, /bob\(P\[12\], P\[10\], ba, P\[6\], F\.b\)/);
   });
   await t('walk: cannot climb a steep ramp or a wall, does climb a gentle one', () => {
@@ -184,8 +187,8 @@ export default async (t) => {
       assert.ok(m > -0.05 && P[0] > -23.5, `sprint dt ${dt}: clearance ${m} x ${P[0]}`);
     }
   });
-  await t('walk: 60 s random walk stays inside the hall bounds and never ends inside rock', () => {
-    real(); respawn();
+  await t('walk: 60 s random walk from the spawn stays inside the map bounds and never ends inside rock', () => {
+    all(); respawn();
     const r = rng(5); let fw = 1, rt = 0, yaw = spawn[3], jump = 0, sp = 0, m = 9, last = [...P];
     run(60, (s) => {
       if (Math.abs(s % 0.5) < 1 / 60) { fw = r() < 0.8 ? 1 : -1; rt = r() < 0.5 ? 0 : r() * 2 - 1; yaw += (r() - 0.5) * 2.5; sp = r() < 0.4 ? 1 : 0; }
@@ -205,7 +208,7 @@ export default async (t) => {
     let h = 2166136261;
     const mix = (v) => { f[0] = v; for (const w of u) h = Math.imul(h ^ w, 16777619) >>> 0; };
     for (let i = 0; i < 400; i++) { const x = r() * 90 - 45 + (i % 9 == 0) * 60, y = r() * 14 - 3, z = r() * 30 - 15; mix(sdf(x, y, z)); grad(x, y, z).forEach(mix); grad(x, y, z, 0.05).forEach(mix); }
-    assert.equal(h, 2930607112);
+    assert.equal(h, 1494875684); // was 2930607112 before the doorway stub was opened westward (map M1a)
   });
   await t('walk: one long frame runs at most 6 sub-steps (a slow frame cannot cascade)', () => {
     syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, 4, 4); P[4] = 0;
@@ -221,11 +224,11 @@ export default async (t) => {
     assert.ok(P[0] === spawn[0] && P[1] === spawn[1] && P[2] === spawn[2] && P[3] === 0 && P[4] === 0);
   });
   await t('walk: deterministic, bit-identical state for identical inputs', () => {
-    const go = () => { real(); respawn(); const r = rng(9); for (let i = 0; i < 1500; i++) step(r() * 2 - 0.5, r() - 0.5, i * 0.01, r() < 0.02, r() < 0.5, 1 / 60 + (i % 3) * 0.004); return [...P]; };
+    const go = () => { all(); respawn(); const r = rng(9); for (let i = 0; i < 1500; i++) step(r() * 2 - 0.5, r() - 0.5, i * 0.01, r() < 0.02, r() < 0.5, 1 / 60 + (i % 3) * 0.004); return [...P]; };
     assert.deepEqual(go(), go());
   });
   await t('walk: micro-benchmark (informational)', () => {
-    real(); respawn(); const n = 1200, t0 = performance.now();
+    all(); respawn(); const n = 1200, t0 = performance.now();
     run(n / 60, (s) => [1, 0.3 * Math.sin(s), s * 0.2, s % 2 < 0.03, 0]);
     const ms = (performance.now() - t0) / n;
     console.log(`     controller ${ms.toFixed(3)} ms per 60 Hz frame (${n} frames)`);

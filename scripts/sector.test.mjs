@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { world, sectorPrims, STRIDE, MAXP } from '../src/layout.js';
+import { world, testHall, sectorPrims, STRIDE, MAXP } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
 import { VOX, S1_DIMS, S1_ORIGIN, SECTORS } from '../src/quality.js';
 import { BOUNDS } from '../src/light.js';
@@ -20,11 +20,12 @@ const oldSdf = (D, [nx, ny, nz], [ox, oy, oz], V, x, y, z) => {
 
 export default async (t) => {
   const W = world(1), hall = sectorPrims(W, SECTORS[0]);
-  await t('sector: the hall list filtered from the global list equals it float for float (255 records, order kept)', () => {
-    assert.equal(W.count, 255);
+  await t('sector: the hall list filtered from the global list equals the hall alone float for float (255 records, order kept); the global list is the hall plus E', () => {
+    const H = testHall(1);
+    assert.ok(W.count > 255);
     assert.equal(hall.count, 255);
     assert.equal(hall.prims.length, 255 * STRIDE);
-    assert.ok(hall.prims.every((v, i) => Object.is(v, W.prims[i])));
+    assert.ok(hall.prims.every((v, i) => Object.is(v, H.prims[i])));
   });
   await t('sector: filter drops far records, keeps the rest in order; every sector list <= 255 records', () => {
     const far = { box: [[900, 900, 900], [910, 910, 910]] }, half = { box: [[-30, -3, -14], [-20, 22, 14]] };
@@ -36,13 +37,13 @@ export default async (t) => {
     for (const s of SECTORS) assert.ok(sectorPrims(W, s).count <= MAXP);
   });
   await t('sector: every origin sits on the shared lattice; the hall keeps S1 origin and dims; box = origin + dims * vox', () => {
-    for (const s of SECTORS) s.origin.forEach((v, a) => { const k = (v - S1_ORIGIN[a]) / VOX; assert.equal(k, Math.round(k)); assert.equal(s.vox, VOX); assert.equal(s.box[1][a], v + s.dims[a] * VOX); });
+    for (const s of SECTORS) s.origin.forEach((v, a) => { const k = (v - S1_ORIGIN[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); assert.equal(s.vox, VOX); assert.equal(s.box[1][a], v + s.dims[a] * VOX); });
     assert.deepEqual(SECTORS[0].origin, S1_ORIGIN);
     assert.deepEqual(SECTORS[0].dims, S1_DIMS);
   });
-  await t('sector: BOUNDS from the sector table equals the old literal exactly; spawn and poses come from the table', () => {
-    assert.deepEqual(BOUNDS, [[-30.2, -2.2, -14.2], [27.9, 21.9, 13.9]]);
-    assert.equal(spawn, SECTORS[0].spawn);
+  await t('sector: BOUNDS from the sector table is the union of the boxes rounded out to 0.1 m; spawn and poses come from the table', () => {
+    assert.deepEqual(BOUNDS, [[-57.4, -2.2, -14.2], [27.9, 21.9, 13.9]]); // the hall's old literal, extended west by E
+    assert.equal(spawn, SECTORS[1].spawn);
     assert.deepEqual(POSES, SECTORS.flatMap((s) => s.poses));
   });
   await t('sector: grid-list sdf equals the old single-grid lookup bit for bit (inside, edges, outside)', () => {

@@ -10,6 +10,7 @@
 // ZONE  no geometry: ellipsoid (size=radii) where weathering is strongest (broken edges), 1 at centre -> 0 at rim.
 import { rng } from './util.js';
 import { BREACH, RUBBLE } from './light.js';
+import { mmin, F32 } from './quality.js';
 export const STRIDE = 12;
 export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ZONE = 5, ADD = 0, CARVE = 1;
 // Megalithic wear, not pillows: edge rounds are scaled to RND and the 0.14 joint fillet to FIL (the feature-point projection keeps such tight arrises clean on the 0.25 m mesh).
@@ -17,7 +18,7 @@ const RND = 0.4, FIL = 0.05;
 const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k === 0.14 ? FIL : k, axis, ...c, type === BOX ? aux * RND : aux, ...s, type === CYL || type === ARCH ? aux2 * RND : aux2];
 // Basilica ~47 x 23 x 17 m: nave (x along), two arcades of fat columns + round arches, aisles, apse arch + dais at +x,
 // doorway at -x, a roof slab open to the sky with two collapsed breaches. Fits the S1 grid.
-export function testHall(seed = 1) {
+export function testHall(seed = 1, e) { // e: also the entry corridor's records (world())
   const r = rng(seed), j = (a) => (r() - 0.5) * 2 * a, L = [], P = (...a) => L.push(R(...a));
   const XS = [-21, -14, -7, 0, 7, 14, 21], BAY = [-17.5, -10.5, -3.5, 3.5, 10.5, 17.5], CZ = 6, SP = 7.5, NW = 5.35, AW = 11.6, X0 = 23.5, YN = 11.5, TOP = 19.5, AZ = 9.125;
   const S = [-1, 1];
@@ -33,8 +34,8 @@ export function testHall(seed = 1) {
       P(CYL, CARVE, 0.05, 2, [x, 4.2, s * 12.1], 1, [1, 0, 0.6]);
     }
   }
-  P(BOX, CARVE, 0.05, 0, [-25.8, 2.1, 0], 0, [2.5, 2.1, 2.1]); // doorway corridor (-x)
-  P(CYL, CARVE, 0.05, 0, [-25.8, 4.2, 0], 1, [2.1, 0, 2.5]);
+  P(BOX, CARVE, 0.05, 0, [-27.8, 2.1, 0], 0, [4.5, 2.1, 2.1]); // doorway vestibule (-x): the old 5 m stub (east face -23.3, centre -25.8, half 2.5) opened 4 m west into the entry corridor; same east face to the bit
+  P(CYL, CARVE, 0.05, 0, [-27.8, 4.2, 0], 1, [2.1, 0, 4.5]);
   P(BOX, CARVE, 0.05, 0, [25.2, 4.25, 0], 0, [1.9, 4.25, 4.6]); // apse recess (+x)
   P(CYL, CARVE, 0.05, 0, [25.2, 8.5, 0], 1, [4.6, 0, 1.9]);
   P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [28, 6, 13.5]); // open sky above the roof slab
@@ -81,15 +82,41 @@ export function testHall(seed = 1) {
   P(BOX, ADD, 0.1, 0, [rx + 1.1, 0.9, rz + 1.2], 0.2, [0.9, 0.6, 0.7]);
   P(BOX, ADD, 0.1, 0, [rx - 1.4, 1.3, rz + 0.4], 0.15, [0.7, 0.5, 0.8]);
   for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.88, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
+  const E = e && entry(seed);
+  E && L.push(...E.L);
   P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [13, 8.5, 9.5]);
   P(ZONE, 0, 0, 0, [-1, 12.5, 10.2], 0, [3.5, 5, 3]);
   P(ZONE, 0, 0, 0, [-5.5, 18, -0.4], 0, [4, 3, 4]); // ragged rims on the two cracks
   P(ZONE, 0, 0, 0, [3, 15, 11.3], 0, [6, 5, 3.5]);
   P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
-  return { prims: new Float32Array(L.flat()), count: L.length };
+  E && L.push(...E.Z);
+  return { prims: new F32(L.flat()), count: L.length };
 }
-// The one global primitive list (all sectors' records, in carve order). A sector's own list is sectorPrims(world(), sector).
-export const world = testHall;
+// Entry corridor E, sector 1 (west of the hall's doorway, x -55.3 .. -32.25): a landing chamber behind the doorway, then a tight corbel-vaulted passage with a dog-leg (west along z 0, north along x -45.1, west along z 4.5), the floor stepping down 0.2 m every three segments, roots through the roof, one collapse that opens the roof along the moon ray (a shaft of spheres up to the grid top). Own seeded stream; every segment, rib, root and slab draws its own sizes, offsets and presence. Records west of x -32.25 only (the hall list stays at 255).
+export function entry(seed) {
+  const r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], P = (...a) => (a[1] ? L : A).push(R(...a)), T = (a, p, q, y) => a ? [q, y, p] : [p, y, q]; // carves go first, all rock additions after them (a later segment's block must not fill an earlier leg's opening); T: (along, lateral, y) -> x y z
+  const B = (op, a, p, q0, q1, y0, y1, h) => P(BOX, op, 0.05, 0, T(a, p, (q0 + q1) / 2, (y0 + y1) / 2), 0, T(a, h, (q1 - q0) / 2, (y1 - y0) / 2)); // box along leg axis a (0 x, 2 z): along centre p half h, lateral [q0, q1], y [y0, y1]
+  B(CARVE, 0, -35.075, -2.6, 2.6, 0, 6.9, 2.825); B(CARVE, 0, -35.075, -1.8, 1.8, 6.9, 7.6, 2.825); // landing chamber: its east wall (x -32.25) frames the doorway; the flat lintel face above it is z +-1.8, y 6.3 .. 7.6
+  let i = 0;
+  for (const [a, p0, p1, q] of [[0, -37.9, -44.1, 0], [2, -1.35, 5.85, -45.1], [0, -44.2, -55.3, 4.5]]) {
+    const d = Math.sign(p1 - p0);
+    for (let p = p0; (p1 - p) * d > 0.3; i++) {
+      const l = mmin(U(1.25, 1.85), (p1 - p) * d), c = p + d * l / 2, f = -0.2 * mmin(4, i / 3 | 0), wl = U(1.22, 1.5), wr = U(1.22, 1.5), wh = f + U(2.1, 2.35), h = l / 2 + 0.3, y = f + 3.4, u = (n) => c + J(n);
+      let lo = q - wl, hi = q + wr;
+      for (const [y0, y1, k] of [[f, wh, 0], [wh, wh + 0.55, 1], [wh + 0.55, y, 1]]) B(CARVE, a, c, lo += k * U(0.2, 0.42), hi -= k * U(0.2, 0.42), y0, y1, h); // corbel steps: each side its own width
+      r() < 0.55 && B(ADD, a, u(0.3), q - wl - 0.3, q + wr + 0.3, f + U(2.5, 2.7), f + U(3, 3.15), U(0.13, 0.24)); // rib
+      for (let n = r() * 4 | 0; n--;) { const g = U(0.35, 0.95); P(CYL, ADD, 0.12, 1, T(a, u(0.6), q + J(0.6), y + 0.05 - g / 2), 0, [U(0.04, 0.11), 0, g / 2], 0.3); } // root strands hanging from the roof (lowest end 2.5 m up)
+      if (c > -52.2 && r() < 0.8) { const m = q + J(0.45); B(ADD, a, u(0.4), m - U(0.3, 0.55), m + U(0.3, 0.55), f - 0.1, f + U(-0.01, 0.1), U(0.35, 0.65)); } // floor slab: missing, sunk or raised (none on the spawn pad)
+      p += d * l;
+    }
+  }
+  L.push(...A);
+  for (let n = 0; n < 9; n++) { const h = 3.1 + 0.9 * n; P(ELL, CARVE, 1.2, 0, [-49.08 + 1.2517 * h + J(0.15), -0.8 + h, 4.1 + 0.266 * h + J(0.15)], 0, [U(1.1, 1.5) * 1.1, U(1.1, 1.4), U(1.1, 1.3)]); } // the collapse: the floor patch lands at (-49.08, -0.8, 4.1); this shaft of spheres climbs the moon ray (1.25 m east and 0.27 m north per metre up) from the vault at (-45.2, 4.9) to the grid top
+  for (const c of [[-40.6, 6.5, 6, 3.5, 3, 2.8], [-45.2, 2.5, 4.9, 3, 2.2, 2.6], [-45.3, -0.6, 4.9, 1.4, 0.6, 1.2]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering: shaft, hole rim, the fallen roof (the third is the decor cone centre)
+  return { L, Z };
+}
+// The one global primitive list (all sectors' records in carve order: hall, entry corridor; every sector's ZONE records trail, the shader loops z0..count). A sector's own list is sectorPrims(world(), sector).
+export const world = (seed = 1) => testHall(seed, 1);
 export const MAXP = 255; // the u8 prim id of the baked vertices
 // The records of G = {prims, count} whose box (ZONE: its ellipsoid's), grown by 1 m, meets sector s's box: ORDER KEPT (carves keep working), 12 f32 each, at most MAXP. 1 m covers the smooth-blend radius (k <= 0.1 m) and the field's surface-projection reach; a record that misses the box by more cannot change any sample of it. CYL / ARCH extrude along their axis; a STAIR is boxed conservatively (base - rise .. base + rise).
 export const sectorPrims = (G, { box: [l, u] }) => {
@@ -98,5 +125,5 @@ export const sectorPrims = (G, { box: [l, u] }) => {
     const r = G.prims.subarray(i * STRIDE, i * STRIDE + STRIDE), [t, , , a, , , , e, sx, sy, sz, f] = r, h = t == 1 || t == 2 ? [0, 1, 2].map((q) => q == a ? sz : sx) : [sx, t == 4 ? e * f : sy, sz];
     if (h.every((v, q) => r[4 + q] - v - 1 <= u[q] && r[4 + q] + v + 1 >= l[q])) L.push(...r);
   }
-  return { prims: new Float32Array(L), count: L.length / STRIDE };
+  return { prims: new F32(L), count: L.length / STRIDE };
 };

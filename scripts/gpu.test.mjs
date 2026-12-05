@@ -21,11 +21,11 @@ export default async (t) => {
     assert.equal(hall.prims.byteLength, old.prims.byteLength);
     assert.ok(Buffer.from(hall.prims.buffer, hall.prims.byteOffset, hall.prims.byteLength).equals(Buffer.from(old.prims.buffer, old.prims.byteOffset, old.prims.byteLength)));
   });
-  await t('gpu: hall mesh is unchanged by the core option: 138,872 v / 277,216 t / 32 cull cells, explicit full core = default', () => {
+  await t('gpu: hall mesh: 139,108 v / 277,608 t / 32 cull cells (138,872 / 277,216 before the doorway stub was opened), explicit full core = default', () => {
     const D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-    const a = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX), b = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX, 8, SECTORS[0].core || [[0, 0, 0], S1_DIMS]);
-    assert.equal(a.vcount, 138872);
-    assert.equal(a.idx.length / 3, 277216);
+    const a = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX), b = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX, 8, [[0, 0, 0], S1_DIMS]);
+    assert.equal(a.vcount, 139108);
+    assert.equal(a.idx.length / 3, 277608);
     assert.equal(a.cells.length, 32);
     assert.ok(Buffer.from(a.vbuf).equals(Buffer.from(b.vbuf)) && Buffer.from(a.idx.buffer).equals(Buffer.from(b.idx.buffer)));
   });
