@@ -197,7 +197,7 @@ export default async (t) => {
     let h = 2166136261;
     const mix = (v) => { f[0] = v; for (const w of u) h = Math.imul(h ^ w, 16777619) >>> 0; };
     for (let i = 0; i < 400; i++) { const [x, y, z] = origin.map((o, a) => o - 4 + r() * (dims[a] * vox + 8)); mix(sdf(x, y, z)); grad(x, y, z).forEach(mix); grad(x, y, z, 0.05).forEach(mix); }
-    assert.equal(h, 1156301974); // pinned with the pre-cleanup src/sdf.js (same value)
+    assert.equal(h, 3906722585); // re-pinned: the seed-1 fixture room's records changed (door-axis patch bias, wider sector filter); src/sdf.js is unchanged
   });
   await t('walk: one long frame runs at most 6 sub-steps (a slow frame cannot cascade)', () => {
     syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, 4, 4); P[4] = 0;

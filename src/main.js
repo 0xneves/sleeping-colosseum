@@ -44,7 +44,7 @@ async function main() {
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
-    const dens = gridDens(D, dims, origin, vox), op = bakeOpen(dens, origin, dims.map((d) => d * vox), OPEN_STEP); yield; mark('open');
+    const dens = gridDens(D, dims, origin, vox), op = bakeOpen(dens, origin, dims.map((d) => d * vox), OPEN_STEP, TOP); yield; mark('open');
     const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = yield* rubbleG(info, dens, DG, q.flora); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');

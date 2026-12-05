@@ -23,7 +23,7 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 4200991738], [12345, 1530706497], [0xdeadbeef, 556563724]];
+const GOLD = [[1, 3080417222], [12345, 127807436], [0xdeadbeef, 4182390628]];
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -63,7 +63,7 @@ const run = async (t) => {
           mxo = Math.max(mxo, n); mno = Math.min(mno, n); sum += n; nr++; mxs = Math.max(mxs, s.n);
           s.origin.forEach((v, a) => { const k = (v - ORG[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); });
           assert.equal(s.dims[1], NY);
-          if (i < 40) { const f = sectorPrims({ prims: c.recs, count: c.n }, { box: [s.origin.map((v) => v - 1), s.origin.map((v, a) => v + s.dims[a] * s.vox + 1)] }); assert.equal(f.prims.length, s.prims.length); assert.ok(f.prims.every((v, q) => Object.is(v, s.prims[q]))); }
+          if (i < 40) { const f = sectorPrims({ prims: c.recs, count: c.n }, { box: [s.origin.map((v) => v - 1.6), s.origin.map((v, a) => v + s.dims[a] * s.vox + 1.6)] }); assert.equal(f.prims.length, s.prims.length); assert.ok(f.prims.every((v, q) => Object.is(v, s.prims[q]))); }
         }
       }
     });
@@ -171,13 +171,19 @@ const run = async (t) => {
         }
       }
     });
-    for (let i = 0; i < 20; i++) { // END court: the canopy slot blade lands on the ring: >= 4 of the 8 ring sigils are directly lit (moon ray through the assembled density), and so is the rest of the dais in the shadow (< 8)
-      const m = mz(i), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), lr = c.info[m.end].sigil.ring.filter((r) => litRay(d, [r[0], r[1], r[2]])).length;
-      assert.ok(lr >= 4 && lr < 8, `seed ${i} END ring: ${lr} of 8 sigils lit`);
+    for (let i = 0; i < 20; i++) { // END court (roofless): the floor at the ring centre and the tops of >= 5 of the 8 standing stones are directly lit (moon ray through the assembled density), and not every ring sigil is (the faces away from the moon stay dark)
+      const m = mz(i), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), f = c.info[m.end], tops = f.sigil.ring.filter((r, k) => {
+        const n = [Math.round(Math.cos((k + (k & 1 ? 3 : 4)) * Math.PI / 4)), Math.round(Math.sin((k + (k & 1 ? 3 : 4)) * Math.PI / 4))], x = r[0] - 0.25 * n[0], z = r[2] - 0.25 * n[1];
+        let y = f.fy + 3; while (y > f.fy && d(x, y, z) < 0) y -= 0.02;
+        return y > f.fy + 0.5 && litRay(d, [x, y + 0.02, z]); // y + .02 on the stone, litRay lifts it .05
+      }).length;
+      assert.ok(litRay(d, f.lit), `seed ${i} END ring centre is lit`);
+      assert.ok(tops >= 5, `seed ${i} END: tops of ${tops} of 8 stones lit`);
     }
     // negative control: drop the room's light-well records from the global list: every non-court room goes dark
     const m = mz(3), c = roomsOf(m);
     for (const o of m.rooms) {
+      if (o.end) continue; // the roofless END court is lit by open sky, not by its well
       const f = c.info[o.id], own = c.own[o.id], key = new Set();
       for (let q = own.length / 12 - f.nl; q < own.length / 12; q++) key.add(own.subarray(q * 12, q * 12 + 12).join());
       const keep = [];
@@ -237,11 +243,12 @@ const run = async (t) => {
         nodes += [...B.N.values()].filter((v) => v !== null).length;
         for (const o of m.rooms) { const f = c.info[o.id]; assert.ok(reached(B, (f.cell[0] + f.cell[2]) / 2, (f.cell[1] + f.cell[3]) / 2, 3), 'room ' + o.id); nr++; }
         for (const o of m.rooms) for (const dr of c.info[o.id].doors) assert.ok(reached(B, dr.p[0], dr.p[2]), `seed ${i} door ${o.id}-${dr.to} not walked`);
-        for (const r of c.info[m.end].sigil.ring) assert.ok(reached(B, r[0], r[2]), `seed ${i} END ring ${r}`);
+        for (const r of c.info[m.end].sigil.ring) assert.ok(reached(B, r[0], r[2], 1), `seed ${i} END ring ${r}`);
+        assert.ok(reached(B, c.info[m.end].lit[0], c.info[m.end].lit[2]), `seed ${i} END ring centre`);
         if (i < 4) { // seal the END door (a rock slab in the doorway): the END and its ring become unreachable
           const dr = c.info[m.end].doors[0], hw = dr.side & 1 ? [0.6, 2.6] : [2.6, 0.6], sealed = (x, y, z) => Math.abs(x - dr.p[0]) < hw[0] && Math.abs(z - dr.p[2]) < hw[1] && y > dr.p[1] - 0.5 && y < 4;
           const S = bfs(m, mkDens(m, sealed));
-          assert.ok(!c.info[m.end].sigil.ring.some((r) => reached(S, r[0], r[2])), 'sealed END still reachable');
+          assert.ok(!c.info[m.end].sigil.ring.some((r) => reached(S, r[0], r[2], 1)), 'sealed END still reachable');
           assert.ok(reached(S, c.info[m.spawn].spawn.pos[0], c.info[m.spawn].spawn.pos[2]));
         }
       }
@@ -318,7 +325,7 @@ const run = async (t) => {
         const hd = Math.hypot(v.target[0] - x, v.target[2] - z);
         assert.ok(Math.abs(Math.atan2(v.target[2] - z, v.target[0] - x) - v.yaw) < 1e-9 && Math.abs(Math.atan2(v.target[1] - y, hd) - v.pitch) < 1e-9, `${seed} ${n}: it looks at its target`);
         if (['straight', 'bend', 'tee', 'chamber'].includes(n)) assert.ok(Math.hypot(v.target[0] - f.lit[0], v.target[2] - f.lit[2]) < 3 && v.target[1] >= f.fy && v.target[1] < f.fy + 2.4, `${seed} ${n}: target is the patch and its beam`);
-        else if (n == 'end') assert.ok(Math.hypot(v.target[0] - f.sigil.ring[0][0] + 3, v.target[2] - f.sigil.ring[0][2]) < 1e-6, `${seed} ${n}: target is the ring centre`);
+        else if (n == 'end') assert.ok(Math.hypot(v.target[0] - f.lit[0], v.target[2] - f.lit[2]) < 1e-6, `${seed} ${n}: target is the ring centre`);
         else assert.ok(f.doors.some((D) => Math.abs(Math.hypot(v.target[0] - D.p[0], v.target[2] - D.p[2]) - 6) < 0.05), `${seed} ${n}: target lies 6 m beyond a doorway of its room`);
         seen.add(n.startsWith('door') ? v.position.join() : n);
       }

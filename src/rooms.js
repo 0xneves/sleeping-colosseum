@@ -8,7 +8,7 @@
 //   roomSector(maze, id) -> { origin:[x,y,z], dims:[nx,ny,nz], vox:.25, prims: Float32Array, n, own }: the room as a mini-sector. Box = room cells
 //                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 74x30x74 (END);
 //                           origin = ORG + k*VOX per axis, so every lattice sample of two overlapping sectors is the same sample; box =
-//                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2 m touches the box, in the GLOBAL
+//                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2.6 m touches the box (raw rock distances up to there agree between sectors), in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
 //                           own = how many of them are the room's own (all of them).
 //   roomInfo(maze, id)   -> descriptor { id, arch, hash (uint32 of the own records), fy (floor y: 0 or .25), ch (ceiling y 3.25/3.5), ce (ceiling: 0 flat,
@@ -34,7 +34,7 @@ import { CELL, DX, DZ } from './gen.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
-  HW = [0, 1.2, 2], DT = [0, 2.75, 3], AW = [0, 1.8, 2.5], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [3 * Math.cos(i * Math.PI / 4), 3 * Math.sin(i * Math.PI / 4)]), // END sigil ring: 8 at radius 3 (the stone shader rebuilds it from ring[0])
+  HW = [0, 1.2, 2], DT = [0, 2.75, 3], AW = [0, 1.8, 2.5], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const t = i * Math.PI / 4, o = i & 1, a = (i + (o ? 3 : 4)) * Math.PI / 4, n = [Math.round(Math.cos(a)), Math.round(Math.sin(a))], c = o ? [2.3 * Math.sign(Math.cos(t)), 2.3 * Math.sign(Math.sin(t))] : [3.2 * Math.round(Math.cos(t)), 3.2 * Math.round(Math.sin(t))]; return { c, n, p: [c[0] + 0.25 * n[0], c[1] + 0.25 * n[1]] }; }), // END ring of 8 standing slabs round the ring centre: slab centre, unit normal of its face toward the centre (a pinwheel on the diagonals), glyph point on that face (the stone shader rebuilds the same table from ring[0])
   PD = [[[0.75, 2.5], [0.75, 2.25], [0.75, 2]], [[1.25, 1.5], [1, 1.75], [0.75, 2]]], // light patch sizes: a slit blade, a wide pool
   rec = (t, op, k, a, c, g, s, g2 = 0) => [t, op, k, a, ...c, g, ...s, g2],
   bx = (L, op, x0, x1, y0, y1, z0, z1, g = 0.05, k = 0.1) => L.push(rec(0, op, k, 0, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], g, [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2])),
@@ -44,7 +44,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   cy = (L, ax, c, rad, hl) => L.push(rec(1, 0, 0.1, ax, c, 0, [rad, 0, hl], 0.1)),
   hit = (a, b) => a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2],
   dp = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL],
-  lookOf = (o, a) => { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: r(4), ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: 2.25 + r(4) * 0.25, hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
+  lookOf = (o, a) => { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 2][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: 2.25 + r(4) * 0.25, hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
@@ -85,7 +85,8 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   // moonlit patch: a rectangle on walkable floor whose light well (a staircase of carves along the moon ray) stays inside the cell
   // (+ .75 m of rock) below y 3.8; above that it may cross into a neighbour's rock, which is solid there (ceilings <= 3.5, lintels <= 3.7)
   const Y = o.end ? [fy + 0.25, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
-  let lit = o.end ? [cx - 2.3, cz - 3.3, cx + 0.2, cz + 3.3] : 0; // END: a slot blade (2.5 x 6.6 m) on the ring; the rest of the court lies in the shadow of the canopy below
+  const rc = [cx - 2.2, cz]; // END: the ring centre lies where the real moon reaches the open floor (the east wall's shadow ends near cx)
+  let lit = o.end ? [rc[0] - 0.7, rc[1] - 0.7, rc[0] + 0.7, rc[1] + 0.7] : 0; // END: a small patch at the ring centre; the roofless court is lit by open sky west of cx, the well only adds a slot beyond
   if (!o.end) for (const [wx, wz] of PD[k.lk && 1]) {
     const cand = [];
     for (let x0 = X; x0 < E; x0 += 0.25) for (let z0 = Z; z0 < S; z0 += 0.25) {
@@ -97,26 +98,29 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       if (c.slice(0, 3).some((b) => b[1] > E + (hasD(1) ? 0 : 0.75) || b[5] > S + (hasD(2) ? 0 : 0.75))) continue;
       cand.push([x0, z0, x1, z1]);
     }
-    if (cand.length) { lit = cand[r(cand.length)]; break; }
+    const pool = cand.filter(([x0, z0, x1, z1]) => o.doors.some((d) => { const [ex, ez] = dp(d), mx_ = (x0 + x1) / 2 - ex, mz_ = (z0 + z1) / 2 - ez, u = -mx_ * DX[d.side] - mz_ * DZ[d.side], v = mx_ * DZ[d.side] - mz_ * DX[d.side]; return u > 2.6 && u < 10 && Math.abs(v) > 0.9 && Math.abs(v) < 1.6; })); // prefer a patch beside a doorway's axis (seen through the door from the next room, rubble keeps the lane)
+    if (cand.length) { lit = (pool.length ? pool : cand)[r(pool.length || cand.length)]; break; }
   }
   if (!lit) throw Error('no light patch, room ' + o.id);
   const [lx0, lz0, lx1, lz1] = lit, lcx = (lx0 + lx1) / 2, lcz = (lz0 + lz1) / 2, ZN = [lx0 - 0.8, lx1 + 1.5, lz0 - 0.8, lz1 + 0.8], rb = [], an = [];
   const mound = (x, z, a, b) => { if (!hit([x - a, x + a, z - a, z + a], ZN)) { el(B, 0, [x, fy + 0.05, z], [a, b, a], 0.2); rb.push([x, fy, z, a]); } };
   const c = chain(lx0, lx1, lz0, lz1), top = k.lk == 2 && !o.end ? 4.4 : c.at(-1)[3];
-  c.slice(0, -1).forEach((b) => bx(C, 1, b[0], b[1], b[2], b[3], b[4], b[5], 0.1, 0.1));
-  bx(C, 1, c.at(-1)[0], c.at(-1)[1], c.at(-1)[2], top, c.at(-1)[4], c.at(-1)[5], 0.1, 0.1);
+  if (!o.end) { // the roofless END court needs no well (a staircase of carves would cut the standing stones)
+    c.slice(0, -1).forEach((b) => bx(C, 1, b[0], b[1], b[2], b[3], b[4], b[5], 0.1, 0.1));
+    bx(C, 1, c.at(-1)[0], c.at(-1)[1], c.at(-1)[2], top, c.at(-1)[4], c.at(-1)[5], 0.1, 0.1);
+  }
   if (!o.end) {
     const mx_ = lcx + MX * (4.5 - fy), mz_ = lcz + MZ * (4.5 - fy);
     if (k.lk == 1) el(C, 1, [mx_, 4.6, mz_], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]);
     if (k.lk == 2) C.push(rec(1, 1, 0.05, 1, [lcx + MX * (4.475 - fy), 4.7, lcz + MZ * (4.475 - fy)], 0, [1.1, 0, 0.5], 0));
     // walls: niches in closed sides, pilasters in the corners, a column, rubble, a collapse
     const w0 = hub ? 0 : AW[d0.type], cl = hub ? 1.25 : 3;
-    for (let s = 0; s < 4; s++) if (!hasD(s) && r(3)) {
+    for (let s = 0; s < 4; s++) if (!hasD(s) && r(5)) {
       const h = hub ? (s & 1 ? hw : hd) : w0, off = (r(cl * 4 + 1) - cl * 2) * 0.5, dep = hub ? 3 - h : 0.5, q = rp(cx, cz, s, h - 0.25, h + dep, off - 0.5, off + 0.5);
       bx(A, 1, q[0], q[1], fy + 0.25, fy + 1.9, q[2], q[3]);
     }
     if (hub) {
-      const x0 = cx - hw, x1 = cx + hw, z0 = cz - hd, z1 = cz + hd, m = r(16);
+      const x0 = cx - hw, x1 = cx + hw, z0 = cz - hd, z1 = cz + hd, m = r(16) | r(16);
       [[x0, z0, 1, 1], [x1, z0, -1, 1], [x0, z1, 1, -1], [x1, z1, -1, -1]].forEach(([x, z, u, v], i) => {
         if (m >> i & 1 && !hit([mn(x, x + u / 2), mx(x, x + u / 2), mn(z, z + v / 2), mx(z, z + v / 2)], ZN)) bx(B, 0, mn(x, x + u / 2), mx(x, x + u / 2), fy - 0.2, fy + 2 + 0.25 * r(6), mn(z, z + v / 2), mx(z, z + v / 2), 0.04);
       });
@@ -136,17 +140,22 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       mound(hx + (hub ? 0.5 : 0), hz + (hub ? 0.5 : 0), 0.9, 0.5);
     }
   } else {
-    // END court: a dais, a broken rim of columns, a fallen column, heaps; a ring of 8 sigils on the dais
-    cy(B, 1, [cx, fy + 0.125, cz], 4, 0.125); // top at fy + .25 = one voxel: a .2 m step tore the dais top into black shard holes
-    bx(B, 0, cx + 2.2, E + 1, 4.4, 5.8, Z + 1, S - 1, 0.1, 0.1); // canopy: a heavy ledge from the moon-side wall over the court; the only moonlight reaching the floor is the slot (and a strip against the far wall)
+    // END court: an open moonlit court. A low paved dais, a ring of 8 standing slabs (1.2-2 m, each different: east ones <= 1.6 m so the moon reaches the ring centre; one slipped, one broken with its chunk beside it), a broken rim of columns on the shadow side, a fallen column, heaps
+    cy(B, 1, [rc[0], fy + 0.125, rc[1]], 3.9, 0.125); // top at fy + .25 = one voxel: a .2 m step tore the dais top into black shard holes
     const [ex, ez] = dp(d0);
+    SX.forEach(({ c, n }, i) => {
+      const h = 1.2 + 0.1 * r(9), w = 0.55 + 0.05 * r(5), x = rc[0] + c[0], z = rc[1] + c[1], tx = n[0] ? [0.25, w] : [w, 0.25], top = i == 6 ? 0.9 : i < 2 || i > 6 ? mn(h, 1.6) : h, st = (y0, y1, dx = 0, dz = 0) => bx(B, 0, x + dx - tx[0], x + dx + tx[0], y0, y1, z + dz - tx[1], z + dz + tx[1], 0.08, 0.1);
+      if (i == 3) { st(fy - 0.2, fy + top / 2); st(fy + top / 2 - 0.05, fy + top, 0.18 * n[1], 0.18 * n[0]); } // slipped: the upper half shifted sideways along the face
+      else st(fy - 0.2, fy + top);
+      if (i == 6) bx(B, 0, x + 0.85 * n[0] - (n[0] ? 0.3 : 0.55), x + 0.85 * n[0] + (n[0] ? 0.3 : 0.55), fy - 0.1, fy + 0.35, z + 0.85 * n[1] - (n[0] ? 0.55 : 0.3), z + 0.85 * n[1] + (n[0] ? 0.55 : 0.3), 0.08, 0.1); // the broken top, fallen forward
+    });
     for (let i = 0; i < 8; i++) {
       const u = i < 4 ? [[-5, -5], [5, -5], [-5, 5], [5, 5]][i] : [[0, -5.25], [0, 5.25], [-5.25, 0], [5.25, 0]][i - 4], x = cx + u[0], z = cz + u[1];
-      if (r(3) && Math.hypot(x - ex, z - ez) > 3.5 && !hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], ZN)) { const tp = r(2) ? 3.4 : fy + 1.2 + 0.4 * r(6); cy(B, 1, [x, (fy - 0.2 + tp) / 2, z], 0.5, (tp - fy + 0.2) / 2); }
+      if (r(3) && Math.hypot(x - ex, z - ez) > 3.5 && Math.hypot(x - rc[0], z - rc[1]) > 4.9 && !hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], ZN)) { const tp = r(2) ? 3.4 : fy + 1.2 + 0.4 * r(6); cy(B, 1, [x, (fy - 0.2 + tp) / 2, z], 0.5, (tp - fy + 0.2) / 2); }
     }
     const fx = cx + (r(2) * 2 - 1) * 4.6, fz = cz + (r(2) * 2 - 1) * 4.6;
-    if (Math.hypot(fx - ex, fz - ez) > 4 && !hit([fx - 1.3, fx + 1.3, fz - 1.3, fz + 1.3], ZN)) cy(B, r(2) * 2, [fx, fy + 0.45, fz], 0.45, 1.2);
-    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && !hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
+    if (Math.hypot(fx - ex, fz - ez) > 4 && Math.hypot(fx - rc[0], fz - rc[1]) > 4.2 && !hit([fx - 1.3, fx + 1.3, fz - 1.3, fz + 1.3], ZN)) cy(B, r(2) * 2, [fx, fy + 0.45, fz], 0.45, 1.2);
+    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
   }
   const all = L.flat(), own = new F(all.flat()), u32 = new Uint32Array(own.buffer);
   let hs = 2166136261;
@@ -158,9 +167,9 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
-    sigil: o.end ? { pos: [cx + 3, fy + 0.25, cz], n: [0, 1, 0], seed: sg, ring: SX.map(([a, b], i) => [cx + a, fy + 0.25, cz + b, sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
+    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 0.85, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.45 : 0.85), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
     rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
-    flies: o.end ? [[cx, fy + 1.6, cz - 3], [cx + 3, fy + 1.4, cz + 2], [cx - 2, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
+    flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
   if (o.spawn) info.spawn = { pos: [cx, fy, cz], yaw: YAW[d0.side] };
   return { L: L.map((p) => new F(p.flat())), own, info };
@@ -192,7 +201,7 @@ export const roomSector = (m, id) => {
     box = [origin, origin.map((v, a) => v + dims[a] * VOX)], L = [];
   for (let i = 0; i < c.n; i++) {
     const r = c.recs.subarray(i * 12, i * 12 + 12), t = r[0] == 1;
-    if ([0, 1, 2].every((q) => { const v = t ? r[8 + (q == r[3] ? 2 : 0)] : r[8 + q]; return r[4 + q] - v - 2 <= box[1][q] && r[4 + q] + v + 2 >= box[0][q]; })) L.push(...r);
+    if ([0, 1, 2].every((q) => { const v = t ? r[8 + (q == r[3] ? 2 : 0)] : r[8 + q]; return r[4 + q] - v - 2.6 <= box[1][q] && r[4 + q] + v + 2.6 >= box[0][q]; })) L.push(...r);
   }
   const prims = new F(L);
   return c.sec[id] = { origin, dims, vox: VOX, prims, n: prims.length / 12, own: c.own[id].length / 12 };

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { MOON, EL, lightMatrix, occ, bakeOpen, bakeGlow } from '../src/light.js';
 import { fix } from './fixture.mjs';
+import { gen } from '../src/gen.js';
+import { roomSector, roomInfo, TOP } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
 
 export default async (t) => {
   const { s } = fix(); // a room of seed 1 (the frustum test)
@@ -38,5 +41,18 @@ export default async (t) => {
     const o = [-1.25, 0.25, -1.25], sz = [10, 2, 3], c = bakeGlow(bakeOpen(open, o, sz, 0.5), open, o, sz, 0.5, [[-3.2 + 6.4, 0.05, 0.25, 0, 1, 0, 0, 0.5]]), at = (x) => c[4 * (Math.floor((x - o[0]) / 0.5) + 20 * (1 + 6 * 2)) + 2];
     assert.ok(at(3.25) > 40 && at(3.25) > at(8.2) + 30, `glow ${at(3.25)} vs ${at(8.2)}`);
     assert.ok(c.every((v, i) => i % 4 != 3 || v == 0), 'violet channel untouched');
+  });
+  await t('light: sky ambient bake: under a roof opening the zenith openness is non-zero, in a far corner ~0 (samples above the rock top are air; the sector box reads rock beyond itself)', () => {
+    const m = gen(1), id = m.rooms.find((o) => !o.end && roomInfo(m, o.id).ce == 3).id, f = roomInfo(m, id), sc = roomSector(m, id), [nx, ny, nz] = sc.dims;
+    const hi = sc.origin.map((v, a) => v + sc.dims[a] * sc.vox), dens = (x, y, z) => x < sc.origin[0] || y < sc.origin[1] || z < sc.origin[2] || x > hi[0] || y > hi[1] || z > hi[2] ? 1 : evalDensityCPU(sc.prims, sc.n, x, y, z);
+    const size = [nx, ny, nz].map((d) => d * sc.vox), o = bakeOpen(dens, sc.origin, size, 0.5, TOP), old = bakeOpen(dens, sc.origin, size, 0.5), n = size.map((v) => Math.round(v / 0.5));
+    const at = (O, x, y, z) => O[4 * (Math.floor((x - sc.origin[0]) / 0.5) + n[0] * (Math.floor((y - sc.origin[1]) / 0.5) + n[1] * Math.floor((z - sc.origin[2]) / 0.5)))];
+    let under = 0, oldMax = 0, ux = 0, uz = 0; // the vertical opening of a ceiling collapse (the light wells are slanted: nothing is straight above their patches)
+    for (let x = f.cell[0]; x < f.cell[2]; x += 0.5) for (let z = f.cell[1]; z < f.cell[3]; z += 0.5) for (let y = f.fy + 1; y <= f.ch - 0.25; y += 0.5) { const v = at(o, x, y, z); if (v > under) (under = v, ux = x, uz = z); oldMax = Math.max(oldMax, at(old, x, y, z)); }
+    let far = 255, fd = 0;
+    for (let x = f.cell[0]; x < f.cell[2]; x += 0.5) for (let z = f.cell[1]; z < f.cell[3]; z += 0.5) { const q = at(o, x, f.fy + 1, z), d = Math.hypot(x - ux, z - uz); if (d > 5 && at(old, x, f.fy + 1, z) == 0 && dens(x, f.fy + 1, z) < 0) { far = Math.min(far, q); fd++; } }
+    assert.ok(under > 60, `zenith under the opening ${under} (unfixed ${oldMax})`);
+    assert.ok(fd > 0 && far < 8, `zenith far from the opening ${far} (${fd} cells)`);
+    assert.ok(under > oldMax, `fixed ${under} vs unfixed ${oldMax}`);
   });
 };

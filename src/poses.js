@@ -37,6 +37,6 @@ export const views = (m, dens) => {
   let ep;
   for (const k of [3, 4, 5, 2]) { const D = EN.doors[0], [ox, oz] = OUT[D.side], p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k]; if (!ep && clear(p, rc)) ep = p; }
   const D0 = EN.doors[0], [qx, qz] = OUT[D0.side];
-  V.end = look('end', m.end, ep || [D0.p[0] - qx * 3, D0.p[1] + E, D0.p[2] - qz * 3], [rc[0], rc[1] - 1.1, rc[2]], 0.9); // aims below the ring centre: floor, ring and blade fill the frame, little sky
+  V.end = look('end', m.end, ep || [D0.p[0] - qx * 3, D0.p[1] + E, D0.p[2] - qz * 3], [rc[0], rc[1] - 0.4, rc[2]], 0.9); // aims at the stones' mid height: ring, raking light and floor fill the frame, little sky
   return V;
 };

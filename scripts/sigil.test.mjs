@@ -1,4 +1,4 @@
-// Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 at radius 3 around the court centre). No colour of its own: carved relief faintly lit where the moon grazes.
+// Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 standing slabs around the ring centre). No colour of its own: carved relief faintly lit where the moon grazes.
 import assert from 'node:assert/strict';
 import { gen } from '../src/gen.js';
 import { roomsOf, roomSector, placeSigil } from '../src/rooms.js';
@@ -19,7 +19,7 @@ export default async (t) => {
     for (let i = 0; i < 10; i++) {
       const m = gen(seedOf(i)), d = mkDens(m);
       for (const f of roomsOf(m).info) {
-        if (f.sigil.ring) { const g = placeSigil(f, d); assert.equal(g.ring.length, 8); g.ring.forEach(([x, y, z, s], k) => { assert.ok(Math.abs(Math.hypot(x - (g.pos[0] - 3), z - g.pos[2]) - 3) < 1e-9); assert.equal(s, g.seed % 65521 + k); assert.ok(d(x, y + 0.1, z) < 0 && d(x, y - 0.1, z) > 0, 'ring on the dais'); }); continue; }
+        if (f.sigil.ring) { const g = placeSigil(f, d); assert.equal(g.ring.length, 8); g.ring.forEach(([x, y, z, s], k) => { const a = (k + (k & 1 ? 3 : 4)) * Math.PI / 4, nx = Math.round(Math.cos(a)), nz = Math.round(Math.sin(a)); assert.equal(s, g.seed % 65521 + k); assert.ok(d(x + nx * 0.1, y, z + nz * 0.1) < 0 && d(x - nx * 0.1, y, z - nz * 0.1) > 0, `ring glyph ${k} on a stone face (air toward the centre, rock behind)`); assert.ok(Math.hypot(x - f.lit[0], z - f.lit[2]) > 2 && Math.hypot(x - f.lit[0], z - f.lit[2]) < 3.5); }); continue; }
         const sec = roomSector(m, f.id), [nx, ny] = sec.dims, C = new Map(), o = sec.origin, v = sec.vox;
         const D = new Proxy({}, { get: (_, k) => { if (!C.has(k)) { const q = +k; C.set(k, evalDensityCPU(sec.prims, sec.n, o[0] + (q % nx) * v, o[1] + (Math.floor(q / nx) % ny) * v, o[2] + Math.floor(q / nx / ny) * v)); } return C.get(k); } }); // the lattice samples the page reads back from the GPU, computed on demand
         const g = placeSigil(f, gridDens(D, sec.dims, o, v));
