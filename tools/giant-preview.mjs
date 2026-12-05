@@ -15,7 +15,7 @@ import { MOON } from '../src/light.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), OUT = resolve(ROOT, 'shots/preview'), E = 45 / 35, NV = 11;
 // timeline of the four states / the rise / one gait cycle (walker fixed at WK). Keep in step with the report.
-export const TL = { dormant: 0, rise: 9, stand: 18, stride: 30, rise0: 0.5, rise1: 15.5, gait0: 30, gaitLen: 7.6 };
+export const TL = { dormant: 0, rise: 8, stand: 17.2, stride: 31.2, rise0: 0.5, rise1: 15.5, gait0: 26.5, gaitLen: 7.6 };
 const WK = [86.5, 5.8, -6.3], MOUTH = [84.4, -6.3], FOV = { far: 0.55, mid: 0.8, near: 0.9 };
 const args = process.argv.slice(2), flag = (k, d) => { const i = args.indexOf('--' + k); return i < 0 ? d : args[i + 1]; };
 const cmd = args[0];
@@ -53,7 +53,7 @@ function poseMesh() {
 
 // ---- static scene triangles: floor ellipse, tier ring (stepped, from arenaGround), walker marker. Per vertex: x y z nx ny nz ao tint kind (kind 1 stone, 2 floor, 3 ring, 4 marker)
 function quad(T, a, b, c, d, n, kind, tint) { for (const t of [[a, b, c], [a, c, d]]) for (const p of t) T.push(p[0], p[1], p[2], n[0], n[1], n[2], 1, tint, kind); }
-function staticScene(wk) {
+function staticScene(wk, cam) {
   const T = [], P = (r, th, y) => [108 + r * Math.cos(th), y, r * Math.sin(th) / E];
   const NA = 96, y0 = 5.8;
   for (let a = 0; a < NA; a++) { const t0 = a / NA * 2 * Math.PI, t1 = (a + 1) / NA * 2 * Math.PI; // floor: concentric cells so the shadow / light vary per fragment
@@ -66,7 +66,7 @@ function staticScene(wk) {
   }
   const bx = (cx, cz, hw, y0b, y1b) => { const f = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0]]; const c = (sx, sy, sz) => [cx + sx * hw, sy > 0 ? y1b : y0b, cz + sz * hw];
     quad(T, c(-1, 0, 1), c(1, 0, 1), c(1, 1, 1), c(-1, 1, 1), f[0], 4, 1); quad(T, c(1, 0, -1), c(-1, 0, -1), c(-1, 1, -1), c(1, 1, -1), f[1], 4, 1); quad(T, c(1, 0, 1), c(1, 0, -1), c(1, 1, -1), c(1, 1, 1), f[2], 4, 1); quad(T, c(-1, 0, -1), c(-1, 0, 1), c(-1, 1, 1), c(-1, 1, -1), f[3], 4, 1); quad(T, c(-1, 1, 1), c(1, 1, 1), c(1, 1, -1), c(-1, 1, -1), f[4], 4, 1); };
-  bx(wk[0], wk[2], 0.3, wk[1], wk[1] + 1.7);
+  if (Math.hypot(wk[0] - cam.p[0], wk[2] - cam.p[2]) > 3) bx(wk[0], wk[2], 0.3, wk[1], wk[1] + 1.7); // not when it would fill the lens
   return new Float32Array(T);
 }
 
@@ -113,7 +113,7 @@ function lit(sm, x, y, z) {
 const SKY = (x, y, W, H) => { const t = y / H; return [0.012 + 0.02 * t, 0.02 + 0.03 * t, 0.05 + 0.07 * t]; };
 export function renderFrame(T, cam, wk, W, H, SS = 2) {
   G.seek(T, wk[0], wk[1], wk[2]); poseMesh();
-  const sm = shadowMap(), st = staticScene(wk), w = W * SS, h = H * SS, R = makeRaster(w, h);
+  const sm = shadowMap(), st = staticScene(wk, cam), w = W * SS, h = H * SS, R = makeRaster(w, h);
   const { p, yaw, pitch, fov } = cam, cp = Math.cos(pitch), f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)], rl = Math.hypot(f[2], f[0]), r = [-f[2] / rl, 0, f[0] / rl], up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]], tn = 1 / Math.tan(fov);
   R.clear((x, y) => SKY(x, y, w, h));
   const sc = (x, y, z) => { const dx = x - p[0], dy = y - p[1], dz = z - p[2], dp = dx * f[0] + dy * f[1] + dz * f[2]; if (dp < 0.1) return null; const rx = dx * r[0] + dy * r[1] + dz * r[2], ry = dx * up[0] + dy * up[1] + dz * up[2]; return [w / 2 + rx / dp * tn * h / 2, h / 2 - ry / dp * tn * h / 2, dp, 1 / dp]; };
@@ -158,8 +158,9 @@ function camera(name, T, wk) {
   const g = gstate(T, wk), tgt = [g.cx, Math.max(g.cy, g.top * 0.55), g.cz];
   if (name == 'west') return aim([66.4, 12.4, 5.7], tgt, FOV.far); // west top tier
   if (name == 'mouth') return aim([84.4, 7.5, -6.3], tgt, FOV.mid); // arena mouth
-  if (name == '3q') return aim([84, 9, 17], [112, 11, -1], 0.75); // gait strip: fixed three-quarter view (does not follow the giant)
-  if (name == 'riseq') return aim([84, 9, -15], [115, 10, 3], 0.75); // rise strip: fixed three-quarter view from the other side
+  if (name == '3q' || name == 'riseq') { // strips: ONE fixed three-quarter camera per strip (it does not follow the giant): from the walker's side, 24 m in front of the giant's position at the strip's start / middle
+    const f = gstate(name == '3q' ? TL.gait0 + TL.gaitLen / 2 : 12, wk), z = name == '3q' ? 13 : -13; return aim([f.cx - 24, 8.5, f.cz + z], [f.cx, 11, f.cz], 0.75);
+  }
   // floor: 10 m horizontal from the nearest mass, eye 1.7 m, looking up at the figure
   let q = MOUTH; for (let k = 0; k <= 200; k++) { const x = MOUTH[0] + (g.cx - MOUTH[0]) * k / 200, z = MOUTH[1] + (g.cz - MOUTH[1]) * k / 200; q = [x, z]; if (G.near(x, z) <= 10) break; }
   return aim([q[0], G.arenaGround(q[0], q[1]) + 1.7, q[1]], [g.cx, Math.max(g.cy, g.top * 0.8), g.cz], FOV.near);
