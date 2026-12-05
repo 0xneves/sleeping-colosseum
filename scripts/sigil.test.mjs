@@ -1,4 +1,4 @@
-// Threshold sigil: the placement list in the stone shader (WGSL `SG`: per placement vec4(position, size) + vec4(facing, seed)), its byte cost, and the two E poses that frame it.
+// Threshold sigil: the placement list in the stone shader (WGSL `SGP`: per placement vec4(position, size) + vec4(facing, seed)), its byte cost, and the two E poses that frame it.
 import assert from 'node:assert/strict';
 import { world, sectorPrims } from '../src/layout.js';
 import { evalDensityCPU } from '../src/field.js';
@@ -7,7 +7,7 @@ import { SOLID_WGSL } from '../src/shaders.js';
 import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
-const SG = W.match(/const SG=array<vec4<f32>,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
+const SG = W.match(/const SGP=array<vec4<f32>,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
 const nums = SG && [...SG[2].matchAll(/vec4\(([^)]*)\)/g)].map((m) => m[1].split(',').map(Number));
 const places = nums && Array.from({ length: nums.length / 2 }, (_, i) => ({ pos: nums[2 * i].slice(0, 3), size: nums[2 * i][3], face: nums[2 * i + 1].slice(0, 3), seed: nums[2 * i + 1][3] }));
 
@@ -29,6 +29,15 @@ export default async (t) => {
     assert.ok(parts.every(Boolean), 'sigil pieces missing');
     const n = parts.join('').length + fn.length; console.log(`     sigil WGSL: ${n} B minified`);
     assert.ok(n <= 1050, 'sigil WGSL ' + n);
+  });
+  await t('sigil: every module-scope name and every function of the stone WGSL is declared once (a clash kills the whole page at pipeline creation)', () => {
+    for (const [nm, w] of [['solid', W]]) {
+      let depth = 0, top = ''; // module scope only: text at brace depth 0 (function bodies, struct bodies dropped)
+      for (const ch of w) { if (ch === '{') depth++; if (!depth) top += ch; if (ch === '}' && !--depth) top += ';'; }
+      const names = [...top.matchAll(/(?:^|[;}\s])(?:fn|const|struct|var(?:<[^>]*>)?)\s+(\w+)/g)].map((m) => m[1]);
+      const dup = names.filter((n, i) => names.indexOf(n) !== i);
+      assert.deepEqual(dup, [], nm + ' redeclares ' + dup);
+    }
   });
   await t('sigil: a different seed gives a different glyph (every seed-driven hash term is keyed by the seed)', () => {
     const body = W.match(/fn sgl\([^]*?return d;\}/)[0];
