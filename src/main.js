@@ -3,13 +3,13 @@ import { getTier, setTier, getFlag, setFlag, TIERS, Q, SECTORS, mabs, mhypot, mm
 import { world, sectorPrims } from './layout.js';
 import { fieldPipes, computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
-import { getPose, POSES } from './poses.js';
+import { getPose, POSES, TITLE_POSE } from './poses.js';
 import { makeDecor, gridDens } from './decor.js';
 import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collide } from './sdf.js';
-import { next, initUI, fpsTick } from './ui.js';
+import { next, menuKey, initUI, fpsTick } from './ui.js';
 import { P, step, spawn, lp, bobT, bob } from './player.js';
 
 /* global DEV */
@@ -69,37 +69,35 @@ async function main() {
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
-  const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; look(o.yaw, o.pitch); };
+  const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; cam.yaw = o.yaw; cam.pitch = o.pitch; look(o.yaw, o.pitch); };
   if (dbgc) {
     place(getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  } else look(spawn[3], 0);
-  const clr = () => (keys = {});
-  // The single user-gesture entry (enter / resume): AUDIO HOOK, unlock or create the AudioContext here. A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
+  } else { place(TITLE_POSE); look(spawn[3], 0); } // start screen: the title pose, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
+  // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
-  // view bob / fps toggles do not reload: the action stores the flag and returns the new label.
-  const o = $('o'), fe = $('f'), fs = [0, 0], lab = ['off', 'on'], flip = (n) => () => (setFlag(n, (F[n] = +!F[n])), fe.hidden = !F.f, (fs[0] = 0), (fs[1] = performance.now()), lab[F[n]]);
+  // view bob / fps are two-segment controls (Off | On): the action stores the flag; nothing changes width.
+  const o = $('o'), fe = $('f'), fs = [0, 0], tog = (n, l) => [l, ['Off', 'On'], F[n], (v) => (setFlag(n, (F[n] = v)), (fe.hidden = !F.f), (fs[0] = 0), (fs[1] = performance.now()))];
   fe.hidden = !F.f;
   const ui = initUI(o, lock, [
-    ['wasd move · mouse look · shift sprint · space jump · f fps · esc pause', []],
-    ['quality', TIERS.map((t) => [t, () => (setTier(t), location.reload()), t == tier])],
-    ['view bob', [[lab[F.b], flip('b'), F.b]]],
-    ['fps', [[lab[F.f], flip('f'), F.f]]],
-  ]), fb = o.lastChild.lastChild; // F clicks the fps button
+    tog('b', 'View bob'),
+    tog('f', 'FPS'),
+    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())], // last: the note under the list belongs to it
+  ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause']), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
-    if (e == 'unlock') clr();
-    if (n != st) { st = n; paused = +(n != 1); ui(n); if (n != 1) document.exitPointerLock(); }
+    if (e > 'u') keys = {}; // 'unlock'
+    if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
     if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
-    if (e.code == 'Escape') go('unlock');
-    if (e.code == 'KeyF' && !e.repeat) fb.click();
+    menuKey(o, st, e, lock, go);
+    if (e.code == 'KeyF' && !e.repeat) fb[1 - F.f].click();
     if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
@@ -122,7 +120,7 @@ async function main() {
   };
   const iv = []; let ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
-    const r = (devicePixelRatio || 1) * q.scale;
+    const r = (st == 1 ? devicePixelRatio || 1 : 1) * q.scale; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
     canvas.width = mmax(1, (canvas.clientWidth * r) | 0);
     canvas.height = mmax(1, (canvas.clientHeight * r) | 0);
   };

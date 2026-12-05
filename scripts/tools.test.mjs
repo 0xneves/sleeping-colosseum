@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg } from '../tools/viewport.mjs';
 import { parsePs, chromeTree, parseFrontPid } from '../tools/procs.mjs';
 
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -33,5 +34,32 @@ export default async (t) => {
       ' 32 31 /Helper --type=renderer --user-data-dir=/tmp/h-2', ' 33 1 /usr/bin/open -g -n -a Google Chrome --args --user-data-dir=/tmp/h-2'].join('\n'));
     const r = chromeTree(rows, '--user-data-dir=/tmp/h-2');
     assert.deepEqual(r.main, [31]); assert.deepEqual(r.tree.sort((a, b) => a - b), [30, 31, 32, 33]);
+  });
+  await t('tools.viewport: parses WxH lists, rejects junk, suffixes names so sizes never collide', () => {
+    assert.deepEqual(parseViewports('1600x900,390X844,1600x900'), [[1600, 900], [390, 844]]);
+    for (const bad of ['', '390', '0x10', '390x', 'axb', '1600x900;5x5', '99999x10']) assert.throws(() => parseViewports(bad), /bad --viewport/);
+    assert.equal(viewportArg(['--menu', '--viewport=1x2,3x4']), '1x2,3x4');
+    assert.equal(viewportArg(['--viewport', '390x844']), '390x844');
+    assert.equal(viewportArg(['--menu']), undefined);
+    assert.equal(sizeSuffix([[1600, 900]], [1600, 900]), '');
+    assert.equal(sizeSuffix([[390, 844]], [390, 844]), '-390x844');
+    assert.equal(sizeSuffix([[1600, 900], [390, 844]], [1600, 900]), '-1600x900');
+  });
+  await t('tools.shots args: --menu name list, repeatable ;-separated --cam, shot plan names, bounded probe options', () => {
+    assert.equal(menuArg(['--label', 'x']), undefined);
+    assert.deepEqual(menuArg(['--menu', '--probe']), ['start', 'pause', 'nave']);
+    assert.deepEqual(menuArg(['--menu=pause,start,pause']), ['pause', 'start']);
+    assert.throws(() => menuArg(['--menu=start,play']), /bad --menu state "play"/);
+    assert.deepEqual(camsArg(['--menu']), []);
+    assert.deepEqual(camsArg(['--cam', '1,2,3,0,0;4,5,6,1,-0.5,0.7', '--cam=7,8,9,2,0']), ['1,2,3,0,0', '4,5,6,1,-0.5,0.7', '7,8,9,2,0']);
+    for (const bad of ['1,2,3', '1,2,3,a,0', '1,2,3,0,0,1,1']) assert.throws(() => camsArg(['--cam=' + bad]), /bad --cam/);
+    assert.deepEqual(shotPlan({ menu: ['start', 'pause'], cams: ['1,2,3,0,0', '4,5,6,0,0'] }).map((p) => p.name + ':' + p.kind), ['start:start', 'pause:pause', 'cam-1:cam', 'cam-2:cam']);
+    assert.deepEqual(shotPlan({ cams: ['1,2,3,0,0'], out: 'close' }), [{ name: 'close', kind: 'cam', cam: '1,2,3,0,0' }]);
+    assert.deepEqual(shotPlan({ cams: ['a', 'b'], out: 'v' }).map((p) => p.name), ['v-1', 'v-2']);
+    assert.deepEqual(shotPlan({ poses: ['nave', 'stairs'] }).map((p) => p.name + ':' + p.kind), ['nave:pose', 'stairs:pose']);
+    assert.equal(optArg(['--a=1'], '--a'), '1'); assert.equal(optArg(['--a', '2'], '--a'), '2'); assert.equal(optArg(['--a', '--b'], '--a'), undefined);
+    assert.deepEqual(probeOpts([]), { states: ['start'], frames: 8, capMs: 60000, dsf: [1] });
+    assert.deepEqual(probeOpts(['--probe-states=play,start', '--probe-frames', '3', '--probe-cap=20']), { states: ['start', 'play'], frames: 3, capMs: 20000, dsf: [1] }); assert.deepEqual(probeOpts(['--probe-dsf=2']).dsf, [1, 2]);
+    for (const bad of ['--probe-frames=9', '--probe-frames=0', '--probe-cap=0', '--probe-cap=999', '--probe-states=stop', '--probe-frames=x', '--probe-dsf=3', '--probe-dsf=0']) assert.throws(() => probeOpts([bad]), /bad --probe/);
   });
 };
