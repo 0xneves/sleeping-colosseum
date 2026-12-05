@@ -30,8 +30,8 @@ export const gridDens = (D, [nx, ny, nz], o, v) => (x, y, z) => {
 // Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] }. inst = 12 f32 each: pos, hash | scale, floorY | quat.
 export function makeDecor(P, count, dens, seed = 7) {
   let z0 = 0;
-  while (P[z0 * 12] !== 5) z0++; // first ZONE record = breach centre
-  const r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray(z0 * 12 + 4);
+  while (P[z0 * 12] !== 5) z0++; // third ZONE record = rubble cone centre
+  const r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((z0 + 2) * 12 + 4);
   const sh = SPEC.map((s) => shapeGeo(r, s)), out = sh.map(() => []);
   const ground = (x, z) => {
     let y = 3.6;

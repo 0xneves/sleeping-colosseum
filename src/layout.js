@@ -9,6 +9,7 @@
 //       aux=rise, aux2=step count (tread = 2*size.x/count).
 // ZONE  no geometry: ellipsoid (size=radii) where weathering is strongest (broken edges), 1 at centre -> 0 at rim.
 import { rng } from './util.js';
+import { BREACH, RUBBLE } from './light.js';
 export const STRIDE = 12;
 export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ZONE = 5, ADD = 0, CARVE = 1;
 // Megalithic wear, not pillows: edge rounds are scaled to RND and the 0.14 joint fillet to FIL (the feature-point projection keeps such tight arrises clean on the 0.25 m mesh).
@@ -60,23 +61,23 @@ export function testHall(seed = 1) {
   P(STAIR, ADD, 0.14, 0, [17.6, 0, 0], 0.35, [2.4, 0, 5.35], 6); // dais steps + platform
   P(BOX, ADD, 0.14, 0, [23.55, 1.05, 0], 0, [3.55, 1.05, 5.35]);
   // ceiling breaches: irregular unions of vertical ellipsoids (weathering is boosted there by ZONEs)
-  const bx = 5 + j(0.4), bz = 0.5 + j(0.4);
-  P(ELL, CARVE, 1.2, 0, [bx, 17, bz], 0, [4.6, 6, 4]);
-  P(ELL, CARVE, 1.2, 0, [bx + 4.2, 16.5, bz - 2], 0, [3.2, 5.5, 3]);
-  P(ELL, CARVE, 1.2, 0, [bx - 3.2, 17.5, bz + 2.4], 0, [2.8, 5, 2.8]);
-  P(ELL, CARVE, 1.2, 0, [bx + 0.5, 18, bz - 3.6], 0, [2, 5, 2]);
-  P(ELL, CARVE, 1.2, 0, [bx - 1, 16, bz + 4], 0, [1.6, 4, 1.6]);
+  const bx = BREACH[0] + j(0.4), bz = BREACH[1] + j(0.4), rx = RUBBLE[0], rz = RUBBLE[1], B = (dx, y, dz, a, b, c) => P(ELL, CARVE, 1.2, 0, [bx + dx, y, bz + dz], 0, [a, b, c]);
+  B(0, 17, 0, 7.4, 6, 5.2); // the large breach: a long gash through the roof slab (the moon beam enters here; the lobes reach west so the pool is long)
+  B(-6.5, 16.5, 1.2, 4.8, 5.5, 5);
+  B(4.5, 17.5, 1.2, 3.6, 5, 3.6);
+  B(1, 18, -4.5, 3, 5, 2.6);
+  B(-2, 16, 5, 2.6, 4, 2.4);
   P(ELL, CARVE, 0.8, 0, [-11 + j(0.3), 14, 9.1 + j(0.3)], 0, [1.7, 6, 1.7]); // small aisle shaft
-  // rubble under the big breach + a toppled column
-  P(ELL, ADD, 0.8, 0, [bx, 0.2, bz], 0, [3.6, 1.9, 3.2]);
-  P(ELL, ADD, 0.8, 0, [bx + 2.8, 0, bz - 1.7], 0, [2.2, 1.2, 1.9]);
-  P(ELL, ADD, 0.8, 0, [bx - 2.2, 0, bz + 1.7], 0, [2, 1.1, 1.8]);
-  P(ELL, ADD, 0.8, 0, [bx - 0.8, 1.6, bz - 1.1], 0, [1.3, 0.9, 1.2]);
-  P(BOX, ADD, 0.1, 0, [bx + 1.3, 1, bz + 1.3], 0.2, [0.9, 0.6, 0.7]);
-  P(BOX, ADD, 0.1, 0, [bx - 1.5, 1.4, bz + 0.4], 0.15, [0.7, 0.5, 0.8]);
+  // rubble where the roof landed (inside the moon pool) + a toppled column
+  P(ELL, ADD, 0.8, 0, [rx, 0.2, rz], 0, [3.2, 1.7, 2.8]);
+  P(ELL, ADD, 0.8, 0, [rx + 2.4, 0, rz - 1.4], 0, [2, 1.1, 1.7]);
+  P(ELL, ADD, 0.8, 0, [rx - 2, 0, rz + 1.5], 0, [1.8, 1, 1.6]);
+  P(ELL, ADD, 0.8, 0, [rx - 0.8, 1.5, rz - 1.1], 0, [1.2, 0.9, 1.1]);
+  P(BOX, ADD, 0.1, 0, [rx + 1.1, 0.9, rz + 1.2], 0.2, [0.9, 0.6, 0.7]);
+  P(BOX, ADD, 0.1, 0, [rx - 1.4, 1.3, rz + 0.4], 0.15, [0.7, 0.5, 0.8]);
   for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.88, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
-  P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [8, 8, 7]);
+  P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [13, 8.5, 9.5]);
   P(ZONE, 0, 0, 0, [-11, 14, 9.1], 0, [3, 6, 3]);
-  P(ZONE, 0, 0, 0, [bx, 0.8, bz], 0, [5.5, 2.5, 4.5]);
+  P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
   return { prims: new Float32Array(L.flat()), count: L.length };
 }

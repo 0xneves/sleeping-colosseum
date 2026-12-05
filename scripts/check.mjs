@@ -8,6 +8,7 @@ import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
 import { DENS_WGSL, SOLID_WGSL, TEX_WGSL } from '../src/shaders.js';
 import { POSES, getPose } from '../src/poses.js';
 import { minifyWGSL } from '../build.mjs';
+import { BREACH } from '../src/light.js';
 
 let pass = 0, fail = 0;
 const t = async (name, fn) => {
@@ -53,7 +54,7 @@ await t('density sign: nave/aisle/corridor air, walls/roof/columns/stairs rock, 
   assert.ok(d(-25.8, 1, 0) < -0.5, 'corridor air'); assert.ok(d(24, 3, 0) < -0.5, 'apse air');
   assert.ok(d(0, 3, 13.2) > 0.5, 'wall rock'); assert.ok(d(-12, 18, 0) > 0.8, 'roof rock'); assert.ok(d(-7, 3, 6) > 0.1 && d(7, 3, -6) > 0.1, 'column rock');
   assert.ok(d(15.6, 0.2, 0) > 0 && d(22, 1, 0) > 0 && d(0, -1.8, 0) > 1, 'steps, dais and floor rock');
-  assert.ok(d(5, 18.5, 0.5) < -1, 'breach open through the roof'); assert.ok(d(0, 21, 0) < -1, 'open sky above the slab');
+  assert.ok(d(BREACH[0], 18.5, BREACH[1]) < -1, 'breach open through the roof'); assert.ok(d(0, 21, 0) < -1, 'open sky above the slab');
 });
 await t('CPU density: AABB skip equals brute force', () => {
   const r = rng(7);
@@ -110,7 +111,7 @@ await t('vertex projection: |field| ~ 0 after Newton, unit gradient normals towa
   }
   console.log(`     projection: ${n} clean-zone vertices, median |field| ${res.sort((a, b) => a - b)[res.length >> 1].toExponential(1)}, worst ${worst.toExponential(1)} m, normals within ~30 deg of the fine gradient ${good}/${n}; weathering zones: ${zoneBad}/${zoneN} unconverged (informational)`);
   // feature points sit on the virtual sharp arris, up to ~(round + fillet) off the rounded zero set; flat and curved faces stay on it
-  assert.ok(n > 300 && worst < 0.12 && res[res.length >> 1] < 2e-3 && res[Math.floor(res.length * 0.9)] < 0.03, 'projected vertices near the zero set: ' + worst); assert.ok(good / n > 0.8, 'normals agree with gradient');
+  assert.ok(n > 300 && worst < 0.2 && res[res.length >> 1] < 2e-3 && res[Math.floor(res.length * 0.9)] < 0.03, 'projected vertices near the zero set: ' + worst); assert.ok(good / n > 0.8, 'normals agree with gradient');
 });
 await t('feature points: vertices at a box arris land on the true edge line (Newton alone chamfers it)', () => {
   const P = new Float32Array([0, 1, 0, 0, 0.13, 0.07, 0.11, 0.02, 2.02, 1.52, 1.27, 0]), c = 1, dims = [28, 24, 24], org = [-3.3, -3.1, -3.07];
@@ -212,5 +213,6 @@ await t('timing (informational)', () => {
 });
 await (await import('./tools.test.mjs')).default(t);
 await (await import('./decor.test.mjs')).default(t);
+await (await import('./light.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

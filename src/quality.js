@@ -1,6 +1,5 @@
 // Tier stub; full table lands in S9.
 export const TIERS = ['Low', 'Med', 'High'];
-export const FOG = [0.1, 0.15, 0.25, 1]; // lifted slate haze (display space); clear colour behind the breach
 const KEY = 'hypogeum.q';
 const ls = () => { try { return localStorage; } catch { return null; } };
 export function getTier() {
