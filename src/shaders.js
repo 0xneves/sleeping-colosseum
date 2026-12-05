@@ -131,7 +131,7 @@ fn gp(p:V3)->V3{return (p-sg.o.xyz)/sg.s.xyz;}
 const FG = `
 const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
 fn ss(a:f32,b:f32,x:f32)->f32{return smoothstep(a,b,x);} // scalar alias (saves bytes)
-fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return .022*select(1.,.25,false)*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
+fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return .011*select(1.,.25,false)*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
 `;
 export const SOLID_WGSL = SDF + UD + FG + `
 // moon = dir, mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
@@ -189,12 +189,12 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:V3,n:V3,d:f32,nz:V2,o:f32,j:f32)->f32{
 let top=ss(.5,.95,n.y);let fl=top*(1.-ss(.1,.4,p.y));let vt=1.-top;
-let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl)+.25*fl*ss(.48,.62,nz.x);
+let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+(.1+.5*hr(RP[rb()+2u].z,3.,9.))*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))+.25*fl*ss(.48,.62,nz.x);
 return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
 let u0=sg.h.w*step(sg.h.w,.5);let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0)); // the undercroft floor (lift .45) lies at 1.5 m: wetter there
-let th=.69-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo); // moonlit floor stays dry
+let th=.74+.12*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo); // moonlit floor stays dry
 return vec2(ss(th-.04,th+.24,nz),ss(th-.24,th,nz))*fl;}
 fn bump(n:V3,p:V3,g:V2)->V3{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
@@ -222,8 +222,8 @@ return vec3(1.-.85*a,max(o.x,o.y),o.y);}
 fn sgl(p:V3,c:V4,f:V4,n:V3)->f32{
 let r=p-c.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f.xyz)))/max(c.w,.001);var d=9.;
 if c.w>0.&&abs(dot(r,f.xyz))<.3&&dot(n,f.xyz)>.85&&max(abs(q.x),abs(q.y))<1.2{
-var g=atan2(q.y,q.x)/1.2566;let k=floor(g);g=g-k;let s=f.w;
-let b=.3+.2*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*.8*g+.07*hr(s,k,1.));}
+let s=f.w;var g=atan2(q.y*select(1.,-1.,hr(s,7.,3.)>.5),q.x)/1.2566;let k=floor(g);g=g-k;
+let b=.25+.3*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*(.45+.5*hr(s,8.,3.))*g+.07*hr(s,k,1.));}
 return d;}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);var d=sgl(p,c,vec4(n.xyz,a.w),m);
@@ -268,13 +268,13 @@ else if t==3u{let v=vor(p/.7);ee=v.x*.7+.012;sk=v.y*97.;rub=1.;n=normalize(n+(ve
 let seam=fwidth(pk*64.+sk+fr)>0.; // masonry frame (prim, box face, cylinder cap/side, rubble cell) changes inside this 2x2 quad
 var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
-else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
+else{bd=bond(q,L*vec2(.8+.8*hr(RP[rb()+2u].z,1.,5.),.75+.9*hr(RP[rb()+2u].z,2.,5.)),sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
 let gs=1.-ss(.07,.13,sgr(p,n));
 n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.05);
 let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.5*gs,select(1.,.5,t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
-return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,c.a);}
+return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*(gs*.6+gs*(1.-gs)*1.4)*sw*.5,c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V4{
 var n=n0;let dist=length(d);
@@ -289,7 +289,7 @@ let flr=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y));
 let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
 let gd=1.-ss(.006+.02*flr,.03+.03*flr+fw,e2);
 let ch=(1.-ss(.02,.12,e2))*ss(.35,.7,sB.a)*select(1.,0.,seam);
-var hf=-.04*(1.-ss(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
+var hf=-.07*(1.-ss(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
 var hc=(sB.r-.5)*.025*amp*(1.+flr)+(sC.r-.5)*.03*amp*aC+(sD.r-.5)*(.007+.012*rk)*amp*aD+(sC.r-.5)*.02*rk*amp*aC;
 hf=hf+dot(vec2(hr(bd.y,1.,7.)-.5,hr(bd.y,2.,7.)-.5)*.05,bd.zw)*ss(.01,.1,e2); // block tilt fades into the joint: no height step across it
 // pits and cracks (rare, patchy)
@@ -408,7 +408,7 @@ w=L.xyz+vec3((h1(j,6u)*2.-1.)*(L.w+.3),.05,(h1(j,7u)*2.-1.)*(O.w+.3))+u.moon.xyz
 PX=vec2(f32(j&255u),f32(j>>8u));
 b=3.*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
 let ds=length(w-u.cam.xyz);let pw=u.F.w*ds;
-if !fz{b=b*ss(.25,1.6,ds)*(1.-ss(16.,40.,ds));}
+if !fz{b=b*ss(1.8,5.,ds)*(1.-ss(16.,40.,ds));}
 let r=clamp(r0,pw*1.4,pw*4.5);b=b*min(1.,r0*r0/(r*r));
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
 let wp=w+(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y)*r;
@@ -461,12 +461,12 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002)*step(abs(c.x),1.)*step(abs(c.y),1.); // the shared sliding moon map: lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*dt;}
+s=s+l*(.1+1.8*nz*nz)*exp(-w.y*.09-.03*t)*dt;}
 var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch / lower beam (closest approach of the view ray, no march)
 for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if u32(RP[B+2u].w)==0u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*ss(.96,.995,md))*(1.-.4*ss(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
-return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.014*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.007,d);}
+return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.014*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.0035,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
 fn tp(uv:V2,o:f32)->V3{let r=o/V2(textureDimensions(H));
 return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
@@ -483,7 +483,7 @@ fn hook(c:V3,h:V4,px:vec2<i32>)->V3{
 let fs=V2(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=h.a;
 if h.a>100.{t=70.;if e.y>.01{t=clamp((RP[0].x+1.-y0)/e.y,0.,t);}}
 let tr=exp(-ftau(y0,e.y,t)*(1.-.3*ss(.3,.8,e.y)*step(100.,h.a)));
-let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.3);
+let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.014,.034,.056),vec3(.09,.15,.24),m*.3);
 let sh=shf(px,h.a);return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.06*(1.-.7*step(100.,h.a)),vec3(.0035,.009,.012),step(100.,h.a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
 @fragment fn pf(@builtin(position) p:V4)->@location(0) V4{
 let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*1.9;

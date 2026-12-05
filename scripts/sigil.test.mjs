@@ -59,13 +59,13 @@ export default async (t) => {
   const FS = W.match(/@fragment fn fs\([^]*?\n\}/)?.[0] || W.slice(W.indexOf('fn fs(') - 20, W.indexOf('fn shade(')), tail = W.match(/let gs=[^]*?c\.a\);\}/)[0];
   await t('sigil: the glyph adds no emissive or colour term: it feeds only the normal (bump), the albedo occlusion argument of shade() and a sheen multiplied by the direct-moon term (shadow map x n.L), zero where gs is zero', () => {
     const uses = tail.match(/gs/g).length;
-    assert.equal(uses, 6, 'gs appears in the mask, bump, occlusion, sheen guard and sheen only: ' + tail);
+    assert.equal(uses, 8, 'gs appears in the mask, bump, occlusion, sheen guard and sheen only: ' + tail);
     assert.match(tail, /n=bump\(n,p,vec2\(dpdx\(gs\),dpdy\(gs\)\)\*-?\.\d+\)/);
     assert.match(tail, /shade\(p,n,d,fw,bd,one,seam,dm,1\.-\.\d+\*gs,/);
     assert.match(tail, /if gs>\.01\{sw=msh\(p\+n\*\.\d+\)\*max\(dot\(n,u\.moon\.xyz\),0\.\);\}/);
     const ret = tail.match(/return vec4\((.*),c\.a\);\}$/)[1].replace(/^mix\((.*),(?:vec3\([\d.,]+\)|mix\(.*\)),fe\)$/, '$1'); // the arena plain's horizon fade (dark when seen from above, horizon haze when grazing) wraps the sum (fe is 0 off the plain)
-    assert.match(ret, /^c\.rgb\+u\.mc\.rgb\*vec3\([\d.,]+\)\*gs\*sw\*\.\d+$/, 'sheen = moon colour x gs x direct-moon term x small factor: ' + ret);
-    assert.ok(+ret.match(/\*(\.\d+)$/)[1] <= 0.08, 'faint sheen');
+    assert.match(ret, /^c\.rgb\+u\.mc\.rgb\*vec3\([\d.,]+\)\*\(gs\*[\d.]+\+gs\*\(1\.-gs\)\*[\d.]+\)\*sw\*\.\d+$/, 'sheen = moon colour x (gs + carved-edge rim) x direct-moon term x factor: ' + ret);
+    assert.ok(+ret.match(/\*(\.\d+)$/)[1] <= 0.5, 'sheen (legible against the lit floor, still only where the moon grazes)');
     assert.doesNotMatch(tail.replace(ret, ''), /vec3\(\.1,\.3,\.36\)/, 'the old flat cyan is gone');
     // every colour constant in the glyph lines multiplies sw (the direct moon); none is added bare
     assert.equal((ret.match(/vec3\(/g) || []).length, 1);

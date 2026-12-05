@@ -15,10 +15,10 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 4248934373], [12345, 1897858681], [0xdeadbeef, 485057850]];
+const GOLD = [[1, 329878353], [12345, 2437975150], [0xdeadbeef, 1051909741]];
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
-const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.fy, f.lit[2] + b * (z1 - z0) * 0.25]); };
+const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
 const tm = {}, T = (k, f) => { const t0 = performance.now(), r = f(); tm[k] = (tm[k] || 0) + performance.now() - t0; return r; };
 
 // density at a world point through the sector list of the room owning the cell (own + neighbours); the global list outside any sector box
@@ -85,7 +85,7 @@ const run = async (t) => {
           for (const d of o.doors) {
             const g = c.info[d.to], q = f.doors.find((x) => x.to == d.to), r = g.doors.find((x) => x.to == o.id);
             assert.ok(q && r && q.w == r.w && q.h == r.h && q.p[0] == r.p[0] && q.p[2] == r.p[2] && Math.abs(q.p[1] - r.p[1]) <= 0.4, `seed ${i} door ${o.id}-${d.to}`);
-            assert.ok(q.w == (d.type == 1 ? 2.4 : 4) && q.h == (d.type == 1 ? 3 : 3.25));
+            assert.ok(q.w == (d.type == 1 ? 2.4 : 4) && q.h == (d.type == 1 ? 2.75 : 3));
           }
           // the light-well records stay out of the neighbours' air: below y 3.8 no box leaves the cell by more than .75 m
           const own = roomRecs(m, o.id), [X, Z, E, S] = f.cell;
@@ -163,6 +163,10 @@ const run = async (t) => {
         }
       }
     });
+    for (let i = 0; i < 20; i++) { // END court: the canopy slot blade lands on the ring: >= 4 of the 8 ring sigils are directly lit (moon ray through the assembled density), and so is the rest of the dais in the shadow (< 8)
+      const m = mz(i), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), lr = c.info[m.end].sigil.ring.filter((r) => litRay(d, [r[0], r[1], r[2]])).length;
+      assert.ok(lr >= 4 && lr < 8, `seed ${i} END ring: ${lr} of 8 sigils lit`);
+    }
     // negative control: drop the room's light-well records from the global list: every non-court room goes dark
     const m = mz(3), c = roomsOf(m);
     for (const o of m.rooms) {
@@ -171,7 +175,7 @@ const run = async (t) => {
       const keep = [];
       for (let q = 0; q < c.n; q++) if (!key.has(c.recs.subarray(q * 12, q * 12 + 12).join())) keep.push(...c.recs.subarray(q * 12, q * 12 + 12));
       const P = new Float32Array(keep), dd = (x, y, z) => evalDensityCPU(P, P.length / 12, x, y, z), dark = !ptsOf(f).every((p) => litRay(dd, p));
-      if (!o.end) { assert.ok(dark, 'room ' + o.id + ' stays lit without its opening'); fails++; } else assert.ok(!dark, 'the open court is lit without any carve');
+      assert.ok(dark, 'room ' + o.id + (o.end ? ' (the END court, canopy)' : '') + ' stays lit without its opening'); fails++;
     }
     assert.ok(fails >= 20);
     ray = { rooms, area: an };
@@ -185,7 +189,7 @@ const run = async (t) => {
         for (const o of m.rooms) {
           const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox;
           let cnt = 0;
-          for (let x = x0 + 0.125; x < x1; x += 0.25) for (let z = z0 + 0.125; z < z1; z += 0.25) if (stand(d, x, f.fy, z) && litRay(d, [x, f.fy, z])) cnt++;
+          for (let x = x0 + 0.125; x < x1; x += 0.25) for (let z = z0 + 0.125; z < z1; z += 0.25) if (stand(d, x, f.lit[1], z) && litRay(d, [x, f.lit[1], z])) cnt++;
           const a = cnt * 0.0625; mn = Math.min(mn, a); sum += a; n++;
           assert.ok(a >= 1.5, `seed ${i} room ${o.id} (${o.arch} lk ${f.lk}): lit ${a} m2 of ${areaOf(f)}`);
         }

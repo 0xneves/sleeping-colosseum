@@ -25,9 +25,11 @@ export const views = (m, dens) => {
   };
   const r1 = m.path.length > 1 ? b : a, nx = m.path.length > 2 ? c : b;
   V.door = behind(r1, 6, Math.max(0, I(r1).doors.findIndex((d) => d.to == nx)), 0.45);
-  V.door1 = { ...V.door, name: 'door1' };
+  const seeLit = (id) => I(id).doors.findIndex((D) => { const [ox, oz] = OUT[D.side], L = I(D.to).lit, ax = (L[0] - D.p[0]) * ox + (L[2] - D.p[2]) * oz; return D.to != m.end && ax > 2.5 && ax < 12 && Math.abs((L[2] - D.p[2]) * ox - (L[0] - D.p[0]) * oz) < 1.8; }), // a doorway whose far room has its lit patch in the sightline
+    sl = [...m.path, ...m.rooms.map((r) => r.id)].filter((id, i, l) => id != null && id != m.end && l.indexOf(id) == i && seeLit(id) >= 0);
+  V.door1 = sl[0] != null ? behind(sl[0], 6, seeLit(sl[0]), 0.45, 'door1') : { ...V.door, name: 'door1' };
   const r2 = [nx, ...m.path.slice(3), ...m.rooms.map((r) => r.id)].find((id) => id != null && id != r1 && id != m.end && I(id).doors.length > 1) ?? r1, n2 = m.path[m.path.indexOf(r2) + 1]; // door2: a second room, another doorway
-  V.door2 = behind(r2, 6, Math.max(0, I(r2).doors.findIndex((d) => d.to == n2)), 0.45, 'door2');
+  V.door2 = sl[1] != null ? behind(sl[1], 6, seeLit(sl[1]), 0.45, 'door2') : behind(r2, 6, Math.max(0, I(r2).doors.findIndex((d) => d.to == n2)), 0.45, 'door2');
   let lr, L, tg, best;
   for (const id of [b, c, ...m.path.slice(3), ...m.rooms.map((r) => r.id)]) { // first room (path order, then any) with a standing spot that sees its patch
     if (id == null || id == m.end || !I(id).lit) continue;
@@ -44,6 +46,6 @@ export const views = (m, dens) => {
   let ep;
   for (const k of [3, 4, 5, 2]) { const D = EN.doors[0], [ox, oz] = OUT[D.side], p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k]; if (!ep && clear(p, rc)) ep = p; }
   const D0 = EN.doors[0], [qx, qz] = OUT[D0.side];
-  V.end = look('end', m.end, ep || [D0.p[0] - qx * 3, D0.p[1] + E, D0.p[2] - qz * 3], rc, 0.95);
+  V.end = look('end', m.end, ep || [D0.p[0] - qx * 3, D0.p[1] + E, D0.p[2] - qz * 3], [rc[0], rc[1] - 1.1, rc[2]], 0.9); // aims below the ring centre: floor, ring and blade fill the frame, little sky
   return V;
 };
