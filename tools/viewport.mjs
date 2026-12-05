@@ -19,7 +19,7 @@ export const sizeSuffix = (list, [w, h]) => (list.length == 1 && w == DEFAULT_VI
 
 // Option value of --k=v or --k v; undefined when absent. A bare flag (no value) is only meaningful for flags read with flagArg below.
 export const optArg = (A, k) => { const e = A.find((a) => a.startsWith(k + '=')); if (e) return e.slice(k.length + 1); const i = A.indexOf(k); return i >= 0 && A[i + 1] !== undefined && !A[i + 1].startsWith('--') ? A[i + 1] : undefined; };
-export const MENU_STATES = ['start', 'pause', 'nave'];
+export const MENU_STATES = ['start', 'pause'];
 // --menu (bare: every state) or --menu=start,pause (only the named ones, in the given order, duplicates dropped); undefined when --menu is absent.
 export function menuArg(A) {
   const e = A.find((a) => a.startsWith('--menu='));
@@ -45,7 +45,7 @@ export function camsArg(A) {
   return out;
 }
 // What to capture, in order. menu: list from menuArg or undefined; cams: list from camsArg; out: --out name; poses: pose names to use when neither menu nor cams are given.
-// -> [{ name, kind: 'start'|'pause'|'nave'|'cam'|'pose', cam? }]; cameras are written cam-1, cam-2, ... (or <out>-1, ...), a single camera keeps <out> (default 'cam').
+// -> [{ name, kind: 'start'|'pause'|'cam'|'pose', cam? }]; cameras are written cam-1, cam-2, ... (or <out>-1, ...), a single camera keeps <out> (default 'cam').
 export function shotPlan({ menu, cams = [], out = 'cam', poses = [] }) {
   const p = (menu || []).map((name) => ({ name, kind: name }));
   cams.forEach((cam, i) => p.push({ name: cams.length == 1 ? out : `${out}-${i + 1}`, kind: 'cam', cam }));

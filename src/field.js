@@ -144,7 +144,7 @@ export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
     D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox);
   return D;
 }
-// GPU path (browser only). One dispatch per sector; 320x64x320 f32 = 26 MB fits default buffer limits. The shader module and both pipelines are built ONCE (fieldPipes) and shared by every sector; each call's buffers are destroyed on return, so peak GPU memory = the largest sector.
+// GPU path (browser only). One dispatch per room. The shader module and both pipelines are built ONCE (fieldPipes) and shared by every sector; each call's buffers are destroyed on return, so peak GPU memory = the largest sector.
 export async function fieldPipes(device) {
   const module = device.createShaderModule({ code: DENS_WGSL });
   const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
@@ -152,46 +152,7 @@ export async function fieldPipes(device) {
   const [main, proj] = await Promise.all(['main', 'proj'].map((entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } })));
   return { main, proj };
 }
-export async function computeField(device, { main: pipe }, P, count, dims, origin, vox) {
-  const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a);
-  const ub = mk(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const ud = new ArrayBuffer(32);
-  new Uint32Array(ud, 0, 4).set([...dims, count]);
-  new Float32Array(ud, 16, 4).set([...origin, vox]);
-  device.queue.writeBuffer(ub, 0, ud);
-  const pb = mk(Math.max(P.byteLength, 16), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, P);
-  const db = mk(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-  const rb = mk(bytes, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-  const e = device.createCommandEncoder(), p = e.beginComputePass();
-  p.setPipeline(pipe); p.setBindGroup(0, bg);
-  p.dispatchWorkgroups(Math.ceil(dims[0] / 4), Math.ceil(dims[1] / 4), Math.ceil(dims[2] / 4));
-  p.end();
-  e.copyBufferToBuffer(db, 0, rb, 0, bytes);
-  device.queue.submit([e.finish()]);
-  await rb.mapAsync(GPUMapMode.READ);
-  const out = new Float32Array(rb.getMappedRange().slice(0));
-  rb.unmap(); [ub, pb, db, rb].forEach((b) => b.destroy());
-  return out;
-}
-// Project mesh vertices (16 B each, pos f32x3 + spare) onto the zero set of the SAME field and write gradient normals + prim id (byte 15).
-// Returns a GPU vertex buffer (VERTEX|STORAGE|COPY_SRC); the CPU mesh vbuf is only the starting point.
-export async function projectMesh(device, { proj: pipe }, P, count, vbuf, nv) {
-  const mk = (...a) => mkBuf(device, ...a);
-  const ub = mk(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, new Uint32Array([nv, 0, 0, count, 0, 0, 0, 0]));
-  const pb = mk(Math.max(P.byteLength, 16), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, P);
-  const vb = mk(vbuf.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, vbuf);
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [[0, ub], [1, pb], [3, vb]].map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
-  const e = device.createCommandEncoder(), p = e.beginComputePass();
-  p.setPipeline(pipe); p.setBindGroup(0, bg);
-  p.dispatchWorkgroups(Math.ceil(nv / 64));
-  p.end();
-  device.queue.submit([e.finish()]);
-  await device.queue.onSubmittedWorkDone();
-  ub.destroy(); pb.destroy();
-  return vb;
-}
-// Streaming twins of computeField / projectMesh: generators for the streamer (src/stream.js `pump`). Each submits its GPU work, yields a Promise (readback / queue drain) and returns the result: fieldG the density grid (Float32Array),
+// Generators for the streamer (src/stream.js `pump`). Each submits its GPU work, yields a Promise (readback / queue drain) and returns the result: fieldG the density grid (Float32Array),
 // projG the GPU vertex buffer. A room grid is small (42 x 30 x 42 samples, END 74 x 30 x 74: 0.2 - 0.7 MB), so the density is ONE dispatch (no slabs: buffer offsets would have to be 256-aligned); the projection is chunked per 32k vertices.
 export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
   const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;

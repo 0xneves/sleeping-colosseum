@@ -1,5 +1,5 @@
 // Collision field: a SEPARATE copy of the density grid (> 0 rock, ~metric: |grad| ~ 1 off the weathering zones); the renderer's array is never written.
-import { lerp, add, scale, cross } from './util.js';
+import { lerp } from './util.js';
 import { mabs, mceil, mfloor, mhypot, mmax, mmin, mround, F32 } from './quality.js';
 // The field is a list of grids {D, n: dims, o: origin, V}, one per sector. A point is read from the first grid whose box contains it (ties go to the earlier grid: the lookup is deterministic), the nearest grid otherwise; outside all of them it is solid.
 let GR = [], E;
@@ -33,17 +33,6 @@ export const grad = (x, y, z, e = 0.12) => {
   const a = sdf(x + e, y, z) - sdf(x - e, y, z), b = sdf(x, y + e, z) - sdf(x, y - e, z), c = sdf(x, y, z + e) - sdf(x, y, z - e), l = 1 / (mhypot(a, b, c) || 1);
   return G[0] = a * l, G[1] = b * l, G[2] = c * l, G;
 };
-// Unit-quaternion rotation of v (the maths of the `qr` WGSL the instanced blocks are drawn with).
-const qr = (q, v) => { const t = scale(cross(q, v), 2); return add(add(v, scale(t, q[3])), cross(q, t)); };
-// Make a rounded box solid (union into D): centre c, half extents h (all 0 = sphere), rounding radius r, optional orientation quaternion q. Call after the mesh/light bakes read D.
-export const stamp = (cx, cy, cz, hx, hy, hz, r, q) => GR.forEach(({ D, n: N, o, V }) => {
-  const m = 0.6, c = [cx, cy, cz], h = [hx, hy, hz], lo = [], hi = [], b = q ? mhypot(...h) : 0;
-  for (let a = 0; a < 3; a++) { const e = (q ? b : h[a]) + r + m; lo[a] = mmax(0, mfloor((c[a] - e - o[a]) / V)); hi[a] = mmin(N[a] - 1, mceil((c[a] + e - o[a]) / V)); }
-  for (let k = lo[2]; k <= hi[2]; k++) for (let j = lo[1]; j <= hi[1]; j++) for (let i = lo[0]; i <= hi[0]; i++) {
-    const d = [o[0] + i * V - cx, o[1] + j * V - cy, o[2] + k * V - cz], z = (q ? qr([-q[0], -q[1], -q[2], q[3]], d) : d).map((p, a) => mabs(p) - h[a]), n = i + N[0] * (j + N[1] * k);
-    D[n] = mmax(D[n], r - mhypot(...z.map((v) => mmax(v, 0))) - mmin(mmax(...z), 0));
-  }
-});
 // The layout's abutting carve boxes leave seams where D reads ~0.1 m of clearance in open air: a wall to a 0.3 m capsule. Re-solve the clearance of air cells by fast sweeping the eikonal equation from the true surface cells; only a value more than 0.15 m too small is raised.
 function* eikG(c, [nx, ny, nz], V) { // generator: yields once per z slab (the streamer time-slices it)
   const m = nx * ny, N = c.length, u = new F32(N).fill(1e9), g = (o, a, n) => (o ? n - 2 - a : 1 + a);
@@ -70,20 +59,6 @@ const seam = (a, b) => {
     if (u >= 0 && v >= 0 && t >= 0 && u < mx && v < my && t < mz) a.D[m] = b.D[n] = u && v && t && u < mx - 1 && v < my - 1 && t < mz - 1 ? a.D[m] : b.D[n];
   }
 };
-// The sector s's walker field from the renderer's density grid d (left untouched): a copy with the seams repaired, plus the larger rubble blocks (dec = makeDecor result) as boxes oriented and sized from each piece's own mesh (its extent along its own axes). Scree, pebbles and plants stay walk-through; no block inside a s.clear box (doorway, dais approach, portal overlaps). add: append the grid to the list instead of replacing it; a block is stamped into every grid present at that moment.
-// Streaming twin of the first half of `collide`: the walker's copy of a density grid, repaired a slab at a time (generator, returns the copy); collideAdd registers it (and seams it to the grids already there) in one cheap step.
+// The walker's copy of a density grid, repaired a slab at a time (generator, returns the copy); collideAdd registers it (and seams it to the grids already there) in one cheap step.
 export function* collideG({ dims, vox }, d) { const c = new F32(d); yield; yield* eikG(c, dims, vox); return c; }
 export const collideAdd = ({ dims, origin, vox }, c, add) => { sdfInit(c, dims, origin, vox, add); add && GR.slice(0, -1).forEach((g) => seam(g, GR.at(-1))); };
-export const collide = ({ dims, origin, vox, clear = [] }, d, dec, add) => {
-  const c = new F32(d);
-  eik(c, dims, vox);
-  collideAdd({ dims, origin, vox }, c, add);
-  dec.draws.forEach(([vc, f, n, i0]) => {
-    const g = dec.geo.subarray(f * 4, (f + vc) * 4);
-    for (let i = i0; i < i0 + n; i++) {
-      const b = dec.inst.subarray(i * 12, i * 12 + 12), h = [0, 1, 2].map((a) => mmax(...g.filter((_, t) => t % 4 == a).map(Math.abs)) * b[4 + a] - 0.08);
-      if (mmax(...h) >= 0.2 && !clear.some(([a, e, f, l]) => b[0] > a && b[0] < e && b[2] > f && b[2] < l)) stamp(b[0], b[1], b[2], ...h, 0.08, b.subarray(8));
-    }
-  });
-  return c;
-};

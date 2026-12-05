@@ -208,7 +208,7 @@ fn msh(q:V3)->f32{
 let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(52.98*fract(dot(PX,vec2(.0671,.00583))));var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0013,c.z-.0009);}
 return s/6.;}
-// Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
+// Density field (r16f copy of the room's field): negative = air, magnitude ~ distance to rock.
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:V4; // the last occ() texel: zenith, moon, teal glow, violet glow
 fn glc(g:V4)->V3{return vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a;} // fungi light colour (x GLOWK where used)

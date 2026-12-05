@@ -5,7 +5,7 @@ import { roomSector, roomInfo, roomsOf } from './rooms.js';
 import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
 import { fieldPipes, fieldG, projG } from './field.js';
 import { surfaceNetsG } from './mesh.js';
-import { getPose, POSES, views } from './poses.js';
+import { views } from './poses.js';
 import { gridDens, rubbleG } from './decor.js';
 import { growG, growKinds } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
@@ -57,7 +57,7 @@ async function main() {
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
   const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; cam.yaw = o.yaw; cam.pitch = o.pitch; look(o.yaw, o.pitch); };
   if (dbgc) {
-    place(V[qs.get('pose')] || getPose(qs.get('pose')));
+    place(V[qs.get('pose')] || V.spawn); // ?pose=spawn|lit|door|door1|door2|end (unknown names: the spawn view)
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else { place(V.spawn); look(SPW[3], 0); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
   // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
@@ -85,7 +85,7 @@ async function main() {
     if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
     menuKey(o, st, e, lock, go);
     if (e.code == 'KeyF' && !e.repeat) fb[1 - F.f].click();
-    if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
+    if (DEV) { const v = Object.values(V)[e.key - 1]; if (v) place(v), (fly = 1); } // digits: the maze's named views
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
   addEventListener('blur', () => go('unlock'));

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { world, sectorPrims } from '../src/layout.js';
+import { fix } from './fixture.mjs';
 import { evalGridCPU, projectCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
-import { SECTORS } from '../src/quality.js';
 import { gen } from '../src/gen.js';
 import { roomSector } from '../src/rooms.js';
 
@@ -28,34 +27,6 @@ const run = (P, grid, origin, vox, core) => {
 };
 
 export default async (t) => {
-  const W = world(1), WIN = 28, T = 8;
-  let tested = 0, tris = 0;
-  await t('shard: every v1 sector, all 6 faces (thin slab at each face, the 28 x 28 window richest in surface): no triangle edge > 3 voxels, no vertex outside box + 0.5 voxel, no bad index', () => {
-    for (const [si, s] of SECTORS.entries()) {
-      const P = sectorPrims(W, s), { vox } = s;
-      for (let a = 0; a < 3; a++) for (const hi of [0, 1]) {
-        const u = (a + 1) % 3, w = (a + 2) % 3, dims = [...s.dims], origin = [...s.origin];
-        dims[a] = T; if (hi) origin[a] += (s.dims[a] - T) * vox;
-        const D = evalGridCPU(P.prims, P.count, dims, origin, vox), grid = { D, dims };
-        // pick the window with most raw vertices (the face slab alone is cheap; projection is not)
-        const raw = surfaceNets(D, dims, origin, vox), rf = new Float32Array(raw.vbuf), bins = new Map();
-        for (let v = 0; v < raw.vcount; v++) { const ia = (rf[v * 4 + a] - origin[a]) / vox, iu = (rf[v * 4 + u] - origin[u]) / vox, iw = (rf[v * 4 + w] - origin[w]) / vox; if (ia < (hi ? 2 : 0) || ia >= (hi ? T : T - 2) || iu < 2 || iu >= dims[u] - 2 || iw < 2 || iw >= dims[w] - 2) continue; const k = Math.floor((rf[v * 4 + u] - origin[u]) / vox / WIN) + ',' + Math.floor((rf[v * 4 + w] - origin[w]) / vox / WIN); bins.set(k, (bins.get(k) || 0) + 1); }
-        const best = [...bins].sort((x, y) => y[1] - x[1])[0];
-        if (!best) continue; // a face with no surface in its slab has nothing to sliver
-        const [bu, bw] = best[0].split(',').map(Number), lo = [0, 0, 0], hh = [dims[0], dims[1], dims[2]];
-        lo[a] = hi ? 2 : 0; hh[a] = hi ? T : T - 2;
-        lo[u] = Math.max(bu * WIN, 2); hh[u] = Math.min(bu * WIN + WIN, dims[u] - 2);
-        lo[w] = Math.max(bw * WIN, 2); hh[w] = Math.min(bw * WIN + WIN, dims[w] - 2);
-        const { m, f, vx } = run(P, grid, origin, vox, [lo, hh]);
-        assert.ok(m.vcount > 0 && Math.abs(vx - vox) < 1e-9, 'vertex byte 15 carries the voxel size; window vertices ' + m.vcount + ' ' + JSON.stringify([si, a, hi, lo, hh, best]));
-        const r = audit(f, m.idx, m.vcount, vox, s.box);
-        assert.deepEqual([r.long, r.out, r.bad], [0, 0, 0], `sector ${si} axis ${a} ${hi ? 'max' : 'min'}: ${JSON.stringify(r)}`);
-        tested++; tris += m.idx.length / 3;
-      }
-    }
-    assert.ok(tested >= 20, 'faces with surface: ' + tested);
-    console.log(`     ${tested} face windows, ${tris} triangles audited`);
-  });
   await t('shard: room mini-sectors (4 seeds x spawn / middle / END rooms, whole sector meshed, every vertex within 3 voxels of a side face projected as the page does): no triangle edge > 3 voxels, no vertex outside the box + 0.5 voxel', () => {
     let rooms = 0, tris = 0, verts = 0;
     for (const seed of [1, 12345, 777, 4242]) {
@@ -75,8 +46,8 @@ export default async (t) => {
     }
     console.log(`     ${rooms} room sectors, ${tris} triangles / ${verts} projected vertices audited`);
   });
-  await t('shard: negative control, the audit flags a 5-voxel spike, a vertex outside the box, a bad index and a NaN vertex (synthetic; the pre-fix path itself stays under 3 voxels on v1)', () => {
-    const s = SECTORS[1], P = sectorPrims(W, s), dims = [24, 24, 24], origin = [-60, -2, 2], vox = s.vox;
+  await t('shard: negative control, the audit flags a 5-voxel spike, a vertex outside the box, a bad index and a NaN vertex (synthetic spikes on a real room block)', () => {
+    const { s, prims, count } = fix(), P = { prims, count }, dims = [24, 24, 24], origin = [s.origin[0] + 1.5, s.origin[1], s.origin[2] + 1.5], vox = s.vox;
     const D = evalGridCPU(P.prims, P.count, dims, origin, vox), m = surfaceNets(D, dims, origin, vox), box = [origin, origin.map((o, a) => o + dims[a] * vox)];
     assert.ok(m.vcount > 20);
     const mk = () => new Float32Array(m.vbuf.slice(0)), ok = audit(mk(), m.idx, m.vcount, vox, box);
@@ -90,12 +61,12 @@ export default async (t) => {
     assert.ok(audit(nan, m.idx, m.vcount, vox, box).long > 0, 'NaN');
   });
   await t('shard: projection travel is capped at 0.65 voxel (the structural bound: 1.66 raw edge + 2 x 0.65 < 3 voxels)', () => {
-    const s = SECTORS[1], P = sectorPrims(W, s), [x, y, z] = [-57.1, 0.07, 0.3];
-    for (const p of [[x, y, z], [-44.3, 3.9, 2.2], [-37.4, 2.2, -3.1]]) {
+    const { s, info, prims, count } = fix(), P = { prims, count }, [cx, cz] = [(info.cell[0] + info.cell[2]) / 2, (info.cell[1] + info.cell[3]) / 2];
+    for (const p of [[cx, info.fy + 0.07, cz], [cx + 1.1, info.fy + 0.05, cz - 0.7], [cx - 1.3, info.fy + 0.1, cz + 0.9]]) {
       const r = projectCPU(P.prims, P.count, p, true, 0.25), l = Math.hypot(r.p[0] - p[0], r.p[1] - p[1], r.p[2] - p[2]);
       assert.ok(l <= 0.65 * 0.25 + 1e-9, String(l));
     }
-    const wide = projectCPU(P.prims, P.count, [-44.3, 3.9, 2.2], true, 99);
+    const wide = projectCPU(P.prims, P.count, [cx, info.fy + 0.07, cz], true, 99);
     assert.ok(Number.isFinite(wide.p[0]));
   });
 };

@@ -5,10 +5,18 @@ import { readFileSync } from 'node:fs';
 import { gen } from '../src/gen.js';
 import { roomsOf, roomRecs, roomInfo, roomSector, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
-import { sectorPrims } from '../src/layout.js';
-import { MOON, BOUNDS } from '../src/light.js';
-import { S1_ORIGIN, VOX as QVOX } from '../src/quality.js';
-import { collide } from '../src/sdf.js';
+import { STRIDE } from '../src/layout.js';
+// Independent oracle for roomSector's record filter. The records of G = {prims, count} whose box (ZONE: its ellipsoid's), grown by 1 m, meets sector s's box: ORDER KEPT (carves keep working), 12 f32 each, at most MAXP. 1 m covers the smooth-blend radius (k <= 0.1 m) and the field's surface-projection reach; a record that misses the box by more cannot change any sample of it. CYL / ARCH extrude along their axis; a STAIR is boxed conservatively (base - rise .. base + rise).
+const sectorPrims = (G, { box: [l, u] }) => {
+  const L = [];
+  for (let i = 0; i < G.count; i++) {
+    const r = G.prims.subarray(i * STRIDE, i * STRIDE + STRIDE), [t, , , a, , , , e, sx, sy, sz, f] = r, h = t == 1 || t == 2 ? [0, 1, 2].map((q) => q == a ? sz : sx) : t == 6 ? [a + sx, e * f * 1.3, (a + sx) / sy] : [sx, t == 4 ? e * f : sy, sz];
+    if (h.every((v, q) => r[4 + q] - v - 1 <= u[q] && r[4 + q] + v + 1 >= l[q])) L.push(...r);
+  }
+  return { prims: new Float32Array(L), count: L.length / STRIDE };
+};
+import { MOON } from '../src/light.js';
+import { collideG, collideAdd } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
 import { archViews } from '../tools/viewport.mjs';
@@ -98,12 +106,12 @@ const run = async (t) => {
       }
     });
   });
-  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes and lattice origin match light.js / quality.js, main.js streams them (imports roomSector)', () => {
+  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes match light.js, main.js streams them (imports roomSector)', () => {
     const src = readFileSync(new URL('../src/rooms.js', import.meta.url), 'utf8');
     assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js']);
     for (const w of ['Math.random', 'document', 'window', 'navigator', 'GPU']) assert.ok(!src.replace(/^\/\/.*$/gm, '').includes(w), w);
     assert.ok(Math.abs(MOON[0] / MOON[1] - MX) < 2e-3 && Math.abs(MOON[2] / MOON[1] - MZ) < 2e-3, `${MOON[0] / MOON[1]} ${MOON[2] / MOON[1]}`);
-    assert.deepEqual(ORG, S1_ORIGIN); assert.equal(VOX, QVOX);
+    
     assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /roomSector.*from '\.\/rooms\.js'/); // S3c: the page streams these rooms now
   });
   await t(`rooms: descriptors (spawn pose stands facing its door, open lies on the moon ray above lit, unique sigil seeds, END ring of 8 on the floor, variety of ceilings and light shapes), ${N_CHEAP} seeds`, () => {
@@ -263,15 +271,13 @@ const run = async (t) => {
     });
     stats.wall = `thinnest wall (first air to the cell edge) ${mnw.toFixed(2)} m at floor + .5, ${mnu.toFixed(2)} m at floor + 1.2 where a light well may thin it (+ the neighbour's own wall beyond the edge)`;
   });
-  await t('rooms: REAL pipeline, 4 seeds: sector grids (CPU twin) -> sdf.collide -> player.step walks from the spawn through 3 rooms across 2 doorways without snagging or falling', () => {
-    const big = [[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]];
-    const sv = BOUNDS.map((b) => [...b]); BOUNDS[0] = big[0]; BOUNDS[1] = big[1]; // the v1 respawn box does not cover the 80 x 80 m maze
+  await t('rooms: REAL pipeline, 4 seeds: sector grids (CPU twin) -> sdf.collideG/collideAdd -> player.step walks from the spawn through 3 rooms across 2 doorways without snagging or falling', () => {
     let done = 0;
-    try {
+    {
       T('real', () => {
         for (let i = 0; i < 4; i++) {
           const m = mz(i), c = roomsOf(m), d = mkDens(m), B = bfs(m, d), path = m.path.slice(0, 3);
-          path.forEach((id, k) => { const s = roomSector(m, id); collide(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox), { draws: [] }, k > 0); });
+          path.forEach((id, k) => { const s = roomSector(m, id); { const g = collideG(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox)); let r; while (!(r = g.next()).done); collideAdd(s, r.value, k > 0); } });
           // waypoints: spawn -> door -> room centre -> door -> room centre of the 3rd room, each on the density path
           const f0 = c.info[path[0]], f1 = c.info[path[1]], f2 = c.info[path[2]], dd = (a, b) => f(a).doors.find((x) => x.to == b), f = (id) => c.info[id];
           const way = [dd(path[0], path[1]).p, f1.spawn ? f1.spawn.pos : [(f1.cell[0] + f1.cell[2]) / 2, f1.fy, (f1.cell[1] + f1.cell[3]) / 2], dd(path[1], path[2]).p, [(f2.cell[0] + f2.cell[2]) / 2, f2.fy, (f2.cell[1] + f2.cell[3]) / 2]];
@@ -294,7 +300,7 @@ const run = async (t) => {
           done++;
         }
       });
-    } finally { BOUNDS[0] = sv[0]; BOUNDS[1] = sv[1]; }
+    }
     stats.real = `${done} seeds through 3 rooms / 2 doorways`;
   });
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);

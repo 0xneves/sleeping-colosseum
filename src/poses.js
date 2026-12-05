@@ -1,12 +1,3 @@
-import { SECTORS } from './quality.js';
-// Named camera poses for the test hall (pure, no DOM). yaw 0 looks +x, +yaw turns toward +z.
-export const POSES = SECTORS.flatMap((s) => s.poses); // the sector table owns the data
-// By name ('nave'), by 1-based index ('1'..'5' or number); anything else falls back to the first pose.
-export const getPose = (q) => {
-  return POSES[/^\d+$/.test(q) ? q - 1 : POSES.findIndex((p) => p.name === q)] || POSES[0];
-};
-// The start screen's camera, composed for the title lockup: the shaft and arch sit in the upper/middle frame, moonlit floor below.
-export const TITLE_POSE = { position: [-19, 1.5, -3], yaw: 0.1, pitch: 0.1, fov: 0.75 };
 // Named room views of a generated maze (pure; used by main.js for the start screen and by tools/ for captures): spawn (the spawn pose), lit (in a room, eye 1.6 m, looking at its moonlit patch),
 // door (in the first path room looking through its doorway toward the next room), end (in the END court looking at the sigil ring). dens(x, y, z) < 0 = air (tools pass the CPU density twin so a view never stands in rock
 // or looks through it); without it the first candidate is taken. Each view: {name, room, position, yaw, pitch, fov}; yaw 0 looks +x, +yaw toward +z.

@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { testHall } from '../src/layout.js';
-import { evalGridCPU } from '../src/field.js';
-import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
-import { BOUNDS } from '../src/light.js';
 import { rng } from '../src/util.js';
-import { sdfInit, sdf, grad, stamp } from '../src/sdf.js';
-import { P, step, respawn, spawn, EYE, lp, bobT, bob, stride } from '../src/player.js';
-import { collideAll } from './map.test.mjs';
+import { sdfInit, sdf, grad, collideG, collideAdd } from '../src/sdf.js';
+import { P, step, respawn, setWorld, EYE, lp, bobT, bob, stride } from '../src/player.js';
+import { roomInfo } from '../src/rooms.js';
+import { fix } from './fixture.mjs';
 
 // Synthetic field: f(x,y,z) = density (> 0 rock) on a 16 x 12 x 8 m box, origin 0 (outside the grid is solid).
 const synth = (f, dims = [64, 48, 32], org = [0, 0, 0]) => {
@@ -23,10 +20,18 @@ const run = (secs, inp, probe, dt = 1 / 60) => { for (let i = 0, n = Math.round(
 const walk = (yaw, sprint = 0) => () => [1, 0, yaw, 0, sprint];
 const idle = () => [0, 0, 0, 0, 0];
 
+const BIG = [[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]]; // unbounded world box: no respawn trigger
 export default async (t) => {
-  const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-  const real = () => sdfInit(D, S1_DIMS, S1_ORIGIN, VOX), all = () => collideAll(), syn = (...a) => sdfInit(...synth(...a));
-  await t('sdf: metric near the surface, normals unit, outside the grid is solid, stamp makes rock', () => {
+  const FL = synth((x, y) => -y, [320, 48, 64], [-30, -3, -8]); // a flat floor at y 0, x -30..50, z -8..8 (outside the grid is solid)
+  const real = () => (setWorld(BIG, [0, 0, 0]), sdfInit(...FL)), syn = (...a) => (setWorld(BIG, [0, 0, 0]), sdfInit(...synth(...a)));
+  const drain = (g) => { let r; while (!(r = g.next()).done); return r.value; };
+  // The first three rooms of seed 1's main path as the page streams them (collideG + collideAdd), the maze box and the spawn point as main.js sets them
+  const all = () => {
+    const m = fix().m, sp = roomInfo(m, m.spawn).spawn;
+    m.path.slice(0, 3).forEach((id, k) => { const { s, D } = fix(1, (mm) => mm.path[k]); collideAdd(s, drain(collideG(s, D)), k > 0); });
+    setWorld([[-2, -3, -2], [m.W * 8 + 2, 9, m.H * 8 + 2]], [...sp.pos, sp.yaw]);
+  };
+  await t('sdf: metric near the surface, normals unit, outside the grid is solid', () => {
     real();
     let n = 0, s = 0;
     for (let x = -12; x < 12; x += 1.7) { const g = grad(x, 0.3, 0.7), c = sdf(x, 0.3, 0.7); assert.ok(Math.abs(Math.hypot(...g) - 1) < 1e-9); if (Math.abs(c) < 0.3) { n++; s += Math.abs(g[1]); } }
@@ -34,14 +39,13 @@ export default async (t) => {
     assert.ok(sdf(-40, 1, 0) < 0 && sdf(100, 100, 100) < -50 && Number.isFinite(sdf(1e6, -1e6, 0)), 'outside');
     syn((x, y) => -y);
     assert.ok(Math.abs(sdf(5, 1, 4) - 1) < 1e-6 && Math.abs(sdf(5, -0.5, 4) + 0.5) < 1e-6);
-    stamp(8, 1, 4, 0.5, 0.5, 0.5, 0.2);
-    assert.ok(sdf(8, 1, 4) < -0.6 && Math.abs(sdf(8, 2.2, 4) - 0.5) < 0.06 && Math.abs(sdf(5, 1, 4) - 1) < 1e-6);
   });
-  await t('walk: spawn stands at the west end of the entry corridor facing east; a drop in the nave lands and rests with no drift', () => {
+  await t('walk: the maze spawn stands clear on a floor facing its door; a drop in a flat room lands and rests with no drift', () => {
     all();
+    const m = fix().m, sp = roomInfo(m, m.spawn).spawn;
     respawn();
-    assert.ok(clear() > 0 && spawn[3] === 3.1416 && spawn[0] < -50);
-    run(2, idle); assert.ok(P[6] === 1 && Math.abs(P[1] - spawn[1]) < 0.06, 'rests on the spawn floor ' + P[1]);
+    assert.ok(clear() > 0 && P[0] === sp.pos[0] && P[2] === sp.pos[2]);
+    run(2, idle); assert.ok(P[6] === 1 && Math.abs(P[1] - sp.pos[1]) < 0.06, 'rests on the spawn floor ' + P[1]);
     real();
     put(-12, 3, 1);
     run(3, idle);
@@ -50,25 +54,20 @@ export default async (t) => {
     run(3, idle);
     assert.ok(Math.abs(P[1] - y) < 1e-4 && Math.hypot(P[3], P[5]) < 1e-6 && P[6] === 1 && Math.abs(P[11] - P[1] - EYE) < 1e-3);
   });
-  await t('walk: straight into the end wall and into a column plinth never penetrates', () => {
-    real();
-    for (const [x0, z0, yaw] of [[-16, 3.9, Math.PI], [-7, 9.5, -Math.PI / 2]]) {
+  // synthetic room 12 x 6 m with a corner and a round pillar
+  const ROOM = () => syn((x, y, z) => Math.max(Math.abs(x - 8) - 6, Math.abs(z - 4) - 3, -y, y - 6, 0.6 - Math.hypot(x - 8, z - 4)));
+  await t('walk: straight into a wall and into a round pillar never penetrates', () => {
+    ROOM();
+    for (const [x0, z0, yaw] of [[3, 4, 0], [11, 1.5, Math.PI / 2], [10, 4, Math.PI]]) {
       put(x0, 0.05, z0); run(0.4, idle); let m = 9;
       run(8, walk(yaw), () => (m = Math.min(m, clear())));
       assert.ok(m > -0.03, 'clearance ' + m);
-      assert.ok(P[6] === 1 && Math.hypot(P[3], P[5]) < 0.1, 'stopped at it ' + P[0] + ',' + P[2]);
+      assert.ok(P[6] === 1 && Math.hypot(P[3], P[5]) < 0.2, 'stopped at it ' + P[0] + ',' + P[2] + ' v ' + P[3] + ',' + P[5]);
     }
-    assert.ok(P[2] > 7.4 + 0.25 && P[2] < 8.2, 'stopped at the plinth face ' + P[2]);
+    assert.ok(P[0] > 8.6 + 0.25 && P[0] < 9.6, 'stopped at the pillar face ' + P[0]);
   });
-  await t('walk: oblique approach slides along wall and column, corner does not stick', () => {
-    real();
-    put(-18, 0.05, 2.5); let m = 9;
-    run(6.4, walk(Math.PI - 0.5), () => (m = Math.min(m, clear())));
-    assert.ok(P[2] > 4.8 && m > -0.03, 'slid along the end wall z ' + P[2] + ' ' + m);
-    put(-7.5, 0.05, 9.5); run(0.4, idle); m = 9; // oblique onto a plinth face: keeps sliding along it
-    run(3.2, walk(-Math.PI / 2 + 0.4), () => (m = Math.min(m, clear())));
-    assert.ok(m > -0.03 && P[0] > -6.2 && P[2] < 9, 'plinth slide ' + P[0] + ',' + P[2]);
-    // synthetic room 12 x 6 m with a corner and a round pillar
+  await t('walk: oblique approach slides along wall and pillar, corner does not stick', () => {
+    let m = 9;
     syn((x, y, z) => Math.max(Math.abs(x - 8) - 6, Math.abs(z - 4) - 3, -y, y - 6, 0.6 - Math.hypot(x - 8, z - 4)));
     put(3, 0.05, 3.2); run(0.4, idle); m = 9;
     run(10, walk(0.15), () => (m = Math.min(m, clear())));
@@ -85,29 +84,19 @@ export default async (t) => {
     run(8, walk(yaw, sprint), () => { m = Math.min(m, clear()); air = P[6] ? 0 : air + 1 / 60; maxAir = Math.max(maxAir, air); });
     return [maxAir, m];
   };
-  await t('walk: up and down the dais steps without jumping, stays snapped', () => {
-    real();
-    for (const sp of [0, 1]) {
-      const [a, m] = climb(12.5, 0, sp);
-      assert.ok(P[1] > 2.0 && P[1] < 2.2 && P[6] === 1, 'on the platform ' + P[1]);
-      assert.ok(a < 0.05 && m > -0.03, 'up: air ' + a + ' clearance ' + m);
-      put(22.2, 2.15, 0.3); run(0.4, idle);
-      let air = 0, mx = 0;
-      run(sp ? 3 : 7.4, walk(Math.PI, sp), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
-      assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5, 'down at the floor ' + P[1] + ' x ' + P[0]);
-      assert.ok(mx < 0.05, 'down: no hopping, air ' + mx);
-    }
-  });
-  await t('walk: dais steps across the width (z -3.5, 2, 4.2): up and down, snapped, no hopping', () => {
-    real();
-    for (const z of [-3.5, 2, 4.2]) {
-      const [a, m] = climb(12.5, 0, 0, z);
-      assert.ok(P[1] > 2.0 && P[1] < 2.2 && P[6] === 1, `z ${z}: on the platform ${P[1]}`);
-      assert.ok(a < 0.05 && m > -0.03, `z ${z}: up: air ${a} clearance ${m}`);
-      put(22.2, 2.15, z); run(0.4, idle);
-      let air = 0, mx = 0;
-      run(7.4, walk(Math.PI), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
-      assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5 && mx < 0.05, `z ${z}: down ${P[1]} x ${P[0]} air ${mx}`);
+  // a flight of 12 steps (0.175 m rise, 0.6 m tread, x 4 .. 11.2) up to a platform at 2.1 m, as a union of boxes (negative density = air)
+  const bxd = (x, y, z, cx, cy, cz, hx, hy, hz) => { const q = [Math.abs(x - cx) - hx, Math.abs(y - cy) - hy, Math.abs(z - cz) - hz]; return Math.hypot(...q.map((v) => Math.max(v, 0))) + Math.min(Math.max(...q), 0); };
+  const STEPS = (x, y, z) => { let d = bxd(x, y, z, 8, -1, 4, 9, 1, 5); for (let i = 0; i < 12; i++) { const h = 0.175 * (i + 1), x0 = 4 + 0.6 * i, x1 = i == 11 ? 16 : x0 + 0.6; d = Math.min(d, bxd(x, y, z, (x0 + x1) / 2, h / 2 - 0.5, 4, (x1 - x0) / 2, h / 2 + 0.5, 3)); } return -d; };
+  await t('walk: up and down a flight of 12 steps (0.175 m rise) without jumping, stays snapped, across its width', () => {
+    for (const z of [2, 4, 6]) for (const sp of [0, 1]) {
+      syn(STEPS, [64, 48, 32], [0, -1, 0]); put(2, 0.05, z); run(0.4, idle); let air = 0, maxAir = 0, m = 9;
+      run(sp ? 3.5 : 8, walk(0, sp), () => { m = Math.min(m, clear()); air = P[6] ? 0 : air + 1 / 60; maxAir = Math.max(maxAir, air); });
+      assert.ok(P[1] > 2.05 && P[1] < 2.2 && P[6] === 1, `z ${z}: on the platform ${P[1]}`);
+      assert.ok(maxAir < 0.05 && m > -0.03, `z ${z}: up: air ${maxAir} clearance ${m}`);
+      put(14, 2.15, z); run(0.4, idle); air = maxAir = 0;
+      run(sp ? 3.5 : 8, walk(Math.PI, sp), () => { air = P[6] ? 0 : air + 1 / 60; maxAir = Math.max(maxAir, air); });
+      assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 4, `z ${z}: down at the floor ${P[1]} x ${P[0]}`);
+      assert.ok(maxAir < 0.05, `z ${z}: down: no hopping, air ${maxAir}`);
     }
   });
   await t('camera helpers: bob target is 0 airborne, low-pass converges and is dt-independent', () => {
@@ -180,35 +169,35 @@ export default async (t) => {
       assert.ok(P[1] > -2.1 && P[1] < -1.9 && P[6] === 1, `dt ${dt}: landed on the slab y ${P[1]}`);
       assert.ok(vmin >= -28.0001 && vmin < -26.9, 'terminal ' + vmin);
     }
-    real();
+    ROOM();
     for (const dt of [1 / 60, 0.1]) {
-      put(-16, 0.05, 3.9); let m = 9;
+      put(5, 0.05, 1.5); let m = 9;
       run(6, walk(Math.PI, 1), () => (m = Math.min(m, clear())), dt);
-      assert.ok(m > -0.05 && P[0] > -23.5, `sprint dt ${dt}: clearance ${m} x ${P[0]}`);
+      assert.ok(m > -0.05 && P[0] > 2.25, `sprint dt ${dt}: clearance ${m} x ${P[0]}`);
     }
   });
-  await t('walk: 60 s random walk from the spawn stays inside the map bounds and never ends inside rock', () => {
+  await t('walk: 60 s random walk from the maze spawn (first three rooms) stays inside the map bounds and never ends inside rock', () => {
     all(); respawn();
-    const r = rng(5); let fw = 1, rt = 0, yaw = spawn[3], jump = 0, sp = 0, m = 9, last = [...P];
+    const r = rng(5), mz = fix().m, bd = [[-2, -3, -2], [mz.W * 8 + 2, 9, mz.H * 8 + 2]]; let fw = 1, rt = 0, yaw = roomInfo(mz, mz.spawn).spawn.yaw, jump = 0, sp = 0, m = 9, last = [...P];
     run(60, (s) => {
       if (Math.abs(s % 0.5) < 1 / 60) { fw = r() < 0.8 ? 1 : -1; rt = r() < 0.5 ? 0 : r() * 2 - 1; yaw += (r() - 0.5) * 2.5; sp = r() < 0.4 ? 1 : 0; }
       jump = r() < 0.03 ? 1 : 0;
       return [fw, rt, yaw, jump, sp];
     }, () => {
       m = Math.min(m, clear());
-      assert.ok(P.slice(0, 3).every((v, i) => v > BOUNDS[0][i] && v < BOUNDS[1][i]));
+      assert.ok(P.slice(0, 3).every((v, i) => v > bd[0][i] && v < bd[1][i]));
       assert.ok(Math.hypot(P[0] - last[0], P[2] - last[2]) < 1, 'no teleport (respawn)');
       last = [...P];
     });
     assert.ok(m > -0.06 && clear() > -0.03, 'min clearance ' + m);
   });
-  await t('sdf: sdf/grad values equal the pre-refactor implementation on a fixed point set (golden FNV hash)', () => {
-    real();
+  await t('sdf: sdf/grad values on a real room grid equal the pinned implementation on a fixed point set (golden FNV hash)', () => {
+    const { D, dims, origin, vox } = fix(); setWorld(BIG, [0, 0, 0]); sdfInit(D, dims, origin, vox); // a real room grid (seed 1)
     const r = rng(5), f = new Float64Array(1), u = new Uint32Array(f.buffer);
     let h = 2166136261;
     const mix = (v) => { f[0] = v; for (const w of u) h = Math.imul(h ^ w, 16777619) >>> 0; };
-    for (let i = 0; i < 400; i++) { const x = r() * 90 - 45 + (i % 9 == 0) * 60, y = r() * 14 - 3, z = r() * 30 - 15; mix(sdf(x, y, z)); grad(x, y, z).forEach(mix); grad(x, y, z, 0.05).forEach(mix); }
-    assert.equal(h, 1494875684); // was 2930607112 before the doorway stub was opened westward (map M1a)
+    for (let i = 0; i < 400; i++) { const [x, y, z] = origin.map((o, a) => o - 4 + r() * (dims[a] * vox + 8)); mix(sdf(x, y, z)); grad(x, y, z).forEach(mix); grad(x, y, z, 0.05).forEach(mix); }
+    assert.equal(h, 1156301974); // pinned with the pre-cleanup src/sdf.js (same value)
   });
   await t('walk: one long frame runs at most 6 sub-steps (a slow frame cannot cascade)', () => {
     syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, 4, 4); P[4] = 0;
@@ -218,10 +207,10 @@ export default async (t) => {
     put(8, 4, 4); P[4] = 0; step(0, 0, 0, 0, 0, 0.05);
     assert.equal(Math.round(-P[4] / (18 / 120)), n);
   });
-  await t('walk: falling out of the hall bounds respawns at the spawn point', () => {
-    syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, -2.19, 4); P[4] = -3;
+  await t('walk: falling out of the world box respawns at the spawn point', () => {
+    syn(() => -1, [64, 40, 32], [0, -6, 0]); setWorld([[-1e3, -2.2, -1e3], [1e3, 1e3, 1e3]], [1.5, 2.5, 3.5]); put(8, -2.19, 4); P[4] = -3;
     step(0, 0, 0, 0, 0, 0.25);
-    assert.ok(P[0] === spawn[0] && P[1] === spawn[1] && P[2] === spawn[2] && P[3] === 0 && P[4] === 0);
+    assert.ok(P[0] === 1.5 && P[1] === 2.5 && P[2] === 3.5 && P[3] === 0 && P[4] === 0);
   });
   await t('walk: deterministic, bit-identical state for identical inputs', () => {
     const go = () => { all(); respawn(); const r = rng(9); for (let i = 0; i < 1500; i++) step(r() * 2 - 0.5, r() - 0.5, i * 0.01, r() < 0.02, r() < 0.5, 1 / 60 + (i % 3) * 0.004); return [...P]; };

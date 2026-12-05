@@ -56,7 +56,7 @@ export default async (t) => {
   });
   await t('tools.shots args: --menu name list, repeatable ;-separated --cam, shot plan names, bounded probe options', () => {
     assert.equal(menuArg(['--label', 'x']), undefined);
-    assert.deepEqual(menuArg(['--menu', '--probe']), ['start', 'pause', 'nave']);
+    assert.deepEqual(menuArg(['--menu', '--probe']), ['start', 'pause']);
     assert.deepEqual(menuArg(['--menu=pause,start,pause']), ['pause', 'start']);
     assert.throws(() => menuArg(['--menu=start,play']), /bad --menu state "play"/);
     assert.deepEqual(camsArg(['--menu']), []);
@@ -65,7 +65,7 @@ export default async (t) => {
     assert.deepEqual(shotPlan({ menu: ['start', 'pause'], cams: ['1,2,3,0,0', '4,5,6,0,0'] }).map((p) => p.name + ':' + p.kind), ['start:start', 'pause:pause', 'cam-1:cam', 'cam-2:cam']);
     assert.deepEqual(shotPlan({ cams: ['1,2,3,0,0'], out: 'close' }), [{ name: 'close', kind: 'cam', cam: '1,2,3,0,0' }]);
     assert.deepEqual(shotPlan({ cams: ['a', 'b'], out: 'v' }).map((p) => p.name), ['v-1', 'v-2']);
-    assert.deepEqual(shotPlan({ poses: ['nave', 'stairs'] }).map((p) => p.name + ':' + p.kind), ['nave:pose', 'stairs:pose']);
+    assert.deepEqual(shotPlan({ poses: ['spawn', 'door'] }).map((p) => p.name + ':' + p.kind), ['spawn:pose', 'door:pose']);
     assert.equal(optArg(['--a=1'], '--a'), '1'); assert.equal(optArg(['--a', '2'], '--a'), '2'); assert.equal(optArg(['--a', '--b'], '--a'), undefined);
     assert.deepEqual(probeOpts([]), { states: ['start'], frames: 8, capMs: 60000, dsf: [1] });
     assert.deepEqual(probeOpts(['--probe-states=play,start', '--probe-frames', '3', '--probe-cap=20']), { states: ['start', 'play'], frames: 3, capMs: 20000, dsf: [1] }); assert.deepEqual(probeOpts(['--probe-dsf=2']).dsf, [1, 2]);

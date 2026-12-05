@@ -12,47 +12,7 @@ export function getTier(s = ls(), m = typeof navigator !== 'undefined' && naviga
   return TIERS.includes(v) ? v : m && m < 4 ? 'Low' : m && m < 8 ? 'Medium' : 'High';
 }
 export function setTier(t, s = ls()) { try { s.setItem(KEY, t); } catch {} }
-// Field grid (S1+). Density samples sit at origin + (i,j,k) * VOX; negative = air.
-export const VOX = 0.25;
-export const S1_DIMS = [232, 96, 112]; // 58 x 24 x 28 m hall grid (2.5 M samples, 10 MB)
-export const S1_ORIGIN = [-30.13, -2.13, -14.13]; // off-lattice: flat layout faces never lie on a sample plane
-// The arena's seating, locked by scripts/arena.test.mjs (M2 spike): 0.5 m voxels with 0.40 m risers x 1.00 m treads (10 tiers) climb and descend reliably; 0.25 m voxels would stall from a 0.40 m riser, 0.5 m risers stall with 0.75 m treads. aisle = width of a stair aisle through tall seat blocks, ramp = vomitory slope in degrees (any of 15-25 passes).
-export const ARENA = { vox: 0.5, rise: 0.4, tread: 1, aisle: 1.2, ramp: 20 };
-export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (hall: 116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow); a sector may bake coarser (its `os`)
-export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
-// Sector table: every area is one grid on the shared lattice (origin = S1_ORIGIN + whole cells * VOX, so neighbours' overlapping samples are bit-identical). sec(cell offset, dims, content): box = [lo, hi] of the grid (unrounded).
-// Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; core = [[i0,j0,k0],[i1,j1,k1]] half-open sample-edge range this sector meshes (default all; neighbours that overlap on the lattice declare complementary ranges, mesh.js); c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
-export const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX), v = p.vox || VOX; return { origin, dims, vox: v, os: OPEN_STEP, box: [origin, origin.map((o, a) => o + dims[a] * v)], ...p }; }; // p.vox: this sector's own voxel size (a whole multiple of VOX keeps its samples on the shared lattice; k stays in cells of VOX)
-export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
-  h: 1, core: [[1, 0, 0], S1_DIMS], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
-  clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],
-  poses: [
-    { name: 'nave', position: [-19, 1.5, -3], yaw: 0.1, pitch: 0.3, fov: 0.75 },
-    { name: 'column', position: [-9.5, 1.6, 1], yaw: 0.75, pitch: 0.3, fov: 0.8 },
-    { name: 'breach', position: [-3, 1.8, -3.6], yaw: 0.42, pitch: 0.6, fov: 0.85 },
-    { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
-    { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
-  ],
-}), sec([-133, 0, 40], [136, 48, 52], { // entry corridor E: 28 x 12 x 13 m, its last 3 sample columns are the hall's first 3 (x -30.13 .. -29.63, inside the vestibule); lift = ambient floor of the area (cinema-night rule: form reads in the darkest corner), rv = ceiling scan of the hanging growth [x0, x1, z0, z1, min ceiling y, sites, vines per site, vine scale, ceiling scan top, rim radius]
-  spawn: [-57.9, -0.75, 0.3, 3.1416], sg: [-58.65, -1.24], share: 0.12, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-61.5, -55, -2, 2, 2.2, 9, 18, 1.6, 4.2, 0.7],
-  core: [[0, 0, 0], [134, 48, 52]],
-  poses: [
-    { name: 'corridor', position: [-54, 0.9, 0.6], yaw: 3, pitch: 0.2, fov: 0.6 },
-    { name: 'threshold', position: [-37, 1.4, 0.3], yaw: 0, pitch: 0.03, fov: 0.5 },
-    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 2.94, pitch: 0.06, fov: 0.6 },
-    { name: 'sigil', position: [-57.5, 0.5, 0.9], yaw: -2.06, pitch: -0.15, fov: 0.3 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
-  ],
-}), sec([368, 17, -104], [190, 40, 162], { // arena A: 95 x 20 x 81 m at 0.5 m (x 61.87 .. 156.87); rs = respawn inside it, at the vomitorium mouth; own growth (wild: moonlit tiers are planted too; the hall keeps its lit floor bare) from its own 0.3 share over the whole bowl; os = its light bake at 1 m (a quarter of the cells of the hall's 0.5 m grid would be 8x the work); y = scan start above the top tier. Listed BEFORE U: where they overlap (the ramp, x 61.87 .. 63.62) the walker reads A, whose coarse samples are all repaired; U's last sample column is only half shared with A, and a boundary column is never repaired
-  vox: 0.5, os: 1, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3], wild: 1, share: 0.3, sz: 0.42, y: [16.5, 2.5], c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32],
-  poses: [
-    { name: 'rampmouth', position: [69.3, 7.2, -6.3], yaw: 0.15, pitch: 0.22, fov: 0.65 },
-    { name: 'arenafloor', position: [100, 7.5, -2], yaw: 0.115, pitch: 0.22, fov: 0.6 },
-    { name: 'toptier', position: [66.4, 12.4, 5.7], yaw: 0.06, pitch: 0.12, fov: 0.65 },
-  ],
-}), sec([229, 10, 8], [146, 34, 96], { // undercroft U: 36.5 x 8.5 x 24 m at 0.25 m, its first 3 sample columns are the hall's last 3 (x 27.12 .. 27.62); its core runs one coarse cell (0.5 m) past the cut at x 62.37 so the mixed-resolution seam in the ramp is covered twice; lift .45 = ambient floor under the vaults (below .5: the corridor's masonry scale stays off); own sparse damp growth (0.1 share) around the barrels
-  core: [[2, 0, 0], [143, 34, 96]], lift: 0.45, share: 0.1, sz: 0.55, y: [3.2, 1.5], c: [45, 0], d: [18, 8], ds: [17, 7.5], f: [19, 8], fs: [18.5, 7.5],
-  poses: [{ name: 'undercroft', position: [31.6, 3.2, -1.1], yaw: 0.5, pitch: 0.1, fov: 0.65 }],
-})];
+export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (rgba8 over a room box: zenith cone, moon cone, teal glow, violet glow)
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
 export const sgData = ({ origin, dims, vox, lift = 0 }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), lift]);
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (render.js splits both caps over the stream slots; the WGSL `vq` reads the per-slot counts from RP[0])

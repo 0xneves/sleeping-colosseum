@@ -1,40 +1,10 @@
 import assert from 'node:assert/strict';
-import { testHall, world, sectorPrims, STRIDE } from '../src/layout.js';
-import { evalGridCPU, fieldPipes } from '../src/field.js';
+import { fieldPipes } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
-import { VOX, S1_DIMS, S1_ORIGIN, SECTORS, sgData } from '../src/quality.js';
-import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { VOX } from '../src/rooms.js';
 
-// Per-sector GPU / load data. Pure checks only (no device): the hall must feed the GPU exactly what the hall-only pipeline did.
+// GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
 export default async (t) => {
-  const hall = sectorPrims(world(1), SECTORS[0]), old = testHall(1), f = Math.fround;
-  await t('gpu: the hall sector uniform equals the old shader literals (origin, 58x24x28 m, half texel of 232x96x112); the literals are gone from the WGSL', () => {
-    let z0 = 0; while (hall.prims[z0 * STRIDE] !== 5) z0++;
-    const g = sgData(SECTORS[0], z0, hall.count);
-    assert.equal(g.length, 12);
-    assert.deepEqual(Array.from(g), [f(-30.13), f(-2.13), f(-14.13), z0, 58, 24, 28, 255, f(0.5 / 232), f(0.5 / 96), f(0.5 / 112), 0]);
-    for (const w of [SOLID_WGSL, POST_WGSL]) assert.doesNotMatch(w, /30\.13|232\.|58\.,24/);
-    assert.match(SOLID_WGSL, /sg\.o\.w\);i<u32\(sg\.s\.w/);
-  });
-  await t('gpu: the hall local prim buffer handed to the GPU is the old hall buffer (255 records) except exactly records 46 and 224 (apse recess box and dais platform stretched 1.8 m east for the door)', () => {
-    assert.equal(hall.count, old.count);
-    assert.equal(hall.prims.byteLength, old.prims.byteLength);
-    const d = [];
-    for (let r = 0; r < hall.count; r++) {
-      const a = Array.from(hall.prims.subarray(r * STRIDE, (r + 1) * STRIDE)), b = Array.from(old.prims.subarray(r * STRIDE, (r + 1) * STRIDE));
-      if (a.join() !== b.join()) d.push([r, a.map((x, i) => (x !== b[i] ? i : -1)).filter((i) => i >= 0), a.map((x, i) => +(x - b[i]).toFixed(3))]);
-    }
-    assert.deepEqual(d.map((e) => e[0]), [46, 224]);
-    for (const e of d) { assert.deepEqual(e[1], [4, 8]); assert.deepEqual([e[2][4], e[2][8]], [0.9, 0.9]); } // centre +0.9 m and half-size +0.9 m: the east face moved 1.8 m, the west face stayed
-  });
-  await t('gpu: hall mesh: 139,108 v / 277,608 t / 32 cull cells (138,872 / 277,216 before the doorway stub was opened), explicit full core = default', () => {
-    const D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-    const a = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX), b = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX, 8, [[0, 0, 0], S1_DIMS]);
-    assert.equal(a.vcount, 139108);
-    assert.equal(a.idx.length / 3, 277608);
-    assert.equal(a.cells.length, 32);
-    assert.ok(Buffer.from(a.vbuf).equals(Buffer.from(b.vbuf)) && Buffer.from(a.idx.buffer).equals(Buffer.from(b.idx.buffer)));
-  });
   await t('gpu: two overlapping grids with complementary cores mesh the union exactly once (no double-drawn overlap, no hole)', () => {
     const N = [44, 20, 22], full = new Float32Array(N[0] * N[1] * N[2]), o = [0.37, -0.21, 0.13];
     const fd = (x, y, z) => Math.min(Math.hypot(x - 5.4, y - 2.3, z - 2.7) - 2.2, Math.hypot(x - 8.6, y - 2.1, z - 2.9) - 1.9, 1.3 - y); // two merged blobs on a slab, the seam at x = 5.37..5.87 crosses the surface

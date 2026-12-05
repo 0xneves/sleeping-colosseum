@@ -2,14 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
 import { next, evt, menuKey, TITLE, fpsTick, initUI } from '../src/ui.js';
-import { makeFlora, CAP } from '../src/flora.js';
-import { testHall } from '../src/layout.js';
-import { evalGridCPU } from '../src/field.js';
-import { collide } from '../src/sdf.js';
+import { growG, roomCap } from '../src/flora.js';
+import { collideG } from '../src/sdf.js';
 import { createHash } from 'node:crypto';
-import { gridDens, makeDecor } from '../src/decor.js';
-import { bakeOpen } from '../src/light.js';
-import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP, SECTORS } from '../src/quality.js';
+import { fix } from './fixture.mjs';
 
 const mem = (init) => { const d = { ...init }; return { d, getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => (d[k] = String(v)) }; };
 const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
@@ -22,12 +18,11 @@ export default async (t) => {
     assert.ok(Q.Low.sm < Q.High.sm && Q.Low.sm == 1024);
   });
   await t('menu.tiers: flora factor 1 is the identical build, Low builds fewer plants within its caps', () => {
-    const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
-    const O = bakeOpen(dens, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP), dec = makeDecor(hall.prims, hall.count, dens);
-    const a = makeFlora(dens, O, dec.inst), b = makeFlora(dens, O, dec.inst, 11, 1), lo = makeFlora(dens, O, dec.inst, 11, Q.Low.flora);
+    const { info, dens } = fix(1, (m) => m.path[2]), drain = (g) => { let x; while (!(x = g.next()).done); return x.value; };
+    const a = drain(growG(info, info.growth.kind, dens)), b = drain(growG(info, info.growth.kind, dens, 1)), lo = drain(growG(info, info.growth.kind, dens, Q.Low.flora));
     assert.deepEqual(Array.from(b.inst), Array.from(a.inst));
-    assert.ok(lo.inst.length < a.inst.length * 0.6);
-    assert.ok(lo.draws.every((d, k) => d[2] <= Math.round(CAP[k] * Q.Low.flora)));
+    assert.ok(a.inst.length > 0 && lo.inst.length < a.inst.length * 0.6);
+    assert.ok(lo.draws.every((d, k) => d[2] <= roomCap(Q.Low.flora, !!info.sigil.ring)[k]));
   });
   await t('menu.storage: valid value wins; missing, junk and throwing storage fall back to the device guess', () => {
     assert.equal(getTier(mem({ '97.q': 'Low' }), 8), 'Low');
@@ -173,13 +168,13 @@ export default async (t) => {
     assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 12px #000/, 'start text keeps contrast on the bright floor');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
     assert.match(tpl, /small\{[^}]*margin-top:1em/, 'gap between title and subtitle'); assert.match(tpl, /\.p h1\{[^}]*font-size:1\.2em/, 'small panel header'); assert.match(tpl, /\.p\{[^}]*background:#123c/, 'translucent blue-slate panel'); assert.match(tpl, /kbd\{[^}]*font:\.85em system-ui/, 'key caps in the UI font');
-    assert.match(readFileSync(new URL('../src/poses.js', import.meta.url), 'utf8'), /TITLE_POSE = \{[^}]*fov: 0\.75/); assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
+    assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
   });
-  await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
-    const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
-    const c = collide(SECTORS[0], D, makeDecor(hall.prims, hall.count, dens));
+  await t('menu.collision: the walker field of a room (seed 1) is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
+    const { s, D } = fix(), g = collideG(s, D); let r; while (!(r = g.next()).done);
+    const c = r.value;
     assert.equal(c.length, D.length);
-    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '1f4010034bc574aed5f58acd');
+    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '50618d9a13d91a23668a0728');
   });
   await t('menu.scale: menu states render at ratio 1, playing at devicePixelRatio, and every state change re-sizes the canvas', () => {
     const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');

@@ -7,7 +7,7 @@
 //   roomRecs(maze, id)   -> the room's OWN records (12 f32 each, <= ~40 in practice, asserted <= 60)
 //   roomSector(maze, id) -> { origin:[x,y,z], dims:[nx,ny,nz], vox:.25, prims: Float32Array, n, own }: the room as a mini-sector. Box = room cells
 //                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 74x30x74 (END);
-//                           origin = S1_ORIGIN + k*VOX per axis, so every lattice sample of two overlapping sectors is the same sample; box =
+//                           origin = ORG + k*VOX per axis, so every lattice sample of two overlapping sectors is the same sample; box =
 //                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2 m touches the box, in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
 //                           own = how many of them are the room's own (all of them).

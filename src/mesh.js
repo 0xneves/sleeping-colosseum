@@ -1,7 +1,7 @@
 // Surface nets over a density grid (negative = air). Pure; no DOM.
 // Returns {vbuf: ArrayBuffer (16 B/vertex: f32x3 pos, snorm8x4 normal), vcount, idx: Uint32Array (tris, culled order),
 //   cells: [{first, count, min:[x,y,z], max:[x,y,z]}] (index ranges per XZ cull cell, empty cells omitted)}.
-// Positions here are the raw cell vertices; the GPU `proj` pass (field.js projectMesh) snaps them to the analytic surface.
+// Positions here are the raw cell vertices; the GPU `proj` pass (field.js projG) snaps them to the analytic surface.
 // Triangles wind counter-clockwise seen from the air side.
 // core = [[i0,j0,k0],[i1,j1,k1]]: only the sample EDGES whose origin sample lies in the half-open range are meshed (default: the whole grid), and only the cells those edges touch get a vertex. Two sectors that overlap on the lattice give complementary ranges, so every edge is meshed once and the overlap is not drawn twice.
 import { mceil, mfloor, mhypot, mmax, mmin, mround, F32 } from './quality.js';
