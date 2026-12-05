@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, evt, TITLE, fpsTick, initUI } from '../src/ui.js';
+import { next, evt, menuKey, TITLE, fpsTick, initUI } from '../src/ui.js';
 import { makeFlora, CAP } from '../src/flora.js';
 import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
@@ -108,7 +108,7 @@ export default async (t) => {
   });
   await t('menu.keys: pause controls tab in DOM order (Resume, then each segment row by row), no tabindex, Resume gets focus on open', () => {
     let html = '', focused = 0;
-    const btn = { children: [], focus() { focused++; } }, o = { set innerHTML(h) { html = h; }, querySelectorAll: () => [btn] };
+    const btn = { children: [], focus() { focused++; } }, o = { set innerHTML(h) { html = h; }, querySelector: () => btn, querySelectorAll: () => [btn] };
     globalThis.document = { title: '' };
     const show = initUI(o, () => {}, [['View bob', ['Off', 'On'], 1, () => {}], ['FPS', ['Off', 'On'], 0, () => {}], ['Quality', TIERS, 2, () => {}]], ['WASD:Move']);
     show(0); assert.equal(focused, 0, 'start screen does not steal focus'); show(1); assert.equal(focused, 0); show(2); assert.equal(focused, 1, 'Resume focused on open');
@@ -120,10 +120,35 @@ export default async (t) => {
     assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
     assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
   });
+  await t('menu.arrows: in the pause menu arrows walk the controls in DOM order and wrap both ways, preventDefault, no effect in states 0 and 1', () => {
+    let cur;
+    const b = Array.from({ length: 8 }, (_, i) => ({ i, focus() { cur = this; } })), o = { querySelectorAll: (q) => (q == '.p button' ? b : []) };
+    cur = b[0];
+    const press = (s, code) => { let pd = 0; menuKey(o, s, { code, target: cur, preventDefault: () => pd++ }, () => {}, () => {}); return pd; };
+    const walk = (code, n) => { const r = []; for (let k = 0; k < n; k++) { assert.equal(press(2, code), 1, code + ' prevents scrolling'); r.push(cur.i); } return r; };
+    assert.deepEqual(walk('ArrowDown', 9), [1, 2, 3, 4, 5, 6, 7, 0, 1], 'down wraps last -> first');
+    assert.deepEqual(walk('ArrowRight', 8), [2, 3, 4, 5, 6, 7, 0, 1]);
+    assert.deepEqual(walk('ArrowUp', 3), [0, 7, 6], 'up wraps first -> last');
+    assert.deepEqual(walk('ArrowLeft', 7), [5, 4, 3, 2, 1, 0, 7]);
+    cur = null; assert.equal(press(2, 'ArrowDown'), 1); assert.equal(cur.i, 0, 'nothing focused: down starts at Resume');
+    cur = b[3];
+    for (const s of [0, 1]) for (const c of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) { assert.equal(press(s, c), 0, c + s); assert.equal(cur.i, 3, 'focus untouched in state ' + s); }
+    let ev = ''; menuKey(o, 1, { code: 'Escape', preventDefault() {} }, () => {}, (v) => (ev = v)); assert.equal(ev, 'unlock', 'Esc while playing is handed to go');
+  });
+  await t('menu.lock-once: click, Enter and Space each request the pointer lock exactly once, button focused or not', () => {
+    const o = { querySelectorAll: () => [] };
+    for (const how of ['click', 'Enter', 'Space']) for (const focused of [0, 1]) {
+      let n = 0; const lock = () => n++, cur = 0, onclick = () => cur || lock(); // the overlay's click handler (ui.js: o.onclick = () => cur || lock())
+      if (how == 'click') onclick();
+      else { let pd = 0; menuKey(o, 0, { code: how, preventDefault: () => pd++ }, lock, () => {}); if (focused && !pd) onclick(); } // the browser's synthesized click on the focused prompt button only fires when keydown was not default-prevented
+      assert.equal(n, 1, how + (focused ? ' focused' : ' unfocused'));
+    }
+    assert.match(readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), /o\.onclick = \(\) => cur \|\| lock\(\)/, 'the model mirrors the real handler');
+  });
   await t('menu.structure: data-driven rows and legend, native buttons, no tooltips or copy handlers, start camera is the nave pose', () => {
     const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
-    assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.map\(/);
+    assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.join\(/);
     assert.match(main, /getPose\('nave'\)/);
     assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);

@@ -9,7 +9,7 @@ import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collide } from './sdf.js';
-import { next, evt, initUI, fpsTick } from './ui.js';
+import { next, menuKey, initUI, fpsTick } from './ui.js';
 import { P, step, spawn, lp, bobT, bob } from './player.js';
 
 /* global DEV */
@@ -69,8 +69,7 @@ async function main() {
     place(getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else { const v = getPose('nave'); cam.p = [...v.position]; cam.yaw = v.yaw; cam.pitch = v.pitch; look(spawn[3], 0); } // start screen: the nave vista (CSS sways the canvas); the first walking frame takes the camera over
-  const clr = () => (keys = {});
-  // The single user-gesture entry (enter / resume): AUDIO HOOK, unlock or create the AudioContext here. A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
+  // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
@@ -85,15 +84,14 @@ async function main() {
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
-    if (e == 'unlock') clr();
-    if (n != st) { st = n; paused = +(n != 1); ui(n); if (n != 1) document.exitPointerLock(); }
+    if (e > 'u') keys = {}; // 'unlock'
+    if (n != st) { st = n; ui(n); if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
     if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
-    const v = evt(st, e.code);
-    if (v) v == 'lock' ? lock() : go(v);
+    menuKey(o, st, e, lock, go);
     if (e.code == 'KeyF' && !e.repeat) fb[1 - F.f].click();
     if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
   });
