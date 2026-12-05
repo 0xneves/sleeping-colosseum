@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL } from './gen.js';
 import { roomSector, roomInfo } from './rooms.js';
-import { mk, update, nbrs, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
 import { fieldPipes, fieldG, projG } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { getPose, POSES, views } from './poses.js';
@@ -21,7 +21,7 @@ async function main() {
   if (!g) return;
   // World: seed = ?seed= (unsigned integer) or a fresh random uint32 per load. gen(seed) -> maze; rooms are built one at a time as mini-sectors by `build` below and streamed around the walker (src/stream.js decides which).
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed), V = views(maze);
-  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, T0 = DEV && performance.now(), dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], pump: 0, pumpN: 0, pumpMax: 0 });
+  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, T0 = DEV && performance.now(), dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0 });
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9, maze.H * CELL + 2]]; // respawn box = the maze extent
   setWorld(bnd, SPW);
@@ -92,6 +92,14 @@ async function main() {
     L[0] += e.movementX * 0.0025;
     L[3] = mmax(-1.5, mmin(1.5, L[3] - e.movementY * 0.0025));
   });
+  // DEV only (tools/shots.mjs --walk): __walk(n) sprints the real walker (player.step on the streamed collision) through door and room-centre waypoints of the first n rooms of the main path; resolves with frame-gap, streaming and stall statistics.
+  let walk = 0;
+  if (DEV) window.__walk = (n = 8) => new Promise((ok) => {
+    const way = [], pa = maze.path.slice(0, n), I = (id) => roomInfo(maze, id), mid = (id) => [(I(id).cell[0] + I(id).cell[2]) / 2, I(id).fy, (I(id).cell[1] + I(id).cell[3]) / 2];
+    for (let k = 0; k < pa.length - 1; k++) way.push(I(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, mid(pa[k + 1]));
+    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, seen: [] };
+    dbg.pumpMax = 0;
+  });
   // DEV only (tools/shots.mjs --bench): n back-to-back frames after warm-up, each awaited on the GPU queue (no rAF). mode 0 = governor off (native size x tier scale, no cap); mode 1 = cap + the shipped `gov` on a virtual 16.7 ms clock, fed GPU ms (g.ts) or wall ms, resized on every change, run until 4.5 s without a change (max 1500 frames), then measured at the settled scale.
   // Returns {mean, p50, p95, worst, gpu (mean timestamp ms or null), ts, n (governor scale steps / 20), w, h, wall mean}; the live governor is paused (busy) while it runs.
   if (DEV) window.__bench = async (n = 120, warm = 10, mode) => {
@@ -117,6 +125,20 @@ async function main() {
   const kd = (a, b) => +(keys[a] || keys[b] || 0);
   const frame = (now) => {
     const dt = mmin((now - last) / 1000, 0.05); last = now;
+    if (DEV && walk) {
+      const w = walk.way[walk.i], dx = w[0] - P[0], dz = w[2] - P[2], d = Math.hypot(dx, dz), W = walk, id = roomAt(maze, P[0], P[2]);
+      W.gaps.push(now - (W.pn || now)); W.pn = now;
+      if (id != W.seen.at(-1)) W.seen.push(id);
+      if (d < 0.45) W.i++, (W.best = 1e9);
+      else if (d < W.best - 0.01) W.best = d, (W.stall = 0);
+      else W.stall++;
+      if (P[10] < 0.5 && d > 1) W.slow++; // frames standing still away from the waypoint (blocked by a plug / not yet built)
+      if (W.i >= W.way.length || W.stall > 240) {
+        const g = [...W.gaps].sort((a, b) => a - b), r = (v) => mround(v * 100) / 100;
+        keys.KeyW = keys.ShiftLeft = 0; walk = 0;
+        W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(g.reduce((a, b) => a + b, 0) / g.length), gapP95: r(g[mround(g.length * 0.95) - 1]), gapMax: r(g.at(-1)), over25: g.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, rooms: W.seen.join('>'), live: SS.live.length });
+      } else { L.fill(Math.atan2(dz, dx), 0, 3); keys.KeyW = 1; keys.ShiftLeft = 1; }
+    }
     if (!paused) {
       for (let i = 0; i < 6; i += 3) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);
       cam.yaw = L[2]; cam.pitch = L[5];
@@ -135,7 +157,7 @@ async function main() {
     {
       const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have), pm = DEV && performance.now();
       cur = r.cur;
-      for (const id of r.evict) drop(id);
+      for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
       if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job(build(id, [])) }; }
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14

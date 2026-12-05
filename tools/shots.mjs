@@ -157,9 +157,20 @@ try {
     if (d) { console.log(`seed ${seed} DEV: first walkable ${d.ttfw?.[0]} ms after navigation (${d.ttfw?.[1]} ms after the renderer was ready) | pump per frame avg ${d.pumpAvg.toFixed(2)} max ${d.pumpMax.toFixed(2)} ms over ${d.frames} frames | ${d.rooms.length} rooms built`); for (const r of d.rooms) console.log(`   room ${r.id} ${r.arch}: ${r.v} v ${r.t} t, ${r.frames} frames | stage:frames:ms ${r.st}`); }
     for (const l of logs) console.log('   ' + l);
   };
+  // --walk[=N] (needs --dev): per seed a fresh page, then the page's own walker sprints through the first N rooms of the main path (window.__walk); prints the statistics.
+  const walkN = flag('--walk') ? 10 : +(A.find((x) => x.startsWith('--walk='))?.slice(7) || 0);
+  const walkSeed = async (seed) => {
+    logs.length = 0;
+    await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
+    await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
+    const r = await page.evaluate((n) => window.__walk(n), walkN);
+    console.log(`seed ${seed} WALK ${walkN} rooms: ${JSON.stringify(r)}`);
+    for (const l of logs) console.log('   ' + l);
+  };
   for (const vp of vps) {
     [W, H] = vp; await setVp();
     for (const seed of seedList) if (wantViews) { try { await shootViews(seed); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry seed ${seed}: ${e.message}`); await shootViews(seed); } }
+    if (walkN) for (const seed of seedList.length ? seedList : [1]) await walkSeed(seed);
     for (const n of plan) {
       try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n.name}: ${e.message}`); await shoot(n); } // one bounded retry
     }
