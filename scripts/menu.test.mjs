@@ -166,9 +166,9 @@ export default async (t) => {
     assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
     assert.match(tpl, /\.p\{[^}]*max-height:85vh;overflow:auto/, 'panel scrolls on short viewports');
     assert.match(tpl, /\.p\{[^}]*width:min\(34em,84vw\)/, 'wide on desktop, about 8% margin each side at 390 px'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
-    assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.8em/);
+    assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.95em/);
     const kbd = tpl.match(/kbd\{([^}]*)\}/)[1]; assert.match(kbd, /border-radius/); assert.ok(!/monospace|border:1px solid(?! #abd)/.test(kbd), 'soft key caps: rounded, palette fill, UI font');
-    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 60%,#0006\),linear-gradient\(#0000 35%,#0008\)/, 'start vignette and a light lower scrim (no near-black band)'); assert.match(tpl, /\.g\{font-size:clamp\(16px,1\.5vw,24px\)/); assert.match(tpl, /small\{[^}]*font-size:clamp\(14px,1\.5vw,18px\)/, 'scale: title 64 > prompt 24 > subtitle 18 at desktop');
+    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 60%,#0006\),linear-gradient\(#0000 35%,#0008\)/, 'start vignette and a light lower scrim (no near-black band)'); assert.match(tpl, /\.g\{font-size:clamp\(16px,1\.5vw,24px\)/); assert.match(tpl, /small\{[^}]*font-size:clamp\(15px,1\.5vw,18px\)/, 'scale: title 64 > prompt 24 > subtitle 18 at desktop');
     assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 12px #000/, 'start text keeps contrast on the bright floor');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
     assert.match(tpl, /small\{[^}]*margin-top:1em/, 'gap between title and subtitle'); assert.match(tpl, /\.p h1\{[^}]*font-size:1\.2em/, 'small panel header'); assert.match(tpl, /\.p\{[^}]*background:#123c/, 'translucent blue-slate panel'); assert.match(tpl, /kbd\{[^}]*font:\.85em system-ui/, 'key caps in the UI font');
@@ -179,6 +179,12 @@ export default async (t) => {
     const c = collide(D, S1_DIMS, S1_ORIGIN, VOX, makeDecor(hall.prims, hall.count, dens));
     assert.equal(c.length, D.length);
     assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), 'ec591be7f25bb3c1e65523d3');
+  });
+  await t('menu.scale: menu states render at ratio 1, playing at devicePixelRatio, and every state change re-sizes the canvas', () => {
+    const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /const r = \(st == 1 \? devicePixelRatio \|\| 1 : 1\) \* q\.scale;/, 'state 1 uses the real ratio, 0 (start) and 2 (pause) use 1');
+    assert.match(main, /if \(n != st\) \{ st = n; ui\(n\); resize\(\);/, 'the canvas is re-sized right after the state changes');
+    assert.match(main, /addEventListener\('resize', resize\);\s*resize\(\);/, 'and on window resize and once at load');
   });
   await t('menu.title: the old name is gone everywhere; the working title is one line in one tracked file; template has no name', async () => {
     const { execSync } = await import('node:child_process'), { existsSync } = await import('node:fs');

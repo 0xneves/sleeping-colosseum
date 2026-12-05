@@ -137,7 +137,7 @@ try {
     await page.goto(devBase, { waitUntil: 'load' });
     await page.waitForFunction('window.__ready === true', { timeout: Math.max(1000, Math.min(60000, left())), polling: 100 });
     const i = await page.evaluate(() => { const c = document.querySelector('canvas'); return { adapter: window.__gpu, vis: document.visibilityState, focus: document.hasFocus(), canvas: `${c.width}x${c.height}`, dpr: devicePixelRatio }; });
-    console.log(`PROBE adapter: ${i.adapter}\nPROBE visibilityState ${i.vis}, hasFocus ${i.focus}, canvas ${i.canvas}, devicePixelRatio ${i.dpr} (deviceScaleFactor ${d}), viewport ${W}x${H}, cap ${pr.capMs / 1000} s, ${pr.frames} frames per row\nPROBE state  rAF mean  rAF max  GPU mean  GPU max   (ms; rAF n/a = no rAF while hidden)`);
+    console.log(`PROBE adapter: ${i.adapter}\nPROBE visibilityState ${i.vis}, hasFocus ${i.focus}, canvas ${i.canvas}, devicePixelRatio ${i.dpr} (deviceScaleFactor ${d}), viewport ${W}x${H}, cap ${pr.capMs / 1000} s, ${pr.frames} frames per row\nPROBE state  rAF mean  rAF max  GPU mean  GPU max  canvas   (ms; rAF n/a = no rAF while hidden)`);
     for (const st of pr.states) {
       if (!left()) { console.log(`PROBE cap reached: skipped ${st} and after`); break; }
       if (st != 'start') { await page.evaluate((s) => { s == 'pause' ? (__go('lock'), __go('unlock')) : __go('lock'); }, st); await sleep(500); } // no real pointer lock needed
@@ -145,10 +145,10 @@ try {
       const row = await Promise.race([page.evaluate(async (n) => {
         const ts = await new Promise((ok) => { const t = []; const g = (x) => (t.push(x), t.length <= n ? requestAnimationFrame(g) : ok(t)); requestAnimationFrame(g); setTimeout(() => ok(t), 3000); });
         const d = ts.slice(1).map((x, k) => x - ts[k]), b = await window.__bench(n, 2);
-        return { rafMean: d.length ? d.reduce((a, x) => a + x, 0) / d.length : null, rafWorst: d.length ? Math.max(...d) : null, gpuMean: b.mean, gpuWorst: b.worst };
+        return { rafMean: d.length ? d.reduce((a, x) => a + x, 0) / d.length : null, rafWorst: d.length ? Math.max(...d) : null, gpuMean: b.mean, gpuWorst: b.worst, canvas: `${document.querySelector('canvas').width}x${document.querySelector('canvas').height}` };
       }, n).catch(() => null), sleep(left()).then(() => null)]);
       if (!row) { console.log(`PROBE cap reached (or the page went away) while timing ${st}; stopping with the rows above`); break; }
-      console.log(`PROBE ${st.padEnd(6)} ${f(row.rafMean)} ${f(row.rafWorst)} ${f(row.gpuMean)} ${f(row.gpuWorst)}`);
+      console.log(`PROBE ${st.padEnd(6)} ${f(row.rafMean)} ${f(row.rafWorst)} ${f(row.gpuMean)} ${f(row.gpuWorst)}  ${row.canvas}`);
     }
     }
   } catch (e) { console.log(`PROBE FAILED (screenshots are unaffected): ${e.message}`); }

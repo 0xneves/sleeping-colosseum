@@ -85,7 +85,7 @@ async function main() {
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
     if (e > 'u') keys = {}; // 'unlock'
-    if (n != st) { st = n; ui(n); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
+    if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
@@ -115,7 +115,7 @@ async function main() {
   };
   const iv = []; let ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
-    const r = (devicePixelRatio || 1) * q.scale;
+    const r = (st == 1 ? devicePixelRatio || 1 : 1) * q.scale; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
     canvas.height = Math.max(1, (canvas.clientHeight * r) | 0);
   };
