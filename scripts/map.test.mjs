@@ -242,6 +242,7 @@ export default async (t) => {
     assert.deepEqual(Array.from(F.inst), Array.from(F2.inst));
     const c = F.draws.map((d) => d[2]);
     assert.ok(c.every((v, k) => v <= Math.round(CAP[k] * sh[1])), 'E caps ' + c);
+    console.log('     E flora draws grass/fern/flower/root/fungi ' + c);
     assert.ok(c[0] >= 100 && c[4] == 0 && c[1] >= 10 && c[3] >= 8, 'E plants (no fungi: roots own the growth) ' + c);
     for (let i = 0; i < F.inst.length; i += 12) { const [x, y, z] = F.inst.subarray(i, i + 3); assert.ok(x < -32.4 && x > -62.3 && z > -3 && z < 7.5 && y > -1.2 && y < 4.5, `outside E ${x},${y},${z}`); }
     assert.equal(F.anch.length, 256);

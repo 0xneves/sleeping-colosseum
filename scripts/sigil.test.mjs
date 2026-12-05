@@ -151,7 +151,7 @@ export default async (t) => {
     };
     const los = (c, p) => { const v = p.map((q, i) => q - c[i]), n = Math.hypot(...v); for (let t = 0.1; t < n - 0.1; t += 0.1) if (dW(...c.map((q, i) => q + v[i] * t / n)) > 0) return 0; return 1; };
     const inF = (q, m = 0.95) => q[2] > 0 && Math.abs(q[0]) < m && Math.abs(q[1]) < m;
-    const col = [[-55.8, 2.7, 0.5], [-62.1, 1.5, -0.3], [-58, 1.9, 0.2]].map((p) => ndc(P.corridor, p));
+    const col = [[-56, 2.3, 0.5], [-62.1, 1.5, -0.3], [-58, 1.9, 0.2]].map((p) => ndc(P.corridor, p));
     assert.ok(col.every((q) => inF(q)), 'the collapse, the lit end wall and the beam are in the corridor frame ' + JSON.stringify(col));
     assert.ok(los(P.corridor.position, [-62.1, 1.5, -0.3]), 'the lit end wall is in line of sight from the corridor pose');
     const hall = ndc(P.threshold, [-10, 3, 0]);

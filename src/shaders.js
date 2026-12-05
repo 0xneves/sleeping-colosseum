@@ -213,8 +213,8 @@ const SGP=array<vec4<f32>,2>(vec4(-58.65,.15,-1.24,.4),vec4(0.,0.,1.,3.));
 fn sgl(p:vec3<f32>,c:vec4<f32>,f:vec4<f32>)->f32{
 let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
 if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
-var g=atan2(q.y,q.x);g=g-1.2566*floor(g/1.2566);let s=f.w;
-let b=.3+.2*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*.8*g/1.2566);}
+var g=atan2(q.y,q.x)/1.2566;let k=floor(g);g=g-k;let s=f.w;
+let b=.3+.2*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*.8*g+.07*hr(s,k,1.));}
 return d;}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
@@ -440,7 +440,7 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-63.,w.x)*step(w.x,23.3)*(1.+3.*step(w.x,-30.))*dt;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-63.,w.x)*step(w.x,23.3)*(1.+1.3*step(w.x,-30.))*dt;
 let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.0185*ph+gf*.04,d);}
