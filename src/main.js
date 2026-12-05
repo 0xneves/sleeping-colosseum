@@ -35,7 +35,8 @@ async function main() {
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
   function* build(id, tm) {
-    const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]); }; // [stage, frames since the job began, ms since it began]
+    if (DEV) dbg.stage = [id, 'density'];
+    const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]), (dbg.stage = [id, { density: 'f16', f16: 'mesh', mesh: 'project', project: 'open', open: 'grow', grow: 'glow', glow: 'collide', collide: 'sigil', sigil: 'commit', commit: 'next room' }[k] || k]); }; // [stage, frames since the job began, ms since it began]; DEV: dbg.stage = [room, the stage running next] for the worstPump report
     const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP, lift: 0.2 }; // lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
     const core = coreOf(sc, o);
     const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox); mark('density');
@@ -105,7 +106,7 @@ async function main() {
   if (DEV) window.__walk = (n = 8) => new Promise((ok) => {
     const way = [], pa = maze.path.slice(0, n), I = (id) => roomInfo(maze, id), mid = (id) => [(I(id).cell[0] + I(id).cell[2]) / 2, I(id).fy, (I(id).cell[1] + I(id).cell[3]) / 2];
     for (let k = 0; k < pa.length - 1; k++) way.push(I(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, mid(pa[k + 1]));
-    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, seen: [], gpu: [], pms: [], peak: { totalBytes: 0 } };
+    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, seen: [], gpu: [], pms: [], pw: [], cpu: [], peak: { totalBytes: 0 } };
     window.__trk.resetPeak();
     dbg.pumpMax = 0;
   });
@@ -133,6 +134,7 @@ async function main() {
   let last = performance.now(), last0 = last;
   const kd = (a, b) => +(keys[a] || keys[b] || 0);
   const frame = (now) => {
+    if (DEV) dbg.c0 = performance.now(); // DEV: main-thread work of this frame callback (cpuFrame)
     const dt = mmin((now - last) / 1000, 0.05); last = now;
     if (DEV && walk) {
       const w = walk.way[walk.i], dx = w[0] - P[0], dz = w[2] - P[2], d = Math.hypot(dx, dz), W = walk, id = roomAt(maze, P[0], P[2]);
@@ -147,7 +149,8 @@ async function main() {
         const ga = W.gaps, r = (v) => mround(v * 100) / 100, fs = stats(ga), pm = stats(W.pms), mm = W.peak, gb = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, MB(v)]));
         keys.KeyW = keys.ShiftLeft = 0; walk = 0;
         W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(ga.reduce((a, b) => a + b, 0) / ga.length), gapP95: r(fs.p95), gapMax: r(fs.max), over25: ga.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, rooms: W.seen.join('>'), live: SS.live.length,
-          boundaries: W.seen.length - 1, frame: rnd(fs), frameSource: g.ts ? 'rAF intervals (GPU timestamps below; the governor is fed them)' : 'rAF intervals (no timestamp-query: the governor is fed rAF intervals)', gpuMs: g.ts && W.gpu.length ? rnd(stats(W.gpu)) : null,
+          boundaries: W.seen.length - 1, frame: rnd(fs), frameSource: 'frame / gapP95 / gapMax = rAF intervals, distorted by the hidden-window wake capture (not a frame-time measure); cpuFrame = main-thread work per frame callback incl. the pump; gpuMs = GPU timestamps' + (g.ts ? ' (the governor is fed them)' : ' (no timestamp-query: the governor is fed rAF intervals)'),
+          cpuFrame: stats(W.cpu), worstPump: W.pw.sort((a, b) => b.ms - a.ms).slice(0, 5).map((x) => ({ ms: r(x.ms), stage: x.stage, room: x.room })), gpuMs: g.ts && W.gpu.length ? rnd(stats(W.gpu)) : null,
           governor: { n: gv.n, of: 20, scale: gv.n / 20, off: !!window.__off, canvas: [canvas.width, canvas.height], css: [canvas.clientWidth, canvas.clientHeight], dpr: devicePixelRatio, effectiveScale: r(canvas.width / (canvas.clientWidth * devicePixelRatio)) },
           pump: rnd({ n: pm.n, p50: pm.p50, p95: pm.p95, max: pm.max }),
           memory: { estimateMB: MB(mm.totalBytes), gpuMB: MB(mm.gpuBytes), cpuMB: MB(mm.cpuBytes), liveRooms: mm.rooms, gpuByKindMB: gb(mm.gpu), cpuByKindMB: gb(mm.cpu), transientGpuPeakMB: MB(window.__trk.peak()), unknownTextureFormats: mm.unknown, jsHeapMB: performance.memory ? { used: MB(performance.memory.usedJSHeapSize), total: MB(performance.memory.totalJSHeapSize), limit: MB(performance.memory.jsHeapSizeLimit) } : null } });
@@ -174,8 +177,9 @@ async function main() {
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
       if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job(build(id, [])) }; }
+      if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14
-      if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); walk && walk.pms.push(d); }
+      if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); if (walk) walk.pms.push(d), walk.pw.push({ ms: d, stage: dbg.s0 ? dbg.s0[1] + (dbg.stage[1] != dbg.s0[1] ? '>' + dbg.stage[1] : '') : 'idle', room: jb ? jb.id : null}); }
       sr = [cur, ...nbrs(maze, cur)].every((id) => rooms.has(id));
       if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
     }
@@ -190,6 +194,7 @@ async function main() {
     window.__ms = ivs / iv.length;
     if (++ready >= 4 && sr) window.__ready = true; // the page is ready once the walker's room and ring 1 are drawable
     if (DEV) { dbg.frames++; dbg.cells = k; if (!sr0) dbg.preN = fr, (dbg.preMax = mmax(dbg.preMax, d)); } // preN / preMax: frames and the longest rAF gap before the first walkable room (a throttled hidden page shows up here)
+    if (DEV && walk) walk.cpu.push(performance.now() - dbg.c0);
     requestAnimationFrame(frame);
   };
   ui(st);

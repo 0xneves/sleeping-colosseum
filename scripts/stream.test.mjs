@@ -246,8 +246,8 @@ const run = async (t) => {
     assert.deepEqual(r.value, bakeOpen(dens, sc.origin, size, OPEN_STEP, TOP), 'slabbed openness bake is byte-identical');
     assert.ok(y >= Math.ceil(size[2] / OPEN_STEP / 2), 'one yield per 2-cell z slab, got ' + y);
   });
-  await t('stream: CPU build stages (seeds 7, 1, 42, main path incl. END): yield per bounded unit, max single-step ms per stage (report), second-largest step < 12 ms (soft)', () => {
-    const DG = decorGeo(), PG = plantGeo(), T = {}, T2 = {}, Y = {}, ends = [], top = (k, ms) => { if (ms > (T[k] || 0)) T2[k] = T[k] || 0, T[k] = ms; else if (ms > (T2[k] || 0)) T2[k] = ms; }; // T: max step, T2: the second largest (a lone GC pause or a loaded machine hits one step; a monolithic stage is slow in every room)
+  await t('stream: CPU build stages (seeds 7, 1, 42, main path incl. END): yield per bounded unit, max single-step ms per stage (report), 90th percentile of the per-room max step < 12 ms (soft)', () => {
+    const DG = decorGeo(), PG = plantGeo(), T = {}, L = {}, Y = {}, ends = [], top = (k, ms) => { T[k] = Math.max(T[k] || 0, ms); (L[k] ||= []).push(ms); }; // T: max step; L: the max step of each call (one per room, per cluster for glow): a loaded machine or a GC pause hits a few rooms, a monolithic stage is slow in most of them
     const drain = (k, g, min) => { let r, y = 0, mx = 0; for (;;) { const t0 = performance.now(); r = g.next(); mx = Math.max(mx, performance.now() - t0); if (r.done) break; y++; } top(k, mx); (Y[k] ||= []).push([y, min]); return r.value; };
     const once = (k, f) => { const t0 = performance.now(), v = f(); top(k, performance.now() - t0); return v; };
     let rooms = 0;
@@ -268,7 +268,7 @@ const run = async (t) => {
     assert.equal(ends.length, 3, 'the END court is on every main path measured');
     for (const [k, l] of Object.entries(Y)) for (const [y, min] of l) assert.ok(y >= min, `${k}: ${y} yields < ${min} (a stage that runs in fewer steps than it has units of work)`);
     console.log(`     max single step over ${rooms} rooms (ms, Node, this machine): ` + Object.entries(T).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' | '));
-    for (const k in T) assert.ok(T2[k] < 12, `${k}: steps of ${T[k].toFixed(1)} / ${T2[k].toFixed(1)} ms (soft bound 12 ms on the second largest)`);
+    for (const k in L) { const p90 = [...L[k]].sort((x, y) => x - y)[Math.ceil(0.9 * L[k].length) - 1]; assert.ok(p90 < 12, `${k}: p90 of the per-room max step ${p90.toFixed(1)} ms (max ${T[k].toFixed(1)}; soft bound 12 ms)`); }
   });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;

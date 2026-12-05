@@ -50,11 +50,11 @@ export default async (t) => {
     assert.throws(() => govLive(['--gov=auto']), /bad --gov/);
   });
   await t('measure.report: one block per configuration with first room (both clocks, throttle flag), walk stats, governor, pump and memory', () => {
-    const walk = { reached: true, boundaries: 9, frames: 600, frame: { n: 599, p50: 16.7, p95: 20, max: 40, over16_6: 300, over33_3: 2 }, governor: { n: 18, scale: 0.9 }, pump: { p95: 2, max: 4 }, built: 12, evicted: 3, memory: { estimateMB: 80, gpuMB: 60, cpuMB: 20 } };
+    const walk = { reached: true, boundaries: 9, frames: 600, frame: { n: 599, p50: 16.7, p95: 20, max: 40, over16_6: 300, over33_3: 2 }, governor: { n: 18, scale: 0.9 }, pump: { p95: 2, max: 4 }, cpuFrame: { n: 599, p50: 4, p95: 6, max: 9, over16_6: 0, over33_3: 0 }, worstPump: [{ ms: 4.1, stage: 'mesh', room: 3 }], built: 12, evicted: 3, memory: { estimateMB: 80, gpuMB: 60, cpuMB: 20 } };
     const ok = measureReport({ cfg: { w: 2560, h: 1440, dsf: 1 }, seed: 7, tier: 'High', gov: true, walkN: 10, first: { ttfw: [1500.4, 900.2], preN: 40, preMax: 120.04 }, walk, env: { adapter: 'x' } });
     assert.deepEqual(ok.config, { viewport: '2560x1440', dsf: 1, tier: 'High', governor: 'live', seed: 7, walkRooms: 10 });
     assert.equal(ok.firstRoom.fromNavigationMs, 1500.4); assert.equal(ok.firstRoom.fromPipelineReadyMs, 900.2); assert.equal(ok.firstRoom.longestRafGapBeforeWalkableMs, 120); assert.equal(ok.firstRoom.mayBeInflatedByThrottling, false); assert.match(ok.firstRoom.note, /BEFORE navigation/);
-    assert.equal(ok.walk.boundariesOk, true); assert.equal(ok.walk.memory, undefined); assert.deepEqual(ok.memory, walk.memory); assert.equal(ok.walk.frame.p95, 20);
+    assert.equal(ok.walk.boundariesOk, true); assert.equal(ok.walk.memory, undefined); assert.deepEqual(ok.memory, walk.memory); assert.equal(ok.walk.frame.p95, 20); assert.equal(ok.walk.cpuFrame.over33_3, 0); assert.deepEqual(ok.walk.worstPump[0], { ms: 4.1, stage: 'mesh', room: 3 }); // main-thread frame time + the stage behind the worst pump frames pass through
     const th = measureReport({ cfg: { w: 1, h: 1, dsf: 2 }, seed: 1, tier: undefined, gov: false, walkN: 5, first: { ttfw: [9000, 8000], preN: 5, preMax: 1000 }, walk: { ...walk, boundaries: 4 }, env: {} });
     assert.equal(th.firstRoom.mayBeInflatedByThrottling, true); assert.equal(th.walk.boundariesOk, false); assert.equal(th.config.governor, 'off'); assert.equal(th.config.tier, 'page default');
     assert.equal(measureReport({ cfg: { w: 1, h: 1, dsf: 1 }, seed: 1, gov: true, walkN: 2, first: { preN: 0, preMax: 0 }, walk, env: {} }).firstRoom.mayBeInflatedByThrottling, true); // never walkable: flagged
@@ -65,8 +65,8 @@ export default async (t) => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!/src\/measure\.js/.test(r.stdout), 'measure.js listed in the release modules');
     const html = readFileSync('dist/.check-measure.html', 'utf8');
-    for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3']) assert.ok(!html.includes(w), w + ' leaked into the release');
+    for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3', 'cpuFrame', 'worstPump', 'hidden-window wake']) assert.ok(!html.includes(w), w + ' leaked into the release');
     const d = spawnSync(process.execPath, ['build.mjs', '--dev', '--out', 'dist/.check-measure-dev.html'], { encoding: 'utf8' });
-    assert.equal(d.status, 0, d.stderr); assert.match(readFileSync('dist/.check-measure-dev.html', 'utf8'), /transientGpuPeakMB/);
+    assert.equal(d.status, 0, d.stderr); { const dh = readFileSync('dist/.check-measure-dev.html', 'utf8'); assert.match(dh, /transientGpuPeakMB/); for (const w of ['cpuFrame', 'worstPump', 'distorted by the hidden-window wake capture']) assert.ok(dh.includes(w), w + ' missing from the DEV build'); }
   });
 };
