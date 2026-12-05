@@ -93,7 +93,7 @@ export default async (t) => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
     assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
-    assert.match(rules.find((r) => r[1].trim() == '.a0 .g')[2], /animation:b 2s infinite alternate/); assert.match(css, /@keyframes b\{to\{opacity:\.7\}\}/, 'the pulse never dims below .7');
+    assert.match(rules.find((r) => r[1].trim() == '.a0 .g')[2], /animation:b 2s infinite alternate/); assert.match(css, /@keyframes b\{to\{opacity:\.85\}\}/, 'the pulse never dims below .85');
     assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['#o.a2']);
     assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}\.a1\{transition:none\}\}/);
     const tr = rules.filter((r) => /transition:(?!none)/.test(r[2])).map((r) => r[1].trim());
@@ -121,12 +121,12 @@ export default async (t) => {
     assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
     assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
   });
-  await t('menu.panel: pause panel is two columns (settings, then controls legend) under a full-width Resume, controls in the required DOM order', () => {
+  await t('menu.panel: pause panel is two columns (settings, then controls legend) under a title header and a full-width Resume (header not focusable), controls in the required DOM order', () => {
     let html = ''; globalThis.document = { title: '' };
     initUI({ set innerHTML(h) { html = h; }, querySelector: () => ({}), querySelectorAll: () => [] }, () => {}, [['View bob', ['Off', 'On'], 1, () => {}], ['Quality', TIERS, 2, () => {}]], ['WASD:Move', 'Esc:Pause']);
     delete globalThis.document;
     const p = html.slice(html.indexOf('<div class=p>')), cols = p.split('<div><h3>').slice(1);
-    assert.equal(cols.length, 2, 'two column blocks'); assert.match(p, /^<div class=p><button class=r>Resume<\/button><div><h3>Settings/); assert.match(cols[1], /^Controls<\/h3><div class=w><kbd>WASD<\/kbd><span>Move<\/span>/);
+    assert.equal(cols.length, 2, 'two column blocks'); assert.ok(p.startsWith(`<div class=p><h1>${TITLE}</h1><button class=r>Resume</button><div><h3>Settings`)); assert.match(cols[1], /^Controls<\/h3><div class=w><kbd>WASD<\/kbd><span>Move<\/span>/);
     assert.ok(cols[0].indexOf('<button aria-pressed') > 0 && !/<button/.test(cols[1]), 'every settings button sits in column one, the legend has none');
     assert.deepEqual([...p.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ['Resume', 'Off', 'On', 'Low', 'Medium', 'High']);
   });
@@ -165,12 +165,13 @@ export default async (t) => {
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
     assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
     assert.match(tpl, /\.p\{[^}]*max-height:85vh;overflow:auto/, 'panel scrolls on short viewports');
-    assert.match(tpl, /\.p\{[^}]*width:min\(29em,86vw\)/, 'about 30em with its padding, never wider than the viewport minus a margin'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
+    assert.match(tpl, /\.p\{[^}]*width:min\(34em,84vw\)/, 'wide on desktop, about 8% margin each side at 390 px'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
     assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.8em/);
     const kbd = tpl.match(/kbd\{([^}]*)\}/)[1]; assert.match(kbd, /border-radius/); assert.ok(!/monospace|border:1px solid(?! #abd)/.test(kbd), 'soft key caps: rounded, palette fill, UI font');
-    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 60%,#0006\),linear-gradient\(#0000 55%,#0007\)/, 'start vignette and a light lower scrim (no near-black band)'); assert.match(tpl, /\.g\{font-size:clamp\(16px,1\.5vw,24px\)/); assert.match(tpl, /small\{[^}]*font-size:clamp\(14px,1\.5vw,18px\)/, 'scale: title 64 > prompt 24 > subtitle 18 at desktop');
+    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 60%,#0006\),linear-gradient\(#0000 35%,#0008\)/, 'start vignette and a light lower scrim (no near-black band)'); assert.match(tpl, /\.g\{font-size:clamp\(16px,1\.5vw,24px\)/); assert.match(tpl, /small\{[^}]*font-size:clamp\(14px,1\.5vw,18px\)/, 'scale: title 64 > prompt 24 > subtitle 18 at desktop');
     assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 12px #000/, 'start text keeps contrast on the bright floor');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
+    assert.match(tpl, /small\{[^}]*margin-top:1em/, 'gap between title and subtitle'); assert.match(tpl, /\.p h1\{[^}]*font-size:1\.2em/, 'small panel header'); assert.match(tpl, /\.p\{[^}]*background:#123c/, 'translucent blue-slate panel'); assert.match(tpl, /kbd\{[^}]*font:\.85em system-ui/, 'key caps in the UI font');
     assert.match(readFileSync(new URL('../src/poses.js', import.meta.url), 'utf8'), /TITLE_POSE = \{[^}]*fov: 0\.75/); assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
