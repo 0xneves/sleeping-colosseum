@@ -10,7 +10,7 @@ export const minifyWGSL = (s) => s
 // esbuild plugin: minify every template literal in src/shaders.js (WGSL only lives there; no ${} allowed).
 const wgslPlugin = {
   name: 'wgsl-min',
-  setup: (b) => b.onLoad({ filter: /src[\\/]shaders\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
+  setup: (b) => b.onLoad({ filter: /src[\\/](shaders|giantsh)\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
 };
 
 const LIMIT = 97000;

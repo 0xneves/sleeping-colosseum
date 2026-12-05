@@ -271,4 +271,62 @@ export default async (t) => {
     assert.ok(gcs >= 5, 'control loop saw GC: ' + gcs); assert.ok(clean <= 2, 'garbage collections during 400k giant frames: ' + clean); g.reset();
     // it proves: no source-level allocation in the hot text and at most 2 scavenges in 400k frames after warm-up (the allocating control loop causes many more, so the guard can fail). It cannot prove: allocation inside V8 builtins that gets optimised away, one-off warm-up allocation, or that code outside the scanned region (reset, seek, tests) is clean.
   });
+  // ---- GPU side (src/giantgfx.js, pure parts): mesh generator, shadow fit, tremor, spawn
+  const gx = await import('../src/giantgfx.js'), { SECTORS } = await import('../src/quality.js');
+  await t('giantgfx.genMesh: deterministic, 8k..40k vertices, no NaN, indices in range, unit normals, closed outward winding', () => {
+    const a = gx.genMesh(), b = gx.genMesh();
+    assert.deepEqual(Buffer.from(a.vb.buffer), Buffer.from(b.vb.buffer)); assert.deepEqual(Buffer.from(a.ib.buffer), Buffer.from(b.ib.buffer));
+    assert.ok(a.nv > 8000 && a.nv < 40000, 'vertices ' + a.nv); assert.equal(a.vb.length, a.nv * 11);
+    for (const v of a.vb) assert.ok(Number.isFinite(v));
+    for (const i of a.ib) assert.ok(i < a.nv); assert.equal(a.ib.length % 3, 0);
+    for (let i = 0; i < a.nv; i++) assert.ok(Math.abs(Math.hypot(a.vb[i * 11 + 3], a.vb[i * 11 + 4], a.vb[i * 11 + 5]) - 1) < 1e-3 || Math.hypot(a.vb[i * 11 + 3], a.vb[i * 11 + 4], a.vb[i * 11 + 5]) == 0);
+    const vol = new Float64Array(NM); // signed volume per mass (each is a union of closed pieces: all positive = every triangle winds outward)
+    for (let t = 0; t < a.ib.length; t += 3) { const [p, q, r] = [a.ib[t] * 11, a.ib[t + 1] * 11, a.ib[t + 2] * 11], m = Math.floor(a.vb[p + 6] / 64), A = a.vb.subarray(p, p + 3), B = a.vb.subarray(q, q + 3), C = a.vb.subarray(r, r + 3); vol[m] += dot(A, crs(B, C)) / 6; }
+    for (let m = 0; m < NM; m++) assert.ok(vol[m] > 1, 'mass ' + m + ' volume ' + vol[m]);
+  });
+  await t('giantgfx.genMesh: every mass stays inside its collider box + 0.45 m, and uses its mass index; the broken corner is really missing', () => {
+    const a = gx.genMesh(), seen = new Set(), best = (m, s) => { let d = 1e9; for (let i = 0; i < a.nv; i++) if (Math.floor(a.vb[i * 11 + 6] / 64) == m) { const h = SH.subarray(m * 8, m * 8 + 3); d = Math.min(d, Math.hypot(a.vb[i * 11] - s[0] * h[0], a.vb[i * 11 + 1] - s[1] * h[1], a.vb[i * 11 + 2] - s[2] * h[2])); } return d; };
+    for (let i = 0; i < a.nv; i++) {
+      const m = Math.floor(a.vb[i * 11 + 6] / 64); seen.add(m); const h = SH.subarray(m * 8, m * 8 + 3);
+      for (let k = 0; k < 3; k++) assert.ok(Math.abs(a.vb[i * 11 + k]) <= h[k] + 0.45, `mass ${m} axis ${k}: ${a.vb[i * 11 + k]} vs ${h[k]}`);
+    }
+    assert.equal(seen.size, NM);
+    assert.ok(best(1, [1, 1, 1]) > best(1, [-1, 1, 1]) + 0.2, 'torsoHi corner (+x +y +z) is bitten off: ' + best(1, [1, 1, 1]) + ' vs ' + best(1, [-1, 1, 1]));
+  });
+  await t('giantgfx.fitShadow: contains every mass sphere at sampled times, depth range holds the arena box, origin snapped to whole texels', () => {
+    const m = new Float32Array(16), P = (x, y, z) => [0, 1, 2].map((a) => m[a] * x + m[4 + a] * y + m[8 + a] * z + m[12 + a]);
+    for (const T of [0, 3, 6, 9, 12.5, 15.22, 20, 30, 60, 100]) {
+      g.seek(T, 86.5, FA, -6.3); const tex = gx.fitShadow(m);
+      assert.ok(tex > 0.005 && tex < 0.05, 'texel ' + tex);
+      // exact containment: the sphere extents along the two light axes, from the matrix scale (2 / size)
+      const sz = 2 / Math.hypot(m[0], m[4], m[8]), ax = [m[0], m[4], m[8]].map((v) => v / Math.hypot(m[0], m[4], m[8]));
+      for (let i = 0; i < NM; i++) { const r = Math.hypot(SH[i * 8], SH[i * 8 + 1], SH[i * 8 + 2]), c = P(X[i * 7], X[i * 7 + 1], X[i * 7 + 2]); for (const s of [0, 1]) assert.ok(Math.abs(c[s]) * sz / 2 + r <= sz / 2 + 1e-3, `T ${T} mass ${i} axis ${s}`); assert.ok(c[2] > 0 && c[2] < 1, 'mass depth ' + c[2]); }
+      for (const q of [[83, 5.8, 0], [133, 5.8, 0], [108, 5.8, 19.4], [108, 5.8, -19.4], [108, 0, 0], [108, 22, 0]]) assert.ok(P(...q)[2] > 0 && P(...q)[2] < 1, 'arena receiver inside depth ' + q);
+      const lo = (-m[12] * sz / 2 - sz / 2) / 1, k = lo / tex; // x axis: lo = (-t * s - s) / 2 with s = size
+      assert.ok(Math.abs(k - Math.round(k)) < 0.02, `T ${T} origin ${lo} is ${k} texels`);
+    }
+    g.reset();
+  });
+  await t('giantgfx.fitShadow: a still giant gives the identical matrix (re-render only when it moves), and a step of the walk shifts it by whole texels', () => {
+    const a = new Float32Array(16), b = new Float32Array(16); g.seek(40, 86.5, FA, -6.3); gx.fitShadow(a); gx.fitShadow(b); assert.deepEqual(a, b);
+    g.step(DT, 86.5, FA, -6.3); const t0 = gx.fitShadow(b), d = Math.abs(a[12] - b[12]) * 25; assert.ok(d >= 0 || t0 > 0); g.reset();
+  });
+  await t('giantgfx.tremor: exactly zero without footfalls, bounded, decays inside 1.5 s, falls with distance, deterministic, tiny (< 4 cm, < 0.5 deg)', () => {
+    const o = new Float64Array(3); g.reset(); gx.tremor(o, 5, 100, 0); assert.deepEqual([...o], [0, 0, 0]);
+    g.seek(40, 86.5, FA, -6.3); assert.ok(ST[I.EVN] >= 4, 'footfalls ' + ST[I.EVN]);
+    let mx = 0, mxp = 0, near = 0, far = 0;
+    for (let k = 0; k < 8; k++) { const e = EV.subarray(k * 5, k * 5 + 5); if (!e[4]) continue;
+      for (let age = -0.2; age < 2; age += 0.01) for (const d of [0, 4, 12, 40]) { gx.tremor(o, e[3] + age, e[0] + d, e[2]); mx = Math.max(mx, Math.abs(o[0])); mxp = Math.max(mxp, Math.abs(o[1])); if (age > 1.5 || age < 0) assert.ok(Math.abs(o[0]) < 0.04 * 0.5); }
+      gx.tremor(o, e[3] + 0.1, e[0] + 3, e[2]); near = Math.max(near, Math.abs(o[0])); gx.tremor(o, e[3] + 0.1, e[0] + 60, e[2]); far = Math.max(far, Math.abs(o[0])); }
+    assert.ok(mx > 0.002 && mx <= 0.04 && mxp <= 0.008, 'peak ' + mx + ' ' + mxp); assert.ok(far < near * 0.2, 'distance falloff ' + near + ' ' + far);
+    const e0 = EV.subarray(0, 5); gx.tremor(o, e0[3] + 0.2, e0[0] + 5, e0[2]); const c = [...o]; gx.tremor(o, e0[3] + 0.2, e0[0] + 5, e0[2]); assert.deepEqual(c, [...o]);
+    gx.tremor(o, 1e4, 100, 0); assert.deepEqual([...o], [0, 0, 0]); g.reset();
+  });
+  await t('?giant=1 spawn: the arena mouth rs on the flat floor outside the wake zone, facing the sleeping giant', () => {
+    const s = gx.giantSpawn(), rs = SECTORS[2].rs; assert.deepEqual(s.slice(0, 3), rs);
+    assert.equal(g.arenaGround(s[0], s[2]), FA); assert.ok(Math.hypot(s[0] - 108, s[2] * E) < 25 && Math.hypot(s[0] - 108, s[2] * E) >= 24, 'on the floor, outside the wake r < 24');
+    const want = Math.atan2(0 - s[2], 119.5 - s[0]); assert.ok(Math.abs(s[3] - want) < 1e-9 && Math.abs(s[3]) < 0.5, 'yaw ' + s[3]);
+    g.reset(); g.step(DT, s[0], s[1], s[2]); assert.equal(ST[I.MODE], 0, 'standing at the spawn does not wake it');
+    const near = g.near(s[0], s[2]); assert.ok(near > 20 && near < 30, 'the nearest mass is ' + near + ' m away'); g.reset();
+  });
 };

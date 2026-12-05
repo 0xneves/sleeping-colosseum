@@ -11,20 +11,43 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { POSES } from '../src/poses.js';
+import * as G from '../src/giant.js';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const [W, H] = bench ? [2560, 1440] : [1600, 900];
 const cam = arg('--cam', '');
+const giant = flag('--giant'); // npm run shots:giant [-- --only a,b --label L]: the stone giant capture set (needs the DEV build for ?t=)
+// The giant set (24 PNGs): cameras are placed relative to where giant.js' own seek() puts the giant at each time T (walker fixed at the wake point).
+const WK = [86.5, 5.8, -6.3], MOUTH = [84.4, -6.3], FOV = { far: 0.55, mid: 0.8, near: 0.9 };
+const gstate = (t) => { G.seek(t, ...WK); let cx = 0, cy = 0, cz = 0; for (let i = 0; i < 17; i++) { cx += G.X[i * 7] / 17; cy += G.X[i * 7 + 1] / 17; cz += G.X[i * 7 + 2] / 17; } return { cx, cy, cz, top: G.ST[G.I.HTOP] }; };
+const aim = (p, t, fov) => [...p, Math.atan2(t[2] - p[2], t[0] - p[0]), Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov].map((v) => +v.toFixed(4));
+const walkerAt = (t, d) => { // where a walker coming from the arena mouth stands, d metres (horizontal) from the nearest mass, eye 1.7 m above the floor
+  const g = gstate(t); let p = MOUTH;
+  for (let k = 0; k <= 200; k++) { const x = MOUTH[0] + (g.cx - MOUTH[0]) * k / 200, z = MOUTH[1] + (g.cz - MOUTH[1]) * k / 200; p = [x, z]; if (G.near(x, z) <= d) break; }
+  return [p[0], G.arenaGround(p[0], p[1]) + 1.7, p[1]];
+};
+const giantSet = () => {
+  const out = [], SM = [['dormant', 0], ['rise', 6], ['stand', 12.5], ['stride', 20.2]];
+  for (const [n, t] of SM) for (const [dn, d] of [['60m', 0], ['25m', 25], ['10m', 10]]) {
+    const g = gstate(t), tgt = d == 10 ? [g.cx, Math.max(g.cy, g.top * 0.8), g.cz] : [g.cx, Math.max(g.cy, g.top * 0.55), g.cz];
+    out.push({ name: `still-${n}-${dn}`, t, cam: aim(d ? walkerAt(t, d) : [66.4, 12.4, 5.7], tgt, d ? (d == 10 ? FOV.near : FOV.mid) : FOV.far) }); // 60 m = the west top tier (pose toptier): the farthest standpoint with a clear view of the whole floor
+  }
+  for (const t of [1, 3, 5, 7, 9, 11]) out.push({ name: `rise-t${String(t).padStart(2, '0')}`, t, cam: aim([86, 7.5, -9], [118, 13, 0], 0.65) });
+  for (let k = 0; k < 6; k++) { const t = +(19.5 + k * 6.67 / 6).toFixed(3); out.push({ name: `stride-${k}-t${t}`, t, cam: aim([88, 7.5, 10], [112, 11, -1], 0.85) }); }
+  const o = arg('--only', '');
+  return o ? out.filter((s) => o.split(',').some((q) => s.name.includes(q))) : out;
+};
+const GS = giant ? giantSet() : [];
 const menu = flag('--menu');
-const names = menu ? ['start', 'pause', 'nave'] : cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
+const names = giant ? GS.map((s) => s.name) : menu ? ['start', 'pause', 'nave'] : cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
 const APP = process.env.CHROME || 'Google Chrome'; // only selects the app bundle given to `open -a`; Chrome is never spawned directly
-const html = resolve(root, bench ? 'dist/bench.html' : 'dist/index.html'); // bench needs the DEV build (window.__bench is not shipped in release)
+const html = resolve(root, giant ? 'dist/giant.html' : bench ? 'dist/bench.html' : 'dist/index.html'); // bench needs the DEV build (window.__bench is not shipped in release)
 
 if (!flag('--no-build')) {
-  const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(bench ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(giant ? ['--dev', '--out', 'dist/giant.html'] : bench ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
   if (r.status) process.exit(r.status);
 }
 let server;
@@ -112,7 +135,25 @@ try {
     console.log(bench ? `${n}: load ${load} ms | ${gen || 'no __dbg'} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
-  for (const n of names) {
+  const gshot = async (sh, first) => { // giant set: one page load (?t=&cam=), then the DEV hook __shot(T, camera) re-seeks and re-aims; the debug overlay is removed before the capture
+    logs.length = 0;
+    if (first) {
+      await page.goto(`${base}?t=${sh.t}&cam=${sh.cam.join(',')}`, { waitUntil: 'load' });
+      try { await page.waitForFunction('window.__ready === true', { timeout: 90000, polling: 25 }); }
+      catch (e) { console.error(`TIMEOUT waiting for __ready; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => '?')}\n${logs.join('\n')}`); throw e; }
+      adapter = await page.evaluate(() => window.__gpu);
+    }
+    const st = await page.evaluate((a) => { const f = window.__dbg.frames; return { s: window.__shot(...a), f }; }, [sh.t, ...sh.cam]);
+    await page.evaluate(() => document.getElementById('dbg')?.remove());
+    await page.waitForFunction((f) => window.__dbg.frames >= f + 6, { timeout: 30000, polling: 25 }, st.f);
+    await new Promise((r) => setTimeout(r, 300));
+    const file = join(out, `${sh.name}.png`);
+    writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'));
+    console.log(`${sh.name}: T ${sh.t} body (${st.s.slice(0, 2).map((v) => v.toFixed(1))}) head top ${st.s[2].toFixed(1)} mode ${st.s[3]} cam ${sh.cam.join(',')} -> ${file}`);
+    for (const l of logs) console.log('   ' + l);
+  };
+  if (giant) for (const [i, sh] of GS.entries()) await gshot(sh, !i);
+  else for (const n of names) {
     try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n}: ${e.message}`); await shoot(n); } // one bounded retry
   }
   if (bench && benchRows.length) {

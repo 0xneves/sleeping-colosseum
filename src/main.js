@@ -10,7 +10,9 @@ import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collide } from './sdf.js';
 import { next, initUI, fpsTick } from './ui.js';
-import { P, step, spawn, lp, bobT, bob } from './player.js';
+import { P, step, spawn, lp, bobT, bob, EYE, settle } from './player.js';
+import { step as gstep, seek as gseek, collide as gcol, ST, I as GI } from './giant.js'; // GIANT>
+import { giantSpawn, tremor } from './giantgfx.js'; // <GIANT
 
 /* global DEV */
 const $ = (i) => document.getElementById(i);
@@ -66,6 +68,11 @@ async function main() {
   if (DEV) $('dbg').textContent += `\nper sector [field+mesh+checks, decor, bake, flora] ms: ${lt.map((a) => a.join('/')).join('  ')} | renderer ${mround(tc - tr)} | collision ${mround(performance.now() - tc)} | ready at ${mround(performance.now())} ms after navigation`;
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
+  // GIANT> ?giant=1 starts at the arena mouth facing the sleeper; DEV ?t=<s> freezes its clock (seek once, walker at the wake point, or &w=x,z); gok = 0: the last resolve failed, the giant stays frozen
+  const gq = qs.has('giant'), gt = DEV ? qs.get('t') : null, GW = new Float64Array(3), GP = new Float64Array(3), GR = new Float64Array([108, 0, 25, 25 * 0.7777777777777778]), TR = new Float64Array(3);
+  let gok = 1;
+  if (gt != null) { const w = (qs.get('w') || '86.5,-6.3').split(',').map(Number); gseek(+gt, w[0], 5.8, w[1]); }
+  // <GIANT
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
@@ -74,6 +81,8 @@ async function main() {
     place(getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else look(spawn[3], 0);
+  if (gq && !dbgc) { const s = giantSpawn(); P[0] = s[0]; P[1] = s[1]; P[2] = s[2]; P[11] = s[1] + EYE; look(s[3], 0); } // GIANT>
+  GP[0] = P[0]; GP[1] = P[1]; GP[2] = P[2]; // <GIANT
   const clr = () => (keys = {});
   // The single user-gesture entry (enter / resume): AUDIO HOOK, unlock or create the AudioContext here. A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
@@ -111,6 +120,7 @@ async function main() {
     L[3] = mmax(-1.5, mmin(1.5, L[3] - e.movementY * 0.0025));
   });
   // DEV only (tools/shots.mjs --bench): n back-to-back frames after a warm-up, each awaited on the GPU queue, so it does not depend on rAF; returns {mean, worst} ms.
+  if (DEV) window.__shot = (t, x, y, z, yaw, pitch, fov) => { gseek(t, 86.5, 5.8, -6.3); place({ position: [x, y, z], yaw, pitch, fov }); return [GI.OX, GI.OZ, GI.HTOP, GI.MODE].map((k) => ST[k]); }; // GIANT: harness: jump to time t with a fixed camera
   if (DEV) window.__bench = async (n = 60, warm = 10) => {
     busy = 1;
     const one = async () => { const t = performance.now(); draw(cam); await g.device.queue.onSubmittedWorkDone(); return performance.now() - t; };
@@ -140,6 +150,14 @@ async function main() {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
         step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt);
+        if (gt == null) { // GIANT> step it with the walker's feet, push the walker out of it, re-resolve against the world; unresolved = the walker keeps its last valid spot and the giant stays frozen
+          if (gok) gstep(dt, P[0], P[1], P[2]);
+          GW[0] = P[0]; GW[1] = P[1]; GW[2] = P[2];
+          let bad = gcol(GW, GR);
+          if (!bad && (GW[0] != P[0] || GW[1] != P[1] || GW[2] != P[2])) { P[0] = GW[0]; P[1] = GW[1]; P[2] = GW[2]; bad = settle(); }
+          if (bad) { P[0] = GP[0]; P[1] = GP[1]; P[2] = GP[2]; P[3] = P[4] = P[5] = 0; } else { GP[0] = P[0]; GP[1] = P[1]; GP[2] = P[2]; }
+          gok = 1 - bad;
+        } // <GIANT
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
@@ -147,7 +165,11 @@ async function main() {
       }
     }
     if (F.f) { const x = fpsTick(fs, now); if (x) fe.textContent = x; }
+    const tm = gt == null && !paused && !fly; // GIANT> footfall tremor: offsets the camera for this draw only (zero when paused, flying or frozen)
+    tm ? tremor(TR, ST[GI.T], cam.p[0], cam.p[2]) : TR.fill(0);
+    cam.p[1] += TR[0]; cam.pitch += TR[1]; cam.yaw += TR[2];
     const k = busy ? 0 : draw(cam);
+    cam.p[1] -= TR[0]; cam.pitch -= TR[1]; cam.yaw -= TR[2]; // <GIANT
     iv.push(now - last0); ivs += now - last0; last0 = now; if (iv.length > 60) ivs -= iv.shift();
     window.__ms = ivs / iv.length;
     if (++ready >= 4) window.__ready = true;
