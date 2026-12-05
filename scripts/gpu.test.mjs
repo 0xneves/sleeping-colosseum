@@ -16,10 +16,16 @@ export default async (t) => {
     for (const w of [SOLID_WGSL, POST_WGSL]) assert.doesNotMatch(w, /30\.13|232\.|58\.,24/);
     assert.match(SOLID_WGSL, /sg\.o\.w\);i<u32\(sg\.s\.w/);
   });
-  await t('gpu: the hall local prim buffer handed to the GPU is float for float the old hall buffer (255 records, same bytes)', () => {
+  await t('gpu: the hall local prim buffer handed to the GPU is the old hall buffer (255 records) except exactly records 46 and 224 (apse recess box and dais platform stretched 1.8 m east for the door)', () => {
     assert.equal(hall.count, old.count);
     assert.equal(hall.prims.byteLength, old.prims.byteLength);
-    assert.ok(Buffer.from(hall.prims.buffer, hall.prims.byteOffset, hall.prims.byteLength).equals(Buffer.from(old.prims.buffer, old.prims.byteOffset, old.prims.byteLength)));
+    const d = [];
+    for (let r = 0; r < hall.count; r++) {
+      const a = Array.from(hall.prims.subarray(r * STRIDE, (r + 1) * STRIDE)), b = Array.from(old.prims.subarray(r * STRIDE, (r + 1) * STRIDE));
+      if (a.join() !== b.join()) d.push([r, a.map((x, i) => (x !== b[i] ? i : -1)).filter((i) => i >= 0), a.map((x, i) => +(x - b[i]).toFixed(3))]);
+    }
+    assert.deepEqual(d.map((e) => e[0]), [46, 224]);
+    for (const e of d) { assert.deepEqual(e[1], [4, 8]); assert.deepEqual([e[2][4], e[2][8]], [0.9, 0.9]); } // centre +0.9 m and half-size +0.9 m: the east face moved 1.8 m, the west face stayed
   });
   await t('gpu: hall mesh: 139,108 v / 277,608 t / 32 cull cells (138,872 / 277,216 before the doorway stub was opened), explicit full core = default', () => {
     const D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
