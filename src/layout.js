@@ -11,7 +11,9 @@
 import { rng } from './util.js';
 export const STRIDE = 12;
 export const BOX = 0, CYL = 1, ARCH = 2, ELL = 3, STAIR = 4, ZONE = 5, ADD = 0, CARVE = 1;
-const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k, axis, ...c, aux, ...s, aux2];
+// Megalithic wear, not pillows: edge rounds are scaled to RND and the 0.14 joint fillet to FIL (the feature-point projection keeps such tight arrises clean on the 0.25 m mesh).
+const RND = 0.4, FIL = 0.05;
+const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k === 0.14 ? FIL : k, axis, ...c, type === BOX ? aux * RND : aux, ...s, type === CYL || type === ARCH ? aux2 * RND : aux2];
 // Basilica ~47 x 23 x 17 m: nave (x along), two arcades of fat columns + round arches, aisles, apse arch + dais at +x,
 // doorway at -x, a roof slab open to the sky with two collapsed breaches. Fits the S1 grid.
 export function testHall(seed = 1) {
@@ -72,7 +74,7 @@ export function testHall(seed = 1) {
   P(ELL, ADD, 0.8, 0, [bx - 0.8, 1.6, bz - 1.1], 0, [1.3, 0.9, 1.2]);
   P(BOX, ADD, 0.1, 0, [bx + 1.3, 1, bz + 1.3], 0.2, [0.9, 0.6, 0.7]);
   P(BOX, ADD, 0.1, 0, [bx - 1.5, 1.4, bz + 0.4], 0.15, [0.7, 0.5, 0.8]);
-  for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.95, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
+  for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.88, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
   P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [8, 8, 7]);
   P(ZONE, 0, 0, 0, [-11, 14, 9.1], 0, [3, 6, 3]);
   P(ZONE, 0, 0, 0, [bx, 0.8, bz], 0, [5.5, 2.5, 4.5]);

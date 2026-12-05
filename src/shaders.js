@@ -69,6 +69,18 @@ var p=p0;
 for(var i=0;i<3;i=i+1){p=p-gr(p,0.05)*clamp(dens(p),-0.3,0.3);}
 let dv=p-p0;let dl=length(dv);
 if dl>0.3{p=p0+dv/dl*0.3;}
+// feature point (dual-contouring QEF): 8 corner samples of the cell, each Newton-projected with its own normal; the least-squares
+// intersection of their tangent planes puts arrises and corners on the true edge line. Skipped in weathering ZONEs (random normals).
+var zw=0.0;for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{zw=max(zw,1.0-length((p-vec3<f32>(P[b+4u],P[b+5u],P[b+6u]))/vec3<f32>(P[b+8u],P[b+9u],P[b+10u])));}}
+if zw<0.02{
+var M=mat3x3<f32>(vec3<f32>(0.08,0.0,0.0),vec3<f32>(0.0,0.08,0.0),vec3<f32>(0.0,0.0,0.08));var rb=vec3<f32>(0.0);var mp=vec3<f32>(0.0);
+for(var k=0u;k<8u;k=k+1u){
+var q=p+(vec3<f32>(f32(k&1u),f32((k>>1u)&1u),f32(k>>2u))*2.0-1.0)*0.14;
+for(var j=0;j<2;j=j+1){q=q-gr(q,0.03)*clamp(dens(q),-0.3,0.3);}
+let n=gr(q,0.03);M=M+mat3x3<f32>(n*n.x,n*n.y,n*n.z);rb=rb+n*dot(n,q);mp=mp+q*0.125;}
+let r=rb+mp*0.08;let c0=M[0];let c1=M[1];let c2=M[2];let dt=dot(c0,cross(c1,c2));
+let x=vec3<f32>(dot(r,cross(c1,c2)),dot(r,cross(c2,c0)),dot(r,cross(c0,c1)))/dt;
+let dd=x-p;let dn=length(dd);p=p+dd*min(1.0,0.2/max(dn,1e-6));}
 V[o]=bitcast<u32>(p.x);V[o+1u]=bitcast<u32>(p.y);V[o+2u]=bitcast<u32>(p.z);
 var bi=0u;var bd=1e9;
 for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{continue;}bd=min(bd,abs(sd(b,p)));}
@@ -108,7 +120,7 @@ struct U{vp:mat4x4<f32>,cam:vec4<f32>,moon:vec4<f32>,mc:vec4<f32>,amb:vec4<f32>,
 @group(0)@binding(3) var S:sampler;
 @group(0)@binding(4) var<storage,read> I:array<u32>;
 @group(0)@binding(5) var<storage,read> VB:array<u32>;
-struct V{@builtin(position) p:vec4<f32>,@location(0) @interpolate(perspective,centroid) w:vec3<f32>,@location(1) @interpolate(perspective,centroid) n:vec3<f32>,@location(2) @interpolate(flat) m:u32}
+struct V{@builtin(position) p:vec4<f32>,@location(0) w:vec3<f32>,@location(1) @interpolate(perspective,centroid) n:vec3<f32>,@location(2) @interpolate(flat) m:u32}
 @vertex fn vs(@builtin(vertex_index) k:u32)->V{
 var o:V;let v=I[k]*4u;let t=k/3u*3u;
 let p=vec3<f32>(bitcast<f32>(VB[v]),bitcast<f32>(VB[v+1u]),bitcast<f32>(VB[v+2u]));
@@ -154,9 +166,9 @@ fn wetM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:f32)->vec2<f32>{
 let fl=smoothstep(0.86,0.96,n.y)*(1.0-smoothstep(0.15,0.35,p.y));
 let th=0.52-0.12*d;
 return vec2<f32>(smoothstep(th,th+0.1,nz),smoothstep(th-0.16,th,nz))*fl;}
-fn bump(n:vec3<f32>,p:vec3<f32>,h:f32)->vec3<f32>{
+fn bump(n:vec3<f32>,p:vec3<f32>,g:vec2<f32>)->vec3<f32>{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
-var sl=sign(det)*(dpdx(h)*r1+dpdy(h)*r2)/max(abs(det),1e-12);
+var sl=sign(det)*(g.x*r1+g.y*r2)/max(abs(det),1e-12);
 let l=length(sl);if l>1.4{sl=sl*1.4/l;}
 return normalize(n-sl);}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
@@ -168,11 +180,19 @@ for(var s=0u;s<3u;s=s+1u){sc[s]=abs(sd(((i.m>>(s*8u))&255u)*12u,p));}
 let bk=min(sc.x,min(sc.y,sc.z))+0.002;var mi=0u;
 for(var s=0u;s<3u;s=s+1u){let c=(i.m>>(s*8u))&255u;if sc[s]<=bk&&c>mi{mi=c;}}
 bi=mi;
-let pk=f32(bi);let seam=fwidth(pk)>0.0;
+let pk=f32(bi);
+// base normal per pixel: gradient of the picked prim's own SDF (flat faces are flat, arrises are pixel-exact lines whatever the mesh does);
+// the interpolated vertex normal is kept inside fillets (another candidate prim within 0.07 m, the 0.05 fillet band) and weathering ZONEs.
+let dm=damp(p);
+var o2=1e3;for(var s=0u;s<3u;s=s+1u){if ((i.m>>(s*8u))&255u)!=bi{o2=min(o2,sc[s]);}}
+var na=vec3<f32>(0.0);
+{let b2=bi*12u;let e=0.02;let kk=vec2<f32>(1.0,-1.0);
+na=normalize(kk.xyy*sd(b2,p+kk.xyy*e)+kk.yyx*sd(b2,p+kk.yyx*e)+kk.yxy*sd(b2,p+kk.yxy*e)+kk.xxx*sd(b2,p+kk.xxx*e))*select(1.0,-1.0,P[b2+1u]>0.5);
+n=normalize(mix(na,n,max(1.0-smoothstep(0.04,0.07,o2),smoothstep(0.0,0.15,dm))));}
 // ---- masonry frame from the prim record
 let b=bi*12u;let t=u32(P[b]);let ax=u32(P[b+3u]);let cc=vec3<f32>(P[b+4u],P[b+5u],P[b+6u]);let sz=vec3<f32>(P[b+8u],P[b+9u],P[b+10u]);
 let ln=p-cc;let an=abs(n);
-var q=vec2<f32>(0.0);var L=vec2<f32>(1e4);var sk=pk;var ee=1e4;var rub=0.0;
+var q=vec2<f32>(0.0);var L=vec2<f32>(1e4);var sk=pk;var fr=0.0;var ee=1e4;var rub=0.0;
 if t==0u||t==4u{
 var fa=0u;if an.y>an.x&&an.y>an.z{fa=1u;}else if an.z>an.x{fa=2u;}
 var ext=vec2<f32>(2.0*sz.z,2.0*sz.y);q=vec2<f32>(p.z,p.y);L=vec2<f32>(2.7,1.0);
@@ -181,12 +201,13 @@ if ext.x<1.5{L.x=1e4;}if ext.y<1.2{L.y=1e4;}
 sk=f32(fa*2u)+step(0.0,n[fa]);}
 else if t==1u||t==2u{
 var m=ln;var an2=an.x;if ax==0u{m=ln.yzx;}else if ax==1u{m=ln.xzy;an2=an.y;}else{an2=an.z;}
-let ang=atan2(m.y,m.x);let rm=select(sz.x,(sz.x+sz.y)*0.5,t==2u);
+fr=select(0.0,32.0,an2>0.7)+select(0.0,16.0,m.y>=0.0&&m.x<0.0);let ang=atan2(m.y,m.x);let rm=select(sz.x,(sz.x+sz.y)*0.5,t==2u);
 if t==2u{q=vec2<f32>(ang*rm,m.z);L=vec2<f32>(1.1,1e4);}
 else if an2>0.7{q=m.xy;}
 else if sz.x<1.5{q=vec2<f32>(ang*sz.x,m.z);ee=sz.z-abs(m.z);}
 else{q=vec2<f32>(ang*sz.x,m.z);L=vec2<f32>(2.4,1.5);}}
 else if t==3u{let v=vor(p/1.6);ee=v.x*1.6;sk=v.y*97.0;rub=1.0;}
+let seam=fwidth(pk*64.0+sk+fr)>0.0; // masonry frame (prim, box face, cylinder cap/side, rubble cell) changes inside this 2x2 quad
 var bd=vec4<f32>(1e4,hr(sk,1.0,2.0),0.0,0.0);
 if rub>0.5{bd=vec4<f32>(ee,hr(sk,5.0,9.0),0.0,0.0);}
 else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.0,4.0);}}
@@ -194,21 +215,20 @@ let one=select(1.0,0.25,L.x>1e3&&L.y>1e3);
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
 let sA=tx(p,0.09);let pw=p+(sA.rgb-0.5)*0.9;let pr=vec3<f32>(pw.x*0.8+pw.z*0.6,pw.y,pw.z*0.8-pw.x*0.6);
 let sB=tx(pw,0.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.0);let sE=tx(vec3<f32>(pw.x,pw.y*0.2,pw.z),0.8);
-let dm=damp(p);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1.0/(1.0+fw*18.0);
 let e2=max(bd.x+((sB.g-0.5)*0.07+(sC.g-0.5)*0.04),0.0);
 let gd=1.0-smoothstep(0.004,0.022+fw,e2);
-let ch=(1.0-smoothstep(0.02,0.12,e2))*smoothstep(0.35,0.7,sB.a);
+let ch=(1.0-smoothstep(0.02,0.12,e2))*smoothstep(0.35,0.7,sB.a)*select(1.0,0.0,seam);
 var hf=-0.022*(1.0-smoothstep(0.0,0.06,e2))*amp;
 let aC=1.0-smoothstep(0.004,0.015,fw);let aD=1.0-smoothstep(0.0015,0.006,fw);
-var h=(sB.r-0.5)*0.05*amp+(sC.r-0.5)*0.02*amp*aC+(sD.r-0.5)*0.003*amp*aD;
-hf=hf+dot(vec2<f32>(hr(bd.y,1.0,7.0)-0.5,hr(bd.y,2.0,7.0)-0.5)*0.05,bd.zw);
+var hc=(sB.r-0.5)*0.05*amp+(sC.r-0.5)*0.02*amp*aC+(sD.r-0.5)*0.003*amp*aD;
+hf=hf+dot(vec2<f32>(hr(bd.y,1.0,7.0)-0.5,hr(bd.y,2.0,7.0)-0.5)*0.05,bd.zw)*smoothstep(0.01,0.1,e2); // block tilt fades into the joint: no height step across it
 // pits and cracks (rare, patchy)
-let pit=smoothstep(0.72,0.84,sC.g*0.65+sB.g*0.35)*smoothstep(0.4,0.6,sA.r)*amp*aC;h=h-pit*0.012;
+let pit=smoothstep(0.72,0.84,sC.g*0.65+sB.g*0.35)*smoothstep(0.4,0.6,sA.r)*amp*aC;hc=hc-pit*0.012;
 let ck=abs(sB.b-0.5);let cw=max(max(0.008,fwidth(sB.b)*1.2),fw*0.9);
 let crack=(1.0-smoothstep(0.0,cw,ck))*(0.008/cw)*smoothstep(0.55,0.72,sA.g+sB.a*0.3)*smoothstep(0.5,0.7,sC.g)*step(0.3,hr(bd.y,4.0,8.0))*(1.0-smoothstep(0.004,0.012,fw));
-h=h-crack*0.01*amp;
+hc=hc-crack*0.01*amp;
 // weather layers
 let jn=clamp(gd*0.6+(1.0-smoothstep(0.0,0.1,e2))*0.4+crack*3.0,0.0,1.0);
 let rg=mix(0.5,sC.a,aC)*0.6+mix(0.5,sD.a,aD)*0.4;
@@ -221,9 +241,10 @@ let lich=smoothstep(0.73,0.8,lv+(rg-0.5)*0.1)*(1.0-mo)*(0.35+0.65*lit)*(1.0-gd);
 let wall=1.0-smoothstep(0.3,0.8,n.y);
 let ledge=smoothstep(8.8,11.2,p.y)*(1.0-smoothstep(11.2,11.5,p.y));
 let st=smoothstep(0.55,0.78,sE.g)*wall*smoothstep(0.3,0.6,sA.b)*(0.15+0.8*dm+0.6*ledge)*(1.0-mo);
-h=h+mo*(0.012*(0.5+sC.b)+(sD.b-0.5)*0.004*aD)*amp-lich*0.002;
-h=(h+select(hf,0.0,seam))*(1.0-wt.x*0.85); // frame terms (groove, tilt) are dropped on the 1-px quads that straddle a prim seam
-let nb=bump(n,p,h);n=select(n,nb,!seam);
+hf=hf+mo*(0.012*(0.5+sC.b)+(sD.b-0.5)*0.004*aD)*amp-lich*0.002;
+// hc is continuous across prim seams; hf (frame groove/tilt, moss, lichen) is not, so its slope is dropped on the quads that straddle a seam
+let wk=1.0-wt.x*0.85;
+n=bump(n,p,vec2<f32>(dpdx(hc*wk)+select(dpdx(hf*wk),0.0,seam),dpdy(hc*wk)+select(dpdy(hf*wk),0.0,seam)));
 // ---- albedo: one cold quarry (grey with a little blue/green/warm drift), small per-block value change
 let hh=hr(bd.y,7.0,1.0)*0.4+sA.b*0.6;
 let vv=(0.88+0.24*hr(bd.y,6.0,1.0))*(1.0-0.1*(1.0-one));

@@ -109,7 +109,22 @@ await t('vertex projection: |field| ~ 0 after Newton, unit gradient normals towa
     if (-(g[0] * q.n[0] + g[1] * q.n[1] + g[2] * q.n[2]) / gl > 0.85) good++; n++;
   }
   console.log(`     projection: ${n} clean-zone vertices, median |field| ${res.sort((a, b) => a - b)[res.length >> 1].toExponential(1)}, worst ${worst.toExponential(1)} m, normals within ~30 deg of the fine gradient ${good}/${n}; weathering zones: ${zoneBad}/${zoneN} unconverged (informational)`);
-  assert.ok(n > 300 && worst < 0.02 && res[res.length >> 1] < 1e-4, 'projected vertices on the zero set: ' + worst); assert.ok(good / n > 0.95, 'normals agree with gradient');
+  // feature points sit on the virtual sharp arris, up to ~(round + fillet) off the rounded zero set; flat and curved faces stay on it
+  assert.ok(n > 300 && worst < 0.12 && res[res.length >> 1] < 2e-3 && res[Math.floor(res.length * 0.9)] < 0.03, 'projected vertices near the zero set: ' + worst); assert.ok(good / n > 0.8, 'normals agree with gradient');
+});
+await t('feature points: vertices at a box arris land on the true edge line (Newton alone chamfers it)', () => {
+  const P = new Float32Array([0, 1, 0, 0, 0.13, 0.07, 0.11, 0.02, 2.02, 1.52, 1.27, 0]), c = 1, dims = [28, 24, 24], org = [-3.3, -3.1, -3.07];
+  const D = evalGridCPU(P, c, dims, org, 0.25), M = surfaceNets(D, dims, org, 0.25), fv = new Float32Array(M.vbuf);
+  const bx0 = 0.13, by0 = 0.07, hx = 2.02, hy = 1.52; // the four edges parallel to z
+  const dist = (p) => Math.min(...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => Math.hypot(p[0] - (bx0 + sx * hx), p[1] - (by0 + sy * hy))));
+  let nf = 0, wf = 0, wn = 0;
+  for (let v = 0; v < M.vcount; v++) {
+    const x = [fv[v * 4], fv[v * 4 + 1], fv[v * 4 + 2]];
+    if (dist(x) > 0.3 || Math.abs(x[2]) > 0.9) continue;
+    nf++; wf = Math.max(wf, dist(projectCPU(P, c, x).p)); wn = Math.max(wn, dist(projectCPU(P, c, x, false).p));
+  }
+  console.log(`     arris: ${nf} edge-cell vertices, worst distance to the edge line ${wf.toFixed(3)} m with feature points, ${wn.toFixed(3)} m Newton only`);
+  assert.ok(nf >= 8 && wf < 0.05 && wf < wn, 'edge line placement: ' + wf + ' vs ' + wn);
 });
 await t('triangle normals face the air; cull ranges tile the index buffer', () => {
   const fv = new Float32Array(mesh.vbuf), P = (i) => [fv[i * 4], fv[i * 4 + 1], fv[i * 4 + 2]];

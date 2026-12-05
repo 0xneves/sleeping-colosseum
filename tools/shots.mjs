@@ -1,4 +1,4 @@
-// Headed real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] (ad-hoc close-up, file cam.png)
+// Headed real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] (ad-hoc close-up, file <name>.png, default cam.png)
 import puppeteer from 'puppeteer-core';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const [W, H] = bench ? [2560, 1440] : [1600, 900];
 const cam = arg('--cam', '');
-const names = cam ? ['cam'] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
+const names = cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const html = resolve(root, 'dist/index.html');
 
