@@ -16,10 +16,12 @@ export function setTier(t, s = ls()) { try { s.setItem(KEY, t); } catch {} }
 export const VOX = 0.25;
 export const S1_DIMS = [232, 96, 112]; // 58 x 24 x 28 m hall grid (2.5 M samples, 10 MB)
 export const S1_ORIGIN = [-30.13, -2.13, -14.13]; // off-lattice: flat layout faces never lie on a sample plane
+// The arena's seating, locked by scripts/arena.test.mjs (M2 spike): 0.5 m voxels with 0.40 m risers x 1.00 m treads (10 tiers) climb and descend reliably; 0.25 m voxels would stall from a 0.40 m riser, 0.5 m risers stall with 0.75 m treads. aisle = width of a stair aisle through tall seat blocks, ramp = vomitory slope in degrees (any of 15-25 passes).
+export const ARENA = { vox: 0.5, rise: 0.4, tread: 1, aisle: 1.2, ramp: 20 };
 export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
 // Sector table: every area is one grid on the shared lattice (origin = S1_ORIGIN + whole cells * VOX, so neighbours' overlapping samples are bit-identical). sec(cell offset, dims, content): box = [lo, hi] of the grid (unrounded).
 // Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; core = [[i0,j0,k0],[i1,j1,k1]] half-open sample-edge range this sector meshes (default all; neighbours that overlap on the lattice declare complementary ranges, mesh.js); c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
-const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX); return { origin, dims, vox: VOX, box: [origin, origin.map((v, a) => v + dims[a] * VOX)], ...p }; };
+export const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX), v = p.vox || VOX; return { origin, dims, vox: v, box: [origin, origin.map((o, a) => o + dims[a] * v)], ...p }; }; // p.vox: this sector's own voxel size (a whole multiple of VOX keeps its samples on the shared lattice; k stays in cells of VOX)
 export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
   h: 1, core: [[1, 0, 0], S1_DIMS], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
   clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],

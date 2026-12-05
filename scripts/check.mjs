@@ -234,5 +234,6 @@ await (await import('./sector.test.mjs')).default(t);
 await (await import('./map.test.mjs')).default(t);
 await (await import('./sigil.test.mjs')).default(t);
 await (await import('./gpu.test.mjs')).default(t);
+await (await import('./arena.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

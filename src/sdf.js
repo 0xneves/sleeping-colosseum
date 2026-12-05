@@ -50,12 +50,14 @@ const eik = (c, [nx, ny, nz], V) => {
   }
   for (let n = 0; n < N; n++) if (c[n] <= 0 && u[n] < 1e8 && u[n] + c[n] > 0.15) c[n] = -u[n];
 };
-// Grids a and b (b the newer) share the samples where they overlap on the lattice. Each repair sweep skips its grid's outermost layer, so a shared sample takes the value of the grid it is interior to (a's when both are) and is written to both: the lookup then reads one field on either side of the seam.
+// Grids a and b (b the newer) share the samples where they overlap on the lattice (a coarse grid's samples are every r-th sample of a fine one; a sample of b that falls between a's is not shared). Each repair sweep skips its grid's outermost layer, so a shared sample takes the value of the grid it is interior to (a's when both are) and is written to both: the lookup then reads one field on either side of the seam.
 const seam = (a, b) => {
-  const [nx, ny, nz] = b.n, [mx, my, mz] = a.n, [p0, q0, s0] = [0, 1, 2].map((q) => mround((b.o[q] - a.o[q]) / a.V));
+  const [nx, ny, nz] = b.n, [mx, my, mz] = a.n, r = b.V / a.V, [p0, q0, s0] = [0, 1, 2].map((q) => (b.o[q] - a.o[q]) / a.V), w = (v) => mabs(v - mround(v)) < 1e-6;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const p = i + p0, q = j + q0, s = k + s0, m = p + mx * (q + my * s), n = i + nx * (j + ny * k);
-    if (p >= 0 && q >= 0 && s >= 0 && p < mx && q < my && s < mz) a.D[m] = b.D[n] = p && q && s && p < mx - 1 && q < my - 1 && s < mz - 1 ? a.D[m] : b.D[n];
+    const p = i * r + p0, q = j * r + q0, s = k * r + s0, n = i + nx * (j + ny * k);
+    if (!(w(p) && w(q) && w(s))) continue;
+    const u = mround(p), v = mround(q), t = mround(s), m = u + mx * (v + my * t);
+    if (u >= 0 && v >= 0 && t >= 0 && u < mx && v < my && t < mz) a.D[m] = b.D[n] = u && v && t && u < mx - 1 && v < my - 1 && t < mz - 1 ? a.D[m] : b.D[n];
   }
 };
 // The sector s's walker field from the renderer's density grid d (left untouched): a copy with the seams repaired, plus the larger rubble blocks (dec = makeDecor result) as boxes oriented and sized from each piece's own mesh (its extent along its own axes). Scree, pebbles and plants stay walk-through; no block inside a s.clear box (doorway, dais approach, portal overlaps). add: append the grid to the list instead of replacing it; a block is stamped into every grid present at that moment.
