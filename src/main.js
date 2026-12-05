@@ -6,7 +6,7 @@ import { surfaceNets } from './mesh.js';
 import { getPose, POSES } from './poses.js';
 import { makeDecor, gridDens } from './decor.js';
 import { makeFlora } from './flora.js';
-import { bakeOpen } from './light.js';
+import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer, flyCam } from './render.js';
 
 /* global DEV */
@@ -50,7 +50,9 @@ async function main() {
     document.title = s;
   }
   const dn = gridDens(D, S1_DIMS, S1_ORIGIN, VOX), dec = makeDecor(hall.prims, hall.count, dn), op = bakeOpen(dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP);
-  const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl: makeFlora(dn, op, dec.inst) }, D);
+  const fl = makeFlora(dn, op, dec.inst);
+  bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
+  const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D);
   const cam = flyCam(canvas);
   const qs = new URLSearchParams(location.search), qc = qs.get('cam');
   cam.set(getPose(qs.get('pose')));

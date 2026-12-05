@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { testHall } from '../src/layout.js';
 import { evalDensityCPU } from '../src/field.js';
-import { MOON, EL, BREACH, RUBBLE, BOUNDS, lightMatrix, occ, bakeOpen } from '../src/light.js';
+import { MOON, EL, BREACH, RUBBLE, BOUNDS, lightMatrix, occ, bakeOpen, bakeGlow } from '../src/light.js';
 import { POSES } from '../src/poses.js';
 import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
 
@@ -44,9 +44,14 @@ export default async (t) => {
   });
   await t('light: baked openness is higher under the breach than in a sealed corner, and 0 in rock', () => {
     const o = [BREACH[0] - 4.5, 0.25, BREACH[1] - 1.5], sz = [3, 1.5, 3], st = 1.5, b = bakeOpen(dens, o, sz, st), c = bakeOpen(dens, [-13.5, 0.25, 10], sz, st);
-    const mx = (a, ch) => Math.max(...a.filter((_, i) => i % 2 === ch));
-    assert.equal(b.length, 2 * 2 * 1 * 2);
+    const mx = (a, ch) => Math.max(...a.filter((_, i) => i % 4 === ch));
+    assert.equal(b.length, 2 * 2 * 1 * 4);
     assert.ok(mx(b, 0) > mx(c, 0) + 40, `zenith ${mx(b, 0)} vs ${mx(c, 0)}`);
-    assert.equal(bakeOpen(() => 1, [0, 0, 0], [1, 1, 1], 1).join(), '0,0');
+    assert.equal(bakeOpen(() => 1, [0, 0, 0], [1, 1, 1], 1).join(), '0,0,0,0');
+  });
+  await t('light: baked glow is brighter at a source than 5 m away, only in its own channel, and stops at rock', () => {
+    const o = [-1.25, 0.25, -1.25], sz = [10, 2, 3], c = bakeGlow(bakeOpen(dens, o, sz, 0.5), dens, o, sz, 0.5, [[3.2, 0.05, 0.25, 0, 1, 0, 0, 0.5]]), at = (x) => c[4 * (Math.floor((x - o[0]) / 0.5) + 20 * (1 + 6 * 2)) + 2];
+    assert.ok(at(3.25) > 40 && at(3.25) > at(8.2) + 30, `glow ${at(3.25)} vs ${at(8.2)}`);
+    assert.ok(c.every((v, i) => i % 4 != 3 || v == 0), 'violet channel untouched');
   });
 };

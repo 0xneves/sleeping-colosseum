@@ -3,7 +3,7 @@ import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
 import { makeDecor, gridDens } from '../src/decor.js';
 import { makeFlora, plantMeshes, litAt, LIT, CAP } from '../src/flora.js';
-import { bakeOpen } from '../src/light.js';
+import { bakeOpen, bakeGlow } from '../src/light.js';
 import { POSES } from '../src/poses.js';
 import { rng } from '../src/util.js';
 import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from '../src/quality.js';
@@ -21,20 +21,20 @@ export default async (t) => {
   await t('flora: counts per kind within bounds, thousands overall, draw table consistent', () => {
     const c = F.draws.map((d) => d[2]);
     assert.ok(c.every((v, k) => v <= CAP[k]), 'caps ' + c);
-    assert.ok(c[0] >= 1500 && c[1] >= 400 && c[2] >= 80 && c[3] >= 40, 'minimums ' + c);
+    assert.ok(c[0] >= 1500 && c[1] >= 400 && c[2] >= 80 && c[3] >= 40 && c[4] >= 150, 'minimums ' + c);
     assert.equal(c.reduce((a, b) => a + b, 0), n);
-    assert.ok(n >= 2200 && n <= 3800, 'total ' + n);
+    assert.ok(n >= 2200 && n <= 4200, 'total ' + n);
   });
   await t('flora: meshes finite, bounded, the vine points down, every kind has triangles', () => {
     assert.ok(F.geo.every(Number.isFinite) && F.inst.every(Number.isFinite));
-    const lim = [[0.7, 0, 0.7], [1.1, 1.1, 1.1], [0.5, 0.75, 0.5], [0.5, 1.05, 0.5]];
+    const lim = [[0.7, 0, 0.7], [1.1, 1.1, 1.1], [0.5, 0.75, 0.5], [0.5, 1.05, 0.5], [0.1, 0.15, 0.1]];
     F.draws.forEach(([c, f], k) => {
       assert.ok(c >= 30 && c % 3 == 0, 'tris kind ' + k);
       for (let i = f * 8; i < (f + c) * 8; i += 8) {
         assert.ok(Math.hypot(F.geo[i], F.geo[i + 2]) <= lim[k][0] + 0.3 && F.geo[i + 1] <= lim[k][1] || (k < 3 && F.geo[i + 1] < 1.1 && F.geo[i + 1] > -0.1), `bounds kind ${k}: ${F.geo.subarray(i, i + 3)}`);
         assert.ok(F.geo[i + 3] >= 0 && F.geo[i + 3] <= 1 && F.geo[i + 4 + 3] >= 0 && F.geo[i + 4 + 3] <= 3, 'u / material');
-        if (k > 2) assert.ok(F.geo[i + 1] <= 0.001 && F.geo[i + 1] >= -1.001, 'hangs down');
-        if (k < 3) assert.ok(F.geo[i + 1] >= -0.001, 'ground plant above its base');
+        if (k == 3) assert.ok(F.geo[i + 1] <= 0.001 && F.geo[i + 1] >= -1.001, 'hangs down');
+        if (k != 3) assert.ok(F.geo[i + 1] >= -0.001, 'ground plant above its base');
       }
     });
   });
@@ -70,5 +70,33 @@ export default async (t) => {
       let c = 0; for (let i = 0; i < n; i++) { const r = rec(i), dx = r[0] - p.position[0], dz = r[2] - p.position[2], d = Math.hypot(dx, dz); if (d < 14 && dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw) > 0) c++; }
       assert.ok(c >= 25, p.name + ' ' + c);
     }
+  });
+  await t('fungi: deterministic, bounded counts, both species, clusters on surfaces, mostly in shade, clear of poses', () => {
+    const G = makeFlora(dens, O, dec.inst).fg, c = F.draws[4][2];
+    assert.deepEqual(G, F.fg);
+    assert.ok(F.fg.length >= 20 && F.fg.length <= 60 && c >= 150 && c <= CAP[4], `clusters ${F.fg.length} instances ${c}`);
+    assert.ok(F.fg.filter((g) => g[6] == 0).length >= 8 && F.fg.filter((g) => g[6] == 1).length >= 8, 'two species');
+    let shade = 0;
+    for (const [x, y, z, nx, ny, nz] of F.fg) {
+      assert.ok(dens(x - nx * 0.1, y - ny * 0.1, z - nz * 0.1) > 0 && dens(x + nx * 0.15, y + ny * 0.15, z + nz * 0.15) <= 0, `cluster on a surface ${x},${y},${z}`);
+      if (lit(x + nx * 0.4, y + ny * 0.4, z + nz * 0.4)[1] < 0.3) shade++;
+    }
+    assert.ok(shade >= F.fg.length * 0.7, `shade ${shade}/${F.fg.length}`);
+    each(4, ([x, y, z, , sx, sy, kt, , qx, qy, qz, qw]) => {
+      assert.ok(Math.floor(kt) == 4 && sx > 0.3 && sy > 0.1 && Math.abs(Math.hypot(qx, qy, qz, qw) - 1) < 1e-4);
+      for (const p of POSES) assert.ok(Math.hypot(x - p.position[0], z - p.position[2]) >= 2.5, 'pose ' + p.name);
+    });
+    assert.equal(F.anch.length, 256);
+  });
+  await t('fungi: baked glow is brighter at a cluster than 5 m away', () => {
+    const P = O.slice(), st = OPEN_STEP, o = S1_ORIGIN, d = S1_DIMS.map((v) => v * VOX), g = bakeGlow(P, dens, o, d, st, F.fg.slice(0, 6));
+    const cell = (x, y, z, ch) => g[4 * ([x, y, z].map((v, i) => Math.floor((v - o[i]) / st)).reduce((a, k, i) => a + k * [1, 116, 116 * 48][i], 0)) + ch];
+    let ok = 0;
+    for (const [x, y, z, nx, ny, nz, sp] of F.fg.slice(0, 6)) {
+      const at = cell(x + nx * 0.3, y + ny * 0.3 + 0.1, z + nz * 0.3, 2 + sp);
+      let far = 0; for (let a = 0; a < 12; a++) { const q = [x + 5 * Math.cos(a / 2), y + 0.3, z + 5 * Math.sin(a / 2)]; if (dens(...q) <= 0) far = Math.max(far, cell(...q, 2 + sp)); }
+      if (at > far + 10) ok++;
+    }
+    assert.ok(ok >= 4, 'bright at cluster ' + ok);
   });
 };

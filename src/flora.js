@@ -4,15 +4,17 @@ import { rng, norm, cross, add, sub, scale, len } from './util.js';
 import { POSES } from './poses.js';
 import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
 import { floorY } from './decor.js';
+import { POOL } from './light.js';
 
 export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
-export const CAP = [2600, 750, 260, 110]; // grass, fern, flower, vine
+export const CAP = [2600, 750, 260, 110, 420]; // grass, fern, flower, vine, fungi
+export const FUNGI = { clusters: 34, glow: 0.4 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
 // [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
 const M = Math, C = M.cos, S = M.sin;
 const ON = S1_DIMS.map((d) => M.round(d * VOX / OPEN_STEP));
 export const litAt = (O) => (x, y, z) => {
   const c = [x, y, z].map((v, i) => M.floor((v - S1_ORIGIN[i]) / OPEN_STEP)), n = ON; // callers stay inside the hall grid
-  const q = 2 * (c[0] + n[0] * (c[1] + n[1] * c[2]));
+  const q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2]));
   return [O[q] / 255, O[q + 1] / 255];
 };
 
@@ -74,12 +76,21 @@ export function plantMeshes(r) {
       tri(vt(add(b, s), t, n, 0), vt(add(b, [rx * l, -l * 0.07, rz * l]), t, n, 0), vt(sub(b, s), t, n, 0));
     }
   });
+  kind(() => { // glowing mushroom (unit: 0.09 m stem, 0.058 m cap radius); material 0 stem, 1 cap top, 2 gills
+    const lathe = (P, m) => { for (let i = 0; i < P.length - 1; i++) for (let k = 0; k < 7; k++) {
+      const v = (a, [rr, y, u, nr, ny]) => vt([C(a) * rr, y, S(a) * rr], u, [C(a) * nr, ny, S(a) * nr], m), a0 = k * 0.8976, a1 = a0 + 0.8976;
+      tri(v(a0, P[i]), v(a0, P[i + 1]), v(a1, P[i])); tri(v(a1, P[i]), v(a0, P[i + 1]), v(a1, P[i + 1]));
+    } };
+    lathe([[0.009, 0, 0, 1, 0], [0.0065, 0.045, 0.3, 1, 0], [0.006, 0.09, 0.5, 1, 0]], 0);
+    lathe([[0.052, 0.088, 0.5, 1, 0.2], [0.046, 0.108, 0.65, 0.8, 0.6], [0.033, 0.126, 0.82, 0.5, 0.9], [0.016, 0.138, 0.95, 0.2, 1], [0.0005, 0.142, 1, 0, 1]], 1);
+    lathe([[0.052, 0.088, 0.5, 0, -1], [0.02, 0.083, 0.5, 0, -1], [0.007, 0.09, 0.5, 0, -1]], 2);
+  });
   return out;
 }
 
 const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
-// dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds }.
+// dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
 export function makeFlora(dens, O, rubInst, seed = 11) {
   const r = rng(seed), U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), geos = plantMeshes(r);
   const rub = [];
@@ -134,8 +145,50 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
     const near2 = pts.filter((p) => M.hypot(p[0] - s[0], p[1] - s[1]) < 1.6);
     for (let i = 0; i < nv; i++) hang(3, near2[r() * near2.length | 0], U(2.5, 9));
   }
+  // glowing fungi: tight clusters on any surface (floor, column bases, rubble, walls), mostly where the moon does not reach. Each row of fg = [x, y, z, normal xyz, species, glow amount].
+  const gr = (x, y, z) => norm([dens(x - 0.1, y, z) - dens(x + 0.1, y, z), dens(x, y - 0.1, z) - dens(x, y + 0.1, z), dens(x, y, z - 0.1) - dens(x, y, z + 0.1)]);
+  const hit = (p, d, mx) => { // first rock along d from air point p, bisected; null if none within mx
+    for (let t = 0.06; t < mx; t += 0.06) if (dens(p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t) > 0) {
+      let lo = t - 0.06, hi = t;
+      for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; dens(p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m) > 0 ? (hi = m) : (lo = m); }
+      const q = add(p, scale(d, hi)); return [q, gr(...q)];
+    }
+    return null;
+  };
+  const fg = [], qa = (o) => { const w = 1 + o[1], l = M.hypot(o[2], o[0], w); return [o[2] / l, 0, -o[0] / l, w / l]; }; // y axis -> o
+  const mush = (cx, sp) => { // one cluster at hit cx = [point, normal]
+    const [c0, n0] = cx, br = n0[1] < 0.35, N = br ? U(3, 7) | 0 : U(6, 20) | 0, tt = [norm(cross(n0, [0.3, 1, 0.2])), 0], hs = r(), cl = [];
+    tt[1] = cross(n0, tt[0]);
+    for (let i = 0; i < N; i++) {
+      const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), c = add(add(c0, scale(n0, 0.35)), add(scale(tt[0], C(a) * d), scale(tt[1], S(a) * d))), h = hit(c, scale(n0, -1), 0.7);
+      if (!h || h[1].reduce((s, v, k) => s + v * n0[k], 0) < 0.6 || pose(h[0][0], h[0][2], 2.5)) continue;
+      const o = norm([h[1][0], h[1][1] + (br ? 0.5 : 0.25), h[1][2]]), s = (i ? U(0.8, 2) : U(1.7, 2.6)) * (br ? 1.4 : 1);
+      cl.push([...add(h[0], scale(h[1], -0.01)), hs, s * (br ? 1.8 : 1), s * (br ? 0.5 : U(0.8, 1.3)), 4 + M.min(M.max(sp * 0.6 + 0.12 + (r() - 0.5) * 0.2, 0), 1) * 0.999, 0, ...qa(o)]);
+    }
+    if (cl.length < 3) return 0;
+    cl.forEach((q) => out[4].push(q));
+    fg.push([...c0, ...n0, sp, FUNGI.glow * cl.length / 12]);
+    return 1;
+  };
+  const fgTry = (x, z, relax) => {
+    const y = U(0.2, 2.6), p = [x, y, z], dir = r() < 0.75 ? [0, -1, 0] : norm([C(U(0, 6.28)), U(-0.3, 0.2), S(U(0, 6.28))]);
+    if (dens(...p) > 0 || out[4].length > CAP[4] - 20) return 0;
+    const h = hit(p, dir, 3.5);
+    if (!h || h[0][1] > 3.4 || M.abs(h[0][0]) > 22 || M.abs(h[0][2]) > 10.5 || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2)) return 0;
+    if (lit(...add(h[0], scale(h[1], 0.4)))[1] > (relax ? 0.45 : 0.28) && r() > 0.1) return 0;
+    return mush(h, fg.length & 1 ? 0 : 1);
+  };
+  POSES.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
+  for (let i = 0; i < 4000 && fg.length < FUNGI.clusters; i++) fgTry(U(-22, 22), U(-10.5, 10.5), 0);
+  // firefly anchors (a 64-entry table the vertex shader reads): spaced ground-plant sites plus a ring at the pool edge
+  const gp = [];
+  for (let k = 0; k < 3; k++) out[k].forEach((o) => gp.push([o[0], o[2], o[1]]));
+  const an = sites(gp, 54, 2.2).map(([x, z, y]) => [x, y, z]);
+  for (let i = 0; i < 10; i++) { const x = POOL[0] + C(i * 0.63) * 2.6, z = POOL[2] + S(i * 0.63) * 2.6, y = floorY(dens, x, z); if (y === y) an.push([x, y, z]); }
+  const anch = new Float32Array(256);
+  for (let i = 0; i < 64; i++) anch.set([...an[i % an.length], 0], i * 4);
   const geo = new Float32Array(geos.reduce((a, g) => a + g.length, 0)), draws = [], inst = [];
   let v = 0;
   geos.forEach((g, k) => { geo.set(g, v); draws.push([g.length / 8, v / 8, out[k].length, inst.length / 12]); v += g.length; out[k].forEach((o) => inst.push(...o)); });
-  return { geo, inst: new Float32Array(inst), draws };
+  return { geo, inst: new Float32Array(inst), draws, fg, anch };
 }

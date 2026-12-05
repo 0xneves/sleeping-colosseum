@@ -33,10 +33,10 @@ export function occ(dens, p, n) {
   return [1 - 0.85 * a, cl(Math.max(v, w))];
 }
 // Sky / moon openness baked once at load (replaces 10 per-pixel field taps): for each cell centre of a step-metre grid over `size`, x = soft cone toward the zenith, y = soft cone toward the moon
-// (the same 5-tap cone march occ() used to do per pixel). dens(x,y,z) < 0 is air. Returns Uint8Array rg8 (0..255), x fastest; rock cells are 0. The renderer samples it one trilinear tap at p + n * .6.
+// (the same 5-tap cone march occ() used to do per pixel). dens(x,y,z) < 0 is air. Returns Uint8Array rgba8 (0..255), x fastest: r, g as above, b / a = fungi glow (bakeGlow); rock cells are 0. The renderer samples it one trilinear tap at p + n * .6.
 export function bakeOpen(dens, origin, size, step) {
-  const n = size.map((s) => Math.round(s / step)), o = new Uint8Array(n[0] * n[1] * n[2] * 2), cl = (x) => Math.round(255 * Math.min(1, Math.max(0, x)));
-  for (let k = 0, i = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let h = 0; h < n[0]; h++, i += 2) {
+  const n = size.map((s) => Math.round(s / step)), o = new Uint8Array(n[0] * n[1] * n[2] * 4), cl = (x) => Math.round(255 * Math.min(1, Math.max(0, x)));
+  for (let k = 0, i = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let h = 0; h < n[0]; h++, i += 4) {
     const x = origin[0] + (h + 0.5) * step, y = origin[1] + (j + 0.5) * step, z = origin[2] + (k + 0.5) * step;
     if (dens(x, y, z) > 0) continue;
     let w = 1, v = 1, t = 0.6;
@@ -47,4 +47,23 @@ export function bakeOpen(dens, origin, size, step) {
     o[i] = cl(w); o[i + 1] = cl(v);
   }
   return o;
+}
+// Splat fungi light into channels b (teal) / a (violet) of the bakeOpen data: rows [x, y, z, nx, ny, nz, species 0|1, amount]; a cell within 5 m of a cluster
+// gains amount / (1 + (d / .9)^2) * (1 - d / 5)^2 when the 6-tap segment to the source (just above the surface) is clear of rock.
+export const GLOW_R = 5;
+export function bakeGlow(O, dens, origin, size, step, cl) {
+  const n = size.map((s) => Math.round(s / step)), R = Math.ceil(GLOW_R / step);
+  for (const [x, y, z, nx, ny, nz, sp, am] of cl) {
+    const s = [x + nx * 0.2, y + ny * 0.2, z + nz * 0.2], c = [s[0], s[1], s[2]].map((v, i) => Math.floor((v - origin[i]) / step));
+    for (let k = Math.max(0, c[2] - R); k <= Math.min(n[2] - 1, c[2] + R); k++) for (let j = Math.max(0, c[1] - R); j <= Math.min(n[1] - 1, c[1] + R); j++) for (let h = Math.max(0, c[0] - R); h <= Math.min(n[0] - 1, c[0] + R); h++) {
+      const q = [origin[0] + (h + 0.5) * step, origin[1] + (j + 0.5) * step, origin[2] + (k + 0.5) * step], d = Math.hypot(q[0] - s[0], q[1] - s[1], q[2] - s[2]);
+      if (d >= GLOW_R || dens(q[0], q[1], q[2]) > 0) continue;
+      let ok = 1;
+      for (let m = 1; m < 6 && ok; m++) ok = dens(s[0] + (q[0] - s[0]) * m / 6, s[1] + (q[1] - s[1]) * m / 6, s[2] + (q[2] - s[2]) * m / 6) <= 0;
+      if (!ok) continue;
+      const i = 4 * (h + n[0] * (j + n[1] * k)) + 2 + sp;
+      O[i] = Math.min(255, O[i] + 255 * am * (1 - d / GLOW_R) ** 2 / (1 + (d / 0.9) ** 2));
+    }
+  }
+  return O;
 }
