@@ -1,7 +1,11 @@
-// Headed real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] (ad-hoc close-up, file <name>.png, default cam.png)
+// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] [--launch-mode a|b|c] (PNGs land in shots/<label>/<pose>.png; ad-hoc close-up: file <name>.png, default cam.png)
+// One background Chrome per run (macOS: `open -g -j -n`, never activated; modes b/c are fallbacks), own throwaway profile, one reused tab,
+// always closed + profile removed (error, SIGINT/SIGTERM, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
+// Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
 import puppeteer from 'puppeteer-core';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { spawnSync, spawn } from 'node:child_process';
+import { chromeTree, psRows, frontPid } from './procs.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -30,40 +34,79 @@ if (flag('--server')) {
 }
 const out = resolve(root, 'shots', label);
 mkdirSync(out, { recursive: true });
-const profile = mkdtempSync(join(tmpdir(), 'hypogeum-chrome-'));
+const MODE = arg('--launch-mode', process.env.SHOTS_MODE || 'a'); // a: hidden/background (open -g -j), b: off-screen window, c: small window
+const HARD_MS = +(process.env.SHOTS_TIMEOUT_MS || 300000);
+const profile = mkdtempSync(join(tmpdir(), `hypogeum-chrome-${process.env.SHOTS_MARK || ''}`));
+const marker = `--user-data-dir=${profile}`;
+const win = MODE === 'b' ? { left: -30000, top: -30000, width: W, height: H } : MODE === 'c' ? { left: 0, top: 0, width: 480, height: 320 } : { width: W, height: H };
 const args = [
+  '--remote-debugging-port=0', marker,
   '--enable-unsafe-webgpu', '--enable-features=Vulkan,WebGPU', '--no-first-run', '--no-default-browser-check',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
-  `--window-size=${W},${H + 200}`, ...(bench ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
+  '--disable-features=CalculateNativeWinOcclusion', '--disable-session-crashed-bubble', '--noerrdialogs',
+  ...(bench ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
+  '--no-startup-window', // a startup window makes Chrome activate itself; the one tab is created later with background:true
 ];
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: false, userDataDir: profile, args, defaultViewport: null, ignoreDefaultArgs: ['--enable-automation'], timeout: 60000 });
+const mac = process.platform === 'darwin' && !process.env.CHROME;
+const mine = () => chromeTree(psRows(), marker); // { main, tree }: only this run's profile marker
+let browser, closed = false, watch, hard;
+async function cleanup() {
+  if (closed) return; closed = true;
+  clearInterval(watch); clearTimeout(hard);
+  try { if (browser) await Promise.race([(await browser.target().createCDPSession()).send('Browser.close'), new Promise((r) => setTimeout(r, 5000))]); } catch {}
+  for (let i = 0; i < 40 && mine().tree.length; i++) await new Promise((r) => setTimeout(r, 100));
+  for (const p of mine().tree) { try { process.kill(p, 'SIGKILL'); } catch {} } // only our marker's tree
+  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  server && server.close();
+}
+const die = (msg, c) => { console.error(msg); for (const p of mine().tree) { try { process.kill(p, 'SIGKILL'); } catch {} } cleanup().then(() => process.exit(c)); };
+for (const sg of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sg, () => die(`harness: ${sg}, closing chrome`, 130));
+hard = setTimeout(() => die(`HARNESS FAILED: hard timeout ${HARD_MS} ms`, 124), HARD_MS);
+const startFront = frontPid();
+watch = setInterval(() => { // H4: if the frontmost app is part of our Chrome tree, kill it now
+  const f = frontPid();
+  if (f && f !== startFront && mine().tree.includes(f)) die(`HARNESS FAILED: harness Chrome (pid ${f}) became the frontmost app; killed it`, 3);
+}, 250);
 let code = 0;
 try {
-  const page = (await browser.pages())[0] || (await browser.newPage());
+  if (mac) spawn('open', ['-g', ...(MODE === 'a' ? ['-j'] : []), '-n', '-a', 'Google Chrome', '--args', ...args], { stdio: 'ignore' }).unref();
+  else spawn(CHROME, args, { stdio: 'ignore', detached: true }).unref();
+  let ws;
+  for (let i = 0; i < 300 && !ws; i++) { // bounded 30 s
+    try { const [port, path] = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n'); if (path) ws = `ws://127.0.0.1:${port}${path}`; } catch {}
+    if (!ws) await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!ws) throw new Error('chrome did not expose its debugging port');
+  browser = await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
+  const bs = await browser.target().createCDPSession(); // the single reused tab, created in the background (no activation)
+  const { targetId } = await bs.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, ...win });
+  const page = await (await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 30000 })).page();
   const logs = [];
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => logs.push('[pageerror] ' + e.message));
   const cdp = await page.createCDPSession();
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   let adapter = '';
-  for (const n of names) {
+  const shoot = async (n) => {
     logs.length = 0;
     await page.goto(`${base}?${cam ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n)}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 100 }); }
-    catch { console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200))}`); throw new Error('ready timeout'); }
+    catch (e) { if (/detached/i.test(e.message)) throw e; console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`); throw new Error('ready timeout'); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await new Promise((r) => setTimeout(r, bench ? 2500 : 1500)); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);
     if (bench) ms = await page.evaluate(() => window.__bench(120)); // GPU-awaited frame cost, not the rAF interval
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
     const file = join(out, `${n}.png`);
-    await page.screenshot({ path: file, captureBeyondViewport: false, clip: { x: 0, y: 0, width: W, height: H } });
+    writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64')); // raw CDP: page.screenshot() calls bringToFront (steals focus)
     console.log(`${n}: ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
+  };
+  for (const n of names) {
+    try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n}: ${e.message}`); await shoot(n); } // one bounded retry
   }
   console.log(`adapter: ${adapter}\nviewport ${W}x${H} dsf 1${bench ? ' (bench: window.__bench(120), each frame awaited on onSubmittedWorkDone)' : ''}`);
+  console.log(`chrome: 1 launch, mode ${MODE}, profile ${profile}`);
 } catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
-await browser.close().catch(() => {});
-server && server.close();
-rmSync(profile, { recursive: true, force: true });
+await cleanup();
 process.exit(code);
