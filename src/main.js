@@ -114,7 +114,7 @@ async function main() {
     busy = 0;
     return { mean: sum / n, worst };
   };
-  const iv = []; let ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
+  const iv = []; let ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
     const r = (devicePixelRatio || 1) * q.scale;
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
@@ -123,26 +123,27 @@ async function main() {
   addEventListener('resize', resize);
   resize();
   let last = performance.now(), last0 = last;
+  const kd = (a, b) => +(keys[a] || keys[b] || 0);
   const frame = (now) => {
-    const dt = Math.min((now - last) / 1000, 0.1); last = now;
+    const dt = Math.min((now - last) / 1000, 0.05); last = now;
     if (!paused) {
-      for (const i of [0, 3]) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);
+      for (let i = 0; i < 6; i += 3) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);
       cam.yaw = L[2]; cam.pitch = L[5];
-      const k = (...c) => +c.some((x) => keys[x]), fw = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), rt = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+      const fw = kd('KeyW', 'ArrowUp') - kd('KeyS', 'ArrowDown'), rt = kd('KeyD', 'ArrowRight') - kd('KeyA', 'ArrowLeft'), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
       if (fly) {
-        if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p = [cam.p[0] + (cy * fw - sy * rt) * s, cam.p[1] + (k('KeyE') - k('KeyQ')) * s, cam.p[2] + (sy * fw + cy * rt) * s]; }
+        if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
         step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt);
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = Math.max(lp(dip, 0, dt, 0.15), Math.min(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
-        cam.p = [P[0] - sy * l, P[11] + v - dip, P[2] + cy * l];
+        cam.p[0] = P[0] - sy * l; cam.p[1] = P[11] + v - dip; cam.p[2] = P[2] + cy * l;
       }
     }
     if (F.f) { const x = fpsTick(fs, now); if (x) fe.textContent = x; }
     const k = busy ? 0 : draw(cam);
-    iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
-    window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;
+    iv.push(now - last0); ivs += now - last0; last0 = now; if (iv.length > 60) ivs -= iv.shift();
+    window.__ms = ivs / iv.length;
     if (++ready >= 4) window.__ready = true;
     if (DEV) { dbg.frames++; dbg.cells = k; }
     requestAnimationFrame(frame);

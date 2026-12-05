@@ -1,18 +1,22 @@
 // Collision field: a SEPARATE copy of the density grid (> 0 rock, ~metric: |grad| ~ 1 off the weathering zones); the renderer's array is never written.
-import { lerp, norm, add, scale, cross } from './util.js';
+import { lerp, add, scale, cross } from './util.js';
 let D, nx, ny, nz, ox, oy, oz, V;
 export const sdfInit = (d, [a, b, c], [x, y, z], v) => { D = d; nx = a; ny = b; nz = c; ox = x; oy = y; oz = z; V = v; };
 const cl = (u, n) => Math.min(Math.max(u, 0), n - 1);
 // Clearance in metres (> 0 free, < 0 inside rock), trilinear; outside the grid it is solid and falls with distance.
+const T = (n, f, g) => lerp(lerp(D[n], D[n + 1], f), lerp(D[n + nx], D[n + nx + 1], f), g);
 export const sdf = (x, y, z) => {
   const u = (x - ox) / V, w = (y - oy) / V, s = (z - oz) / V, a = cl(u, nx), b = cl(w, ny), c = cl(s, nz),
-    i = Math.min(a | 0, nx - 2), j = Math.min(b | 0, ny - 2), k = Math.min(c | 0, nz - 2), n = i + nx * (j + ny * k),
-    X = (o) => lerp(D[n + o], D[n + o + 1], a - i), Y = (o) => lerp(X(o), X(o + nx), b - j),
-    d = -lerp(Y(0), Y(nx * ny), c - k), o = Math.hypot(u - a, w - b, s - c) * V;
+    i = Math.min(a | 0, nx - 2), j = Math.min(b | 0, ny - 2), k = Math.min(c | 0, nz - 2), n = i + nx * (j + ny * k), m = n + nx * ny, f = a - i, g = b - j,
+    d = -lerp(T(n, f, g), T(m, f, g), c - k), o = Math.hypot(u - a, w - b, s - c) * V;
   return o ? Math.min(d, 0) - o : d;
 };
-// Unit normal of the clearance (points into free space), central differences.
-export const grad = (x, y, z, e = 0.12) => norm([sdf(x + e, y, z) - sdf(x - e, y, z), sdf(x, y + e, z) - sdf(x, y - e, z), sdf(x, y, z + e) - sdf(x, y, z - e)]);
+// Unit normal of the clearance (points into free space), central differences. Returns a shared array: read it before the next call.
+const G = [0, 0, 0];
+export const grad = (x, y, z, e = 0.12) => {
+  const a = sdf(x + e, y, z) - sdf(x - e, y, z), b = sdf(x, y + e, z) - sdf(x, y - e, z), c = sdf(x, y, z + e) - sdf(x, y, z - e), l = 1 / (Math.hypot(a, b, c) || 1);
+  return G[0] = a * l, G[1] = b * l, G[2] = c * l, G;
+};
 // Unit-quaternion rotation of v (the maths of the `qr` WGSL the instanced blocks are drawn with).
 const qr = (q, v) => { const t = scale(cross(q, v), 2); return add(add(v, scale(t, q[3])), cross(q, t)); };
 // Make a rounded box solid (union into D): centre c, half extents h (all 0 = sphere), rounding radius r, optional orientation quaternion q. Call after the mesh/light bakes read D.

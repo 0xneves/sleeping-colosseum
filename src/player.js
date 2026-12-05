@@ -5,17 +5,18 @@ const R = 0.3, H = [0.3, 0.9, 1.5], G = 18, JV = 6, VT = 28, DT = 1 / 120, ST = 
 export const EYE = 1.7;
 const sx = BREACH[0] - 35; // the nave end, looking down the hall at the breach
 export const spawn = [sx, 0.05, BREACH[1], Math.atan2(0, BREACH[0] - sx)]; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z)
-// State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase).
-export const P = new Array(13);
+// State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
+export const P = new Array(25); // 13 state slots + 12 scratch
 export const respawn = () => { P.fill(0); P[0] = spawn[0]; P[1] = spawn[1]; P[2] = spawn[2]; P[11] = P[1] + EYE; };
 respawn();
+const cp = (a, b) => { for (let i = 0; i < 6; i++) P[a + i] = P[b + i]; }; // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)
 // push the capsule out of rock and slide the velocity along what it touched; walkable normals set gc
 const res = () => {
   for (let t = 0, n = 1; t < 3 && n; t++) {
     n = 0;
-    for (const h of H) {
-      const c = sdf(P[0], P[1] + h, P[2]) - R;
+    for (let m = 0; m < 3; m++) {
+      const h = H[m], c = sdf(P[0], P[1] + h, P[2]) - R;
       if (c > -1e-3) continue;
       const g = grad(P[0], P[1] + h, P[2]), d = 1e-3 - c, e = P[3] * g[0] + P[4] * g[1] + P[5] * g[2];
       n = 1;
@@ -39,33 +40,33 @@ const mv = (x, y, z, s) => {
 };
 // ground probe / snap: move down up to d; keep it only if it ends on walkable ground
 const drop = (d, l = 0.4) => {
-  const q = P.slice(0, 6);
+  cp(19, 0);
   gc = 0; lw = l; mv(0, -d, 0, 1); lw = WK;
-  if (!gc) q.forEach((v, i) => (P[i] = v));
+  if (!gc) cp(0, 19);
   return gc;
 };
 const sub = (ix, iz, up, sprint) => {
   const gr = P[6], jump = gr && up, sp = sprint ? 4.5 : 1.6, k = Math.min(1, (gr ? 14 : 1.5) * DT);
   P[3] += (ix * sp - P[3]) * k; P[5] += (iz * sp - P[5]) * k;
-  const [x, y, z] = P, ux = ix * sp, uz = iz * sp;
+  const x = P[0], y = P[1], z = P[2], ux = ix * sp, uz = iz * sp;
   if (gr) P[4] = jump ? JV : 0;
   const v = P[4];
   if (!gr || jump) P[4] = Math.max(v - G * DT, -VT);
   const vy = P[4];
   gc = 0; mv(P[3] * DT, (v + P[4]) / 2 * DT, P[5] * DT);
   let r = gc, f = Math.hypot(P[0] - x, P[2] - z);
-  const q = P.slice(0, 6), want = Math.hypot(ux, uz) * DT;
+  cp(13, 0); const want = Math.hypot(ux, uz) * DT;
   if (gr && !jump && f < want * 0.7) { // blocked: if walkable ground 0.4 m ahead is a low ledge up (<= ST), lift onto it
-    const l = want / DT, h = [ux / l, uz / l];
-    P[0] = x + h[0] * 0.4; P[1] = y + ST; P[2] = z + h[1] * 0.4;
+    const l = want / DT;
+    P[0] = x + ux / l * 0.4; P[1] = y + ST; P[2] = z + uz / l * 0.4;
     const e = drop(ST + 0.1, WK), u = P[1] - y;
-    q.forEach((a, i) => (P[i] = a));
+    cp(0, 13);
     if (e && u > 0.01 && u < ST + 0.02) {
       P[0] = x; P[1] = y + Math.min(u, 0.08); P[2] = z; P[3] = ux; P[4] = 0; P[5] = uz; gc = 0;
       mv(ux * DT, 0, uz * DT);
       const g = Math.hypot(P[0] - x, P[2] - z);
       if (drop(ST) && g > f + 2e-3) r = 1, f = g;
-      else q.forEach((a, i) => (P[i] = a));
+      else cp(0, 13);
     }
   }
   if (gr && !jump && !r) r = drop(ST);
@@ -73,12 +74,12 @@ const sub = (ix, iz, up, sprint) => {
   P[6] = r && !jump ? 1 : 0;
   if (P[6]) P[7] += f, P[12] += f / stride(P[10]);
 };
-// fw,rt in [-1,1] relative to yaw; dt: frame seconds (capped at 0.1).
+// fw,rt in [-1,1] relative to yaw; dt: frame seconds, capped at 0.05 (at most 6 sub-steps, so a slow frame cannot snowball).
 export const step = (fw, rt, yaw, jump, sprint, dt) => {
   const c = Math.cos(yaw), s = Math.sin(yaw), m = Math.max(1, Math.hypot(fw, rt));
-  P[8] = 0; P[9] += Math.min(dt, 0.1);
+  P[8] = 0; P[9] += Math.min(dt, 0.05);
   for (; P[9] >= DT; P[9] -= DT) sub((c * fw - s * rt) / m, (s * fw + c * rt) / m, jump, sprint);
-  if (P.slice(0, 3).some((v, i) => v < BOUNDS[0][i] || v > BOUNDS[1][i])) respawn();
+  for (let i = 0; i < 3; i++) if (P[i] < BOUNDS[0][i] || P[i] > BOUNDS[1][i]) { respawn(); break; }
   P[10] = Math.hypot(P[3], P[5]);
   const d = P[1] + EYE - P[11];
   P[11] += Math.abs(d) > 1 ? d : d * Math.min(1, dt * 14);

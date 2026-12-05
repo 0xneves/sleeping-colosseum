@@ -199,6 +199,22 @@ export default async (t) => {
     });
     assert.ok(m > -0.06 && clear() > -0.03, 'min clearance ' + m);
   });
+  await t('sdf: sdf/grad values equal the pre-refactor implementation on a fixed point set (golden FNV hash)', () => {
+    real();
+    const r = rng(5), f = new Float64Array(1), u = new Uint32Array(f.buffer);
+    let h = 2166136261;
+    const mix = (v) => { f[0] = v; for (const w of u) h = Math.imul(h ^ w, 16777619) >>> 0; };
+    for (let i = 0; i < 400; i++) { const x = r() * 90 - 45 + (i % 9 == 0) * 60, y = r() * 14 - 3, z = r() * 30 - 15; mix(sdf(x, y, z)); grad(x, y, z).forEach(mix); grad(x, y, z, 0.05).forEach(mix); }
+    assert.equal(h, 2930607112);
+  });
+  await t('walk: one long frame runs at most 6 sub-steps (a slow frame cannot cascade)', () => {
+    syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, 4, 4); P[4] = 0;
+    step(0, 0, 0, 0, 0, 1);
+    const n = Math.round(-P[4] / (18 / 120)); // each airborne sub-step adds exactly G*DT of fall speed
+    assert.ok(n >= 1 && n <= 6, 'sub-steps ' + n);
+    put(8, 4, 4); P[4] = 0; step(0, 0, 0, 0, 0, 0.05);
+    assert.equal(Math.round(-P[4] / (18 / 120)), n);
+  });
   await t('walk: falling out of the hall bounds respawns at the spawn point', () => {
     syn(() => -1, [64, 40, 32], [0, -6, 0]); put(8, -2.19, 4); P[4] = -3;
     step(0, 0, 0, 0, 0, 0.25);
