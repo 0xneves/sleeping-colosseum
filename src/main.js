@@ -78,10 +78,10 @@ async function main() {
   const o = $('o'), fe = $('f'), fs = [0, 0], tog = (n, l) => [l, ['Off', 'On'], F[n], (v) => (setFlag(n, (F[n] = v)), (fe.hidden = !F.f), (fs[0] = 0), (fs[1] = performance.now()))];
   fe.hidden = !F.f;
   const ui = initUI(o, lock, [
-    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())],
     tog('b', 'View bob'),
     tog('f', 'FPS'),
-  ], ['W A S D:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause']), fb = [...o.querySelectorAll('.q')].pop().children; // F clicks the other fps segment
+    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())], // last: the note under the list belongs to it
+  ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause']), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);

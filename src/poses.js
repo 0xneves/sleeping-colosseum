@@ -8,6 +8,5 @@ export const POSES = [
 ];
 // By name ('nave'), by 1-based index ('1'..'5' or number); anything else falls back to the first pose.
 export const getPose = (q) => {
-  const i = typeof q === 'number' || /^\d+$/.test(q) ? Number(q) - 1 : POSES.findIndex((p) => p.name === q);
-  return POSES[i] || POSES[0];
+  return POSES[/^\d+$/.test(q) ? q - 1 : POSES.findIndex((p) => p.name === q)] || POSES[0];
 };

@@ -92,7 +92,7 @@ export default async (t) => {
   await t('menu.motion: every animation is scoped to the start screen, the transition to #o, backdrop-filter to the pause state; reduced motion switches all of it off', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
-    assert.deepEqual(anim, ['.g', 'body:has(.a0) canvas'].sort());
+    assert.deepEqual(anim, ['body:has(.a0) canvas'], 'only the start-state fade-in animates (the pulse and drift are cut for the byte budget)');
     assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['.a2']);
     assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}#o\{transition:none\}\}/);
     assert.match(css, /#o\{transition:\.8s;/);
@@ -103,8 +103,14 @@ export default async (t) => {
     for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
     assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.map\(/);
     assert.match(main, /getPose\('nave'\)/);
-    assert.match(main, /'W A S D:Move'/); assert.match(main, /'Esc:Pause'/);
+    assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
+    assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
+    assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
+    assert.match(tpl, /\.p\{[^}]*max-height:90vh;overflow:auto/, 'panel scrolls on short viewports');
+    assert.match(tpl, /\.p\{[^}]*width:min\(32em,92vw\)/, 'panel takes most of a narrow viewport');
+    assert.match(tpl, /\.i\{[^}]*text-shadow:0 0 20px #000/, 'start text keeps contrast on the bright shaft');
+    assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);

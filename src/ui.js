@@ -8,11 +8,11 @@ export function initUI(o, lock, rows, keys) {
   document.title = TITLE;
   let cur;
   const g = (c, f) => `<div class=${c}>${f}</div>`;
-  o.innerHTML = `<div class=i><hr><h1>${TITLE}</h1><button class=g>Click to enter</button></div><div class=p><button class=r>Resume</button><h3>Settings</h3>${g('w', rows.map(([t, bs, a]) => `<span>${t}</span>` + g('q', bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join(''))).join(''))}<p class=n>Changing quality reloads.</p><h3>Controls</h3>${g('w', keys.map((k) => k.replace(/(.*):(.*)/, '<kbd>$1</kbd><span>$2</span>')).join(''))}</div>`;
-  const re = o.querySelector('.r');
+  o.innerHTML = `<div class=i><hr><h1>${TITLE}<small>Ancient moonlit ruin</small></h1><button class=g>Click to enter</button></div><div class=p><button class=r>Resume</button><h3>Settings</h3>${g('w', rows.map(([t, bs, a]) => `<span>${t}</span>` + g('q', bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join(''))).join(''))}<p class=n>Changing quality reloads.</p><h3>Controls</h3>${g('w', keys.map((k) => k.replace(/(.*):(.*)/, '<kbd>$1</kbd><span>$2</span>')).join(''))}</div>`;
+  const b = [...o.querySelectorAll('.p button')], re = b[0];
   re.onclick = lock;
   o.onclick = () => cur || lock();
-  o.querySelectorAll('.q').forEach((q, r) => [...q.children].map((b, i) => (b.onclick = () => { rows[r][3](i); for (const c of q.children) c.ariaPressed = c == b; })));
+  o.querySelectorAll('.q').forEach((q, r) => [...q.children].map((x, i) => (x.onclick = () => { rows[r][3](i); for (const c of q.children) c.ariaPressed = c == x; })));
   // CSS: #o fades between states (.a1 = playing: transparent and hidden at the end of the transition; none of it runs while closed).
   return (s) => { cur = s; o.className = 'a' + s; s == 2 && re.focus(); };
 }
