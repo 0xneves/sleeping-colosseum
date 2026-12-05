@@ -1,4 +1,4 @@
-// npm run shots:quiet-test [--launch-mode a|b|c]: one full shots run, proven invisible and clean, independent of what the harness claims.
+// npm run shots:quiet-test: one full shots run, proven invisible and clean, independent of what the harness claims.
 import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,16 @@ const poll = () => {
 };
 const timer = setInterval(poll, 250);
 const child = spawn(process.execPath, [join(root, 'shots.mjs'), '--label', label, ...extra], { cwd: resolve(root, '..'), env: { ...process.env, SHOTS_MARK: mark }, stdio: ['ignore', 'pipe', 'pipe'] });
+let sig = '';
+for (const sg of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sg, async () => { // terminate harness, then sweep anything carrying this run's marker
+  if (sig) return; sig = sg; clearInterval(timer);
+  try { child.kill('SIGTERM'); } catch {}
+  await Promise.race([new Promise((r) => child.on('exit', r)), sleep(8000)]);
+  try { child.kill('SIGKILL'); } catch {}
+  for (const p of chromeTree(psRows(), marker).tree) { try { process.kill(p, 'SIGKILL'); } catch {} }
+  rmSync(join(tmpdir(), 'hypogeum-chrome-' + mark), { recursive: true, force: true });
+  console.error(`quiet-test: ${sg}, cleaned up`); process.exit(130);
+});
 let out = ''; child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (out += d));
 const t0 = Date.now();
 const killer = setTimeout(() => { out += '\nquiet-test: hard timeout, killing harness\n'; child.kill('SIGTERM'); }, hardMs + 20000);
@@ -39,7 +49,6 @@ for (const { name } of POSES) {
   const f = join(dir, `${name}.png`);
   try { const s = pngStats(readFileSync(f)); shots.push({ name, ...s, blank: isBlank(s) || s.width !== 1600 || s.height !== 900 }); } catch (e) { shots.push({ name, err: e.message, blank: true }); }
 }
-const mode = (out.match(/mode (\w)/) || [, '?'])[1];
 const fails = [];
 if (status !== 0) fails.push(`shots exit ${status}`);
 if (violations.length) fails.push(`frontmost was harness pid(s) ${[...new Set(violations)]}`);
@@ -47,7 +56,7 @@ if (mains.size !== 1) fails.push(`${mains.size} Chrome launches (want 1)`);
 if (survivors.length) fails.push(`${survivors.length} survivor(s) ${survivors}`);
 if (shots.some((s) => s.blank)) fails.push('blank/missing PNG');
 console.log(out.trim().split('\n').slice(-14).join('\n'));
-console.log(`\nquiet-test: mode ${mode} | launches ${mains.size} | tree pids seen ${seen.size} | polls ${polls} (250 ms) | frontmost violations ${violations.length} | survivors ${survivors.length} | ${secs}s`);
+console.log(`\nquiet-test: launches ${mains.size} | tree pids seen ${seen.size} | polls ${polls} (250 ms) | frontmost violations ${violations.length} | survivors ${survivors.length} | ${secs}s`);
 for (const s of shots) console.log(`  ${s.name}: ${s.err || `${s.width}x${s.height} mean ${s.mean.toFixed(1)} std ${s.std.toFixed(1)}`}${s.blank ? ' BLANK' : ''}`);
 console.log(fails.length ? `FAIL: ${fails.join('; ')}` : 'PASS');
 process.exit(fails.length ? 1 : 0);

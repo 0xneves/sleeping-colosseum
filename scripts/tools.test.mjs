@@ -27,4 +27,11 @@ export default async (t) => {
     assert.deepEqual(r.main, [10]); assert.deepEqual(r.tree.sort((a, b) => a - b), [10, 11, 12]);
     assert.equal(parseFrontPid('"pid"=4242 \n'), 4242); assert.equal(parseFrontPid('garbage'), 0);
   });
+  await t('tools.procs: the short-lived `open` launcher is not a Chrome main process', () => {
+    const rows = parsePs([' 30 1 open -g -j -n -a Google Chrome --args --remote-debugging-port=0 --user-data-dir=/tmp/h-2 --no-startup-window',
+      ' 31 1 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/tmp/h-2 --no-startup-window',
+      ' 32 31 /Helper --type=renderer --user-data-dir=/tmp/h-2', ' 33 1 /usr/bin/open -g -n -a Google Chrome --args --user-data-dir=/tmp/h-2'].join('\n'));
+    const r = chromeTree(rows, '--user-data-dir=/tmp/h-2');
+    assert.deepEqual(r.main, [31]); assert.deepEqual(r.tree.sort((a, b) => a - b), [30, 31, 32, 33]);
+  });
 };

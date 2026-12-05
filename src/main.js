@@ -53,15 +53,15 @@ async function main() {
   cam.set(getPose(qs.get('pose')));
   if (qc) { const a = qc.split(',').map(Number); cam.set({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   addEventListener('keydown', (e) => { const i = +e.key; if (i >= 1 && i <= POSES.length) cam.set(getPose(i)); });
-  // Real frame cost: n frames, each awaited on the GPU queue; returns average ms.
-  window.__bench = async (n = 120) => {
+  // DEV only (tools/shots.mjs --bench): n back-to-back frames after a warm-up, each awaited on the GPU queue, so it does not depend on rAF; returns {mean, worst} ms.
+  if (DEV) window.__bench = async (n = 60, warm = 10) => {
     paused = 1;
-    await g.device.queue.onSubmittedWorkDone();
-    const t = performance.now();
-    for (let i = 0; i < n; i++) { draw(cam); await g.device.queue.onSubmittedWorkDone(); }
-    const r = (performance.now() - t) / n;
+    const one = async () => { const t = performance.now(); draw(cam); await g.device.queue.onSubmittedWorkDone(); return performance.now() - t; };
+    for (let i = 0; i < warm; i++) await one();
+    let sum = 0, worst = 0;
+    for (let i = 0; i < n; i++) { const d = await one(); sum += d; worst = Math.max(worst, d); }
     paused = 0;
-    return r;
+    return { mean: sum / n, worst };
   };
   const iv = []; let ready = 0, paused = 0;
   const resize = () => {
