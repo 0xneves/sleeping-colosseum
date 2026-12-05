@@ -178,6 +178,7 @@ await t('timing (informational)', () => {
   console.log(`     synthetic ${SW.join('x')}: field build ${tw.toFixed(0)} ms, surface nets ${tws.toFixed(0)} ms (${wm.vcount} v, ${wm.idx.length / 3} t)`);
 });
 await (await import('./tools.test.mjs')).default(t);
+await (await import('./measure.test.mjs')).default(t);
 await (await import('./decor.test.mjs')).default(t);
 await (await import('./light.test.mjs')).default(t);
 await (await import('./flora.test.mjs')).default(t);

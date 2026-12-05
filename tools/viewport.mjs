@@ -113,3 +113,42 @@ export function expectedViewShots(A, harnessOut, defaults) {
   const seeds = seedArg(A) || [1], views = viewsArg(A) || defaults, absent = new Set([...String(harnessOut).matchAll(/seed (\d+): no (\w+) view \(archetype absent\)/g)].map((m) => `${m[1]}:${m[2]}`));
   return seeds.flatMap((z) => views.filter((v) => !absent.has(`${z}:${v}`)).map((v) => `seed${z}-${v}`));
 }
+// --measure=WxH[@dsf][,WxH[@dsf]...] (needs the DEV page, implied): one measurement configuration each = viewport in CSS px + device scale factor 1..3 (default 1); undefined when absent, throws on junk or a bare flag.
+export function measureArg(A) {
+  const e = optArg(A, '--measure');
+  if (e === undefined) { if (A.includes('--measure')) throw new Error('--measure needs a list (want WxH[@dsf][,WxH[@dsf]...])'); return undefined; }
+  const out = [];
+  for (const p of String(e).split(',')) {
+    const m = /^(\d{1,4})x(\d{1,4})(?:@([123]))?$/i.exec(p.trim());
+    if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > 8192 || +m[2] > 8192) throw new Error(`bad --measure entry "${p}" (want WxH[@dsf], dsf 1..3)`);
+    const c = { w: +m[1], h: +m[2], dsf: +(m[3] || 1) };
+    if (!out.some((o) => o.w == c.w && o.h == c.h && o.dsf == c.dsf)) out.push(c);
+  }
+  return out;
+}
+// --walk (bare: 10 rooms) or --walk=N (2..60 rooms of the main path); 0 when absent.
+export function walkArg(A) {
+  const e = A.find((a) => a.startsWith('--walk='));
+  if (e === undefined) return A.includes('--walk') ? 10 : 0;
+  const v = e.slice(7);
+  if (!/^\d+$/.test(v) || +v < 2 || +v > 60) throw new Error(`bad --walk "${v}" (want 2..60 rooms)`);
+  return +v;
+}
+// The governor in a --measure run: live (the shipped controller) with a bare --gov, --gov=on or a list holding on; off (native size x tier scale) when --gov is absent or --gov=off.
+export const govLive = (A) => (optArg(A, '--gov') === undefined ? A.includes('--gov') : govArg(A).includes('on'));
+// One JSON-able measurement block from the page's answers. cfg {w,h,dsf}; first = window.__dbg slice {ttfw:[ms after navigation, ms after the renderer was ready], preN, preMax}; walk = window.__walk result; env = {adapter, visibility}.
+export const THROTTLE_GAP_MS = 250; // a hidden, unobserved page's rAF runs at ~1 Hz (1000 ms gaps); any gap above this before the first walkable room flags the number as possibly inflated
+export function measureReport({ cfg, seed, tier, gov, walkN, first, walk, env }) {
+  const { memory, ...w } = walk, r1 = (v) => (v == null ? v : Math.round(v * 10) / 10);
+  return {
+    config: { viewport: `${cfg.w}x${cfg.h}`, dsf: cfg.dsf, tier: tier ?? 'page default', governor: gov ? 'live' : 'off', seed, walkRooms: walkN },
+    env,
+    firstRoom: {
+      fromNavigationMs: first.ttfw?.[0] ?? null, fromPipelineReadyMs: first.ttfw?.[1] ?? null, observedFromNavigation: true, framesBeforeWalkable: first.preN, longestRafGapBeforeWalkableMs: r1(first.preMax),
+      mayBeInflatedByThrottling: !first.ttfw || first.preMax > THROTTLE_GAP_MS || first.preN < 3,
+      note: 'start screen state (the shipped 14 ms/frame build budget); the hidden page was kept observed by a capture every 200 ms started BEFORE navigation; the flag is true when a rAF gap above 250 ms was seen before the first walkable room, so rAF may still have been throttled',
+    },
+    walk: { ...w, boundariesOk: w.boundaries >= 8 },
+    memory,
+  };
+}

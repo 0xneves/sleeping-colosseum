@@ -1,0 +1,72 @@
+// DEV measurement tooling: pure helpers (percentiles, frame stats, byte estimates, memory sum, live GPU accounting), the --measure / --walk / --gov flag parsers, the report shape, and that none of it reaches the release.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pct, stats, rnd, MB, texBytes, bufKind, texKind, memSum, trackDevice } from '../src/measure.js';
+import { measureArg, walkArg, govLive, measureReport } from '../tools/viewport.mjs';
+
+export default async (t) => {
+  await t('measure.pct / stats: nearest-rank percentiles, counts over 16.6 and 33.3 ms, empty list', () => {
+    const a = Array.from({ length: 100 }, (_, i) => i + 1);
+    assert.equal(pct(a, 50), 50); assert.equal(pct(a, 95), 95); assert.equal(pct(a, 100), 100); assert.equal(pct(a, 0), 1); assert.equal(pct([7], 95), 7); assert.equal(pct([], 50), null);
+    assert.equal(pct([5, 1, 3, 2, 4], 50), 3); assert.equal(pct([3, 1, 2], 95), 3); // unsorted input, no mutation
+    const x = [3, 1, 2]; pct(x, 50); assert.deepEqual(x, [3, 1, 2]);
+    assert.deepEqual(stats([10, 16.6, 16.7, 20, 33.3, 33.4, 90]), { n: 7, p50: 20, p95: 90, max: 90, over16_6: 5, over33_3: 2 });
+    assert.deepEqual(stats([]), { n: 0, p50: null, p95: null, max: null, over16_6: 0, over33_3: 0 });
+    assert.deepEqual(rnd({ a: 1.23456, b: 'x', c: null }), { a: 1.23, b: 'x', c: null }); assert.equal(MB(1048576), 1); assert.equal(MB(1572864), 1.5);
+  });
+  await t('measure.texBytes / bufKind / texKind / memSum: texel sizes, mips, MSAA, 3D, categories, sums', () => {
+    assert.equal(texBytes({ size: [42, 30, 42], dimension: '3d', format: 'r16float' }), 42 * 30 * 42 * 2);
+    assert.equal(texBytes({ size: [21, 15, 21], dimension: '3d', format: 'rgba8unorm' }), 21 * 15 * 21 * 4);
+    assert.equal(texBytes({ size: [100, 50], format: 'rgba16float', sampleCount: 4 }), 100 * 50 * 8 * 4);
+    assert.equal(texBytes({ size: [4, 4], format: 'r8unorm', mipLevelCount: 3 }), 16 + 4 + 1); // 4x4 + 2x2 + 1x1
+    assert.equal(texBytes({ size: { width: 8, height: 8, depthOrArrayLayers: 2 }, format: 'bgra8unorm' }), 8 * 8 * 2 * 4);
+    assert.equal(texBytes({ size: [2048, 2048], format: 'depth32float' }), 2048 * 2048 * 4); assert.equal(texBytes({ size: [2, 2], format: 'weird' }), 16); // unknown format counts 4 B
+    assert.equal(bufKind(32 | 128 | 8), 'vertex buffers'); assert.match(bufKind(128 | 8), /^storage/); assert.equal(bufKind(64 | 8), 'uniform buffers'); assert.equal(bufKind(1 | 8), 'readback staging'); assert.equal(bufKind(512 | 4), 'timestamp');
+    assert.equal(texKind({ dimension: '3d', format: 'r16float', usage: 6 }), 'density textures'); assert.equal(texKind({ dimension: '3d', format: 'rgba8unorm', usage: 6 }), 'openness textures');
+    assert.equal(texKind({ format: 'depth32float', usage: 16 | 4 }), 'shadow map'); assert.equal(texKind({ format: 'depth24plus', usage: 16, sampleCount: 4 }), 'render targets');
+    assert.equal(texKind({ format: 'rgba16float', usage: 16 | 4 }), 'render targets'); assert.equal(texKind({ format: 'rgba8unorm', usage: 2 | 4 }), 'noise / detail textures');
+    assert.deepEqual(memSum([{ kind: 'a', bytes: 10 }, { kind: 'b', bytes: 5 }, { kind: 'a', bytes: 1 }]), { total: 16, by: { a: 11, b: 5 }, n: 3 }); assert.deepEqual(memSum([]), { total: 0, by: {}, n: 0 });
+  });
+  await t('measure.trackDevice: live set, destroy unregisters (once), transient peak, unknown formats', () => {
+    const mk = () => ({ destroyed: 0, destroy() { this.destroyed++; } }), dev = { createBuffer: (d) => ({ ...mk(), d }), createTexture: (d) => ({ ...mk(), d }) };
+    const trk = trackDevice(dev), b1 = dev.createBuffer({ size: 1000, usage: 128 }), b2 = dev.createBuffer({ size: 500, usage: 64 }), t1 = dev.createTexture({ size: [10, 10], format: 'rgba8unorm', usage: 16 });
+    assert.equal(trk.snapshot().total, 1000 + 500 + 400); assert.equal(trk.snapshot().n, 3); assert.equal(trk.peak(), 1900);
+    b1.destroy(); b1.destroy(); // twice: counted once, the real destroy still runs
+    assert.equal(trk.snapshot().total, 900); assert.equal(b1.destroyed, 2); assert.equal(trk.peak(), 1900);
+    trk.resetPeak(); assert.equal(trk.peak(), 900);
+    const t2 = dev.createTexture({ size: [1, 1], format: 'exotic', usage: 4 }); assert.deepEqual(trk.snapshot().unknown, ['exotic']); assert.equal(trk.peak(), 904);
+    b2.destroy(); t1.destroy(); t2.destroy(); assert.equal(trk.snapshot().total, 0); assert.equal(trk.peak(), 904);
+  });
+  await t('measure.args: --measure WxH[@dsf] list, --walk[=N], --gov live/off; junk throws', () => {
+    assert.equal(measureArg([]), undefined);
+    assert.deepEqual(measureArg(['--measure=2560x1440@1,1600x900@2']), [{ w: 2560, h: 1440, dsf: 1 }, { w: 1600, h: 900, dsf: 2 }]);
+    assert.deepEqual(measureArg(['--measure', '800x600,800x600@1,800x600@3,800X600']), [{ w: 800, h: 600, dsf: 1 }, { w: 800, h: 600, dsf: 3 }]); // duplicates dropped, x case-insensitive
+    for (const bad of ['--measure=1600', '--measure=1600x900@4', '--measure=1600x900@0', '--measure=0x900', '--measure=9000x900', '--measure=axb', '--measure=1600x900,', '--measure=1600x900@2@2']) assert.throws(() => measureArg([bad]), /bad --measure/, bad);
+    assert.throws(() => measureArg(['--measure']), /needs a list/); assert.throws(() => measureArg(['--measure', '--walk=10']), /needs a list/);
+    assert.equal(walkArg([]), 0); assert.equal(walkArg(['--walk']), 10); assert.equal(walkArg(['--walk=12']), 12); assert.equal(walkArg(['--walk', '--dev']), 10);
+    for (const bad of ['--walk=1', '--walk=61', '--walk=x', '--walk=']) assert.throws(() => walkArg([bad]), /bad --walk/, bad);
+    assert.equal(govLive([]), false); assert.equal(govLive(['--gov']), true); assert.equal(govLive(['--gov', '--dev']), true); assert.equal(govLive(['--gov=on']), true); assert.equal(govLive(['--gov=off']), false); assert.equal(govLive(['--gov=off,on']), true);
+    assert.throws(() => govLive(['--gov=auto']), /bad --gov/);
+  });
+  await t('measure.report: one block per configuration with first room (both clocks, throttle flag), walk stats, governor, pump and memory', () => {
+    const walk = { reached: true, boundaries: 9, frames: 600, frame: { n: 599, p50: 16.7, p95: 20, max: 40, over16_6: 300, over33_3: 2 }, governor: { n: 18, scale: 0.9 }, pump: { p95: 2, max: 4 }, built: 12, evicted: 3, memory: { estimateMB: 80, gpuMB: 60, cpuMB: 20 } };
+    const ok = measureReport({ cfg: { w: 2560, h: 1440, dsf: 1 }, seed: 7, tier: 'High', gov: true, walkN: 10, first: { ttfw: [1500.4, 900.2], preN: 40, preMax: 120.04 }, walk, env: { adapter: 'x' } });
+    assert.deepEqual(ok.config, { viewport: '2560x1440', dsf: 1, tier: 'High', governor: 'live', seed: 7, walkRooms: 10 });
+    assert.equal(ok.firstRoom.fromNavigationMs, 1500.4); assert.equal(ok.firstRoom.fromPipelineReadyMs, 900.2); assert.equal(ok.firstRoom.longestRafGapBeforeWalkableMs, 120); assert.equal(ok.firstRoom.mayBeInflatedByThrottling, false); assert.match(ok.firstRoom.note, /BEFORE navigation/);
+    assert.equal(ok.walk.boundariesOk, true); assert.equal(ok.walk.memory, undefined); assert.deepEqual(ok.memory, walk.memory); assert.equal(ok.walk.frame.p95, 20);
+    const th = measureReport({ cfg: { w: 1, h: 1, dsf: 2 }, seed: 1, tier: undefined, gov: false, walkN: 5, first: { ttfw: [9000, 8000], preN: 5, preMax: 1000 }, walk: { ...walk, boundaries: 4 }, env: {} });
+    assert.equal(th.firstRoom.mayBeInflatedByThrottling, true); assert.equal(th.walk.boundariesOk, false); assert.equal(th.config.governor, 'off'); assert.equal(th.config.tier, 'page default');
+    assert.equal(measureReport({ cfg: { w: 1, h: 1, dsf: 1 }, seed: 1, gov: true, walkN: 2, first: { preN: 0, preMax: 0 }, walk, env: {} }).firstRoom.mayBeInflatedByThrottling, true); // never walkable: flagged
+    JSON.parse(JSON.stringify(ok)); // plain JSON
+  });
+  await t('measure.release: the measurement module and its DEV hooks are not in the release bundle', () => {
+    const r = spawnSync(process.execPath, ['build.mjs', '--out', 'dist/.check-measure.html'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!/src\/measure\.js/.test(r.stdout), 'measure.js listed in the release modules');
+    const html = readFileSync('dist/.check-measure.html', 'utf8');
+    for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3']) assert.ok(!html.includes(w), w + ' leaked into the release');
+    const d = spawnSync(process.execPath, ['build.mjs', '--dev', '--out', 'dist/.check-measure-dev.html'], { encoding: 'utf8' });
+    assert.equal(d.status, 0, d.stderr); assert.match(readFileSync('dist/.check-measure-dev.html', 'utf8'), /transientGpuPeakMB/);
+  });
+};

@@ -3,6 +3,9 @@
 // Room views (S3c): --seed=N[,M...] loads each maze (?seed=N; several seeds, one launch) and captures --views=spawn,lit,door,end (default all four; with neither --menu nor --cam nor --poses the default run is seed 1's four views) as seed<N>-<view>.png:
 //   one page load per seed, then window.__tp teleports to each view and the shot waits for the page's own __ready (walker room + ring 1 drawable). --dev takes the shots from the DEV page and prints per-room build stages, first-walkable time and the
 //   streaming pump cost; --walk[=N] (with --dev) also sprints the real walker through the first N (default 10) main-path rooms per seed and prints frame-gap / streaming / stall statistics.
+// --measure=WxH[@dsf][,WxH[@dsf]...] (implies --dev; combine with --seed, --tier, --gov, --walk=N, default 10 rooms): ONE invocation measures every configuration (viewport + device scale factor) on a fresh page per seed and prints one `MEASURE {json}` line each: time to the first walkable room
+//   (ms from navigation start and from renderer-ready; the page is kept observed from before the navigation; a flag says if rAF may still have been throttled), the scripted walk through N main-path rooms with streaming (frame-time p50 / p95 / max, frames > 16.6 / 33.3 ms, total frames, final governor scale,
+//   GPU timestamps or rAF intervals, pump ms per frame p95 / max, rooms built / evicted, room boundaries crossed) and a memory estimate at the peak live set (GPU buffers + textures by kind, CPU typed arrays per live room, JS heap if exposed). --gov (bare) keeps the shipped governor live, absent = off. Shots (if any) are taken first.
 // --probe (adds a bounded frame-cost probe AFTER every screenshot): menu / camera shots come from the RELEASE build (dist/index.html); the probe then loads the DEV page (dist/bench.html) in the same Chrome and prints adapter, visibility, canvas size, dpr first, then each row the moment it is measured
 //   (rAF cadence + GPU-awaited frame time). Limits: --probe-states start,pause,play (default start; first viewport only), --probe-frames N (1..8, default 8), --probe-cap SECONDS (1..240, default 60: prints what it has and moves on). A probe failure never fails the run or loses the shots. --probe-dsf=2 adds a second pass of the same rows at deviceScaleFactor 2 (same CSS viewport, 2x backing store: 3200x1800 at 1600x900).
 // --bench: every shot is taken from the DEV page (window.__bench), 120 frames each after warm-up; prints pose / p50 / p95 / worst per governor mode. Bench options: --dsf=1..3 (device scale factor, default 1; e.g. --viewport=1600x900 --dsf=2 = 3200x1800 device pixels), --tier=Low|Medium|High (default High in a bench), --gov=off,on (default both: off = native size x tier scale; on = pixel cap + the shipped governor settled on a virtual clock, then measured).
@@ -25,7 +28,7 @@ import { roomsOf } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews } from './viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews, measureArg, walkArg, govLive, measureReport } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 { const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
@@ -35,7 +38,7 @@ const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: sep
 const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : undefined), govs = bench ? govArg(A) : [];
 const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
 let [W, H] = vps[0];
-const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), vn = viewsArg(A), devPage = flag('--dev'); // --seed=N[,M...] (several mazes, one launch), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output)
+const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), vn = viewsArg(A), measure = measureArg(A) || [], devPage = flag('--dev') || measure.length > 0; // --seed=N[,M...] (several mazes, one launch), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output)
 const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses: arg('--poses', '') ? arg('--poses').split(',') : [] });
 const wantViews = vn !== undefined || (!menu && !cams.length && !arg('--poses', '')); // default run = the room views of seed 1
 const seedList = seeds || (wantViews ? [1] : []), viewNames = vn || VIEWS;
@@ -164,7 +167,7 @@ try {
     for (const l of logs) console.log('   ' + l);
   };
   // --walk[=N] (needs --dev): per seed a fresh page, then the page's own walker sprints through the first N rooms of the main path (window.__walk); prints the statistics.
-  const walkN = flag('--walk') ? 10 : +(A.find((x) => x.startsWith('--walk='))?.slice(7) || 0);
+  const walkN = walkArg(A) || (measure.length ? 10 : 0);
   const walkSeed = async (seed) => {
     logs.length = 0;
     await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
@@ -180,10 +183,32 @@ try {
   for (const vp of vps) {
     [W, H] = vp; await setVp();
     for (const seed of seedList) if (wantViews) { try { await shootViews(seed); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry seed ${seed}: ${e.message}`); await shootViews(seed); } }
-    if (walkN) for (const seed of seedList.length ? seedList : [1]) await walkSeed(seed);
+    if (walkN && !measure.length) for (const seed of seedList.length ? seedList : [1]) await walkSeed(seed);
     for (const n of plan) {
       try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n.name}: ${e.message}`); await shoot(n); } // one bounded retry
     }
+  }
+  // --measure: per configuration (viewport + device scale factor) and seed, a fresh page, the shipped start screen until the first room is walkable, then __go('lock') (play state: the governor and the device pixel ratio apply) and the page's own walker through walkN rooms
+  // of the main path (window.__walk). The hidden page is kept observed from BEFORE the navigation (a 200 ms capture), so rAF is not throttled. One `MEASURE {json}` line per configuration.
+  const measureOne = async (cfg, seed, gov) => {
+    [W, H] = [cfg.w, cfg.h]; dsf = cfg.dsf; await setVp(); logs.length = 0;
+    const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
+    try {
+      await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
+      await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
+      const first = await page.evaluate(() => { const d = window.__dbg; return { ttfw: d.ttfw, preN: d.preN, preMax: d.preMax }; });
+      await page.evaluate(() => { window.__go('lock'); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }); // enter play (what a click does, without a real pointer lock), then two frames at the play size
+      const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(100000).then(() => ({ error: 'harness timeout (100 s)' }))]);
+      const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight] }));
+      if (walk.error) throw new Error(walk.error);
+      console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk, env })));
+    } finally { clearInterval(tw); }
+    for (const l of logs) console.log('   ' + l);
+  };
+  if (measure.length) {
+    const gov = govLive(A), off = gov ? null : await page.evaluateOnNewDocument(() => { window.__off = true; }); // no governor: native size x tier scale
+    for (const cfg of measure) for (const seed of seedList.length ? seedList : [1]) await measureOne(cfg, seed, gov);
+    if (off) await page.removeScriptToEvaluateOnNewDocument(off.identifier);
   }
   // Probe: strictly after every screenshot, on the DEV page, bounded by pr.frames per row and the pr.capMs wall clock; never throws (the shots are already on disk).
   if (probe) try {
