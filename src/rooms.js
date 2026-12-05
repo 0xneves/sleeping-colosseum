@@ -79,12 +79,12 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     const s = d.side, [ex, ez] = dp(d), w = HW[d.type], a = AW[d.type], t = DT[d.type];
     let q = rp(ex, ez, s, -1, 0.5, -w, w);
     bx(A, 1, q[0], q[1], fy, t, q[2], q[3]);
-    for (const [l0, l1] of [[w, a + 0.5], [-a - 0.5, -w]]) { q = rp(ex, ez, s, -1, 0.5, l0, l1); bx(B, 0, q[0], q[1], fy - 0.3, 3.9, q[2], q[3], 0.03); } // jambs .6 m proud of the passage wall and buried .5 m in it (a .3 m slab flush with the wall was 1.2 voxels thick: the mesh tore into dark shard gaps)
-    q = rp(ex, ez, s, -1, 0.5, -a - 0.5, a + 0.5); bx(B, 0, q[0], q[1], t, 3.9, q[2], q[3], 0.05);
+    for (const [l0, l1] of [[w, a + 0.5], [-a - 0.5, -w]]) { q = rp(ex, ez, s, -1, 0.3, l0, l1); bx(B, 0, q[0], q[1], fy - 0.3, 3.9, q[2], q[3], 0.03); } // jambs .6 m proud of the passage wall and buried .5 m in it (a .3 m slab flush with the wall was 1.2 voxels thick: the mesh tore into dark shard gaps)
+    q = rp(ex, ez, s, -1, 0.3, -a - 0.5, a + 0.5); bx(B, 0, q[0], q[1], t, 3.9, q[2], q[3], 0.05);
   }
   // moonlit patch: a rectangle on walkable floor whose light well (a staircase of carves along the moon ray) stays inside the cell
   // (+ .75 m of rock) below y 3.8; above that it may cross into a neighbour's rock, which is solid there (ceilings <= 3.5, lintels <= 3.7)
-  const Y = o.end ? [fy + 0.2, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
+  const Y = o.end ? [fy + 0.25, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
   let lit = o.end ? [cx - 2.3, cz - 3.3, cx + 0.2, cz + 3.3] : 0; // END: a slot blade (2.5 x 6.6 m) on the ring; the rest of the court lies in the shadow of the canopy below
   if (!o.end) for (const [wx, wz] of PD[k.lk && 1]) {
     const cand = [];
@@ -137,7 +137,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     }
   } else {
     // END court: a dais, a broken rim of columns, a fallen column, heaps; a ring of 8 sigils on the dais
-    cy(B, 1, [cx, fy + 0.1, cz], 4, 0.1);
+    cy(B, 1, [cx, fy + 0.125, cz], 4, 0.125); // top at fy + .25 = one voxel: a .2 m step tore the dais top into black shard holes
     bx(B, 0, cx + 2.2, E + 1, 4.4, 5.8, Z + 1, S - 1, 0.1, 0.1); // canopy: a heavy ledge from the moon-side wall over the court; the only moonlight reaching the floor is the slot (and a strip against the far wall)
     const [ex, ez] = dp(d0);
     for (let i = 0; i < 8; i++) {
@@ -153,12 +153,12 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   for (const v of u32) hs = M(hs ^ v, 16777619);
   const [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0;
   for (let i = 0; i < 3; i++) an.push(hub || o.end ? [cx + (i & 1 ? 1 : -1) * (hw - 0.5 > 5 ? 5 : hw - 0.5), fy, cz + (i & 2 ? 1 : -1) * (hd - 0.5 > 5 ? 5 : hd - 0.5)] : [ax ? cx + (i - 1) * 2 : cx + (aw0 - 0.3), fy, ax ? cz + (aw0 - 0.3) : cz + (i - 1) * 2]);
-  const ly = o.end ? fy + 0.2 : fy, OT = o.end ? 6.1 : TOP, info = {
+  const ly = o.end ? fy + 0.25 : fy, OT = o.end ? 6.1 : TOP, info = {
     id: o.id, arch: o.arch, hash: hs >>> 0, fy, ch, ce, lk: k.lk, hw: o.end ? 0 : hub ? hw : 0, hd: o.end ? 0 : hub ? hd : 0, nl: C.length, cell: [X, Z, E, S],
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
-    sigil: o.end ? { pos: [cx + 3, fy + 0.2, cz], n: [0, 1, 0], seed: sg, ring: SX.map(([a, b], i) => [cx + a, fy + 0.2, cz + b, sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
+    sigil: o.end ? { pos: [cx + 3, fy + 0.25, cz], n: [0, 1, 0], seed: sg, ring: SX.map(([a, b], i) => [cx + a, fy + 0.25, cz + b, sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
     rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[cx, fy + 1.6, cz - 3], [cx + 3, fy + 1.4, cz + 2], [cx - 2, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
