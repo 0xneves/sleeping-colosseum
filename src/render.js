@@ -38,7 +38,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
-  const U = new Float32Array(64), R = new Map(), pg = [], pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
+  const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(), dirty = 1, np = 0, wk = '';
   U.set([...MOON, 0, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });

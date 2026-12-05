@@ -21,12 +21,12 @@ async function main() {
   if (!g) return;
   // World: seed = ?seed= (unsigned integer) or a fresh random uint32 per load. gen(seed) -> maze; rooms are built one at a time as mini-sectors by `build` below and streamed around the walker (src/stream.js decides which).
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed), V = views(maze);
-  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, T0 = DEV && performance.now(), dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0 });
+  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0 });
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9, maze.H * CELL + 2]]; // respawn box = the maze extent
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
-  const rooms = new Map(), have = new Set(), SS = mk(), tl = [];
+  const rooms = new Map(), have = new Set(), SS = mk();
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0;
   const refresh = () => { const { quads, boxes } = plugsOf(maze, (id) => roomInfo(maze, id), rooms.keys(), rooms); draw.plugs(quads); sdfPlugs(boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs + moon shadow window for the drawable set
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
