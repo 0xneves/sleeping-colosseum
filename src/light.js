@@ -32,3 +32,19 @@ export function occ(dens, p, n) {
   }
   return [1 - 0.85 * a, cl(Math.max(v, w))];
 }
+// Sky / moon openness baked once at load (replaces 10 per-pixel field taps): for each cell centre of a step-metre grid over `size`, x = soft cone toward the zenith, y = soft cone toward the moon
+// (the same 5-tap cone march occ() used to do per pixel). dens(x,y,z) < 0 is air. Returns Uint8Array rg8 (0..255), x fastest; rock cells are 0. The renderer samples it one trilinear tap at p + n * .6.
+export function bakeOpen(dens, origin, size, step) {
+  const n = size.map((s) => Math.round(s / step)), o = new Uint8Array(n[0] * n[1] * n[2] * 2), cl = (x) => Math.round(255 * Math.min(1, Math.max(0, x)));
+  for (let k = 0, i = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let h = 0; h < n[0]; h++, i += 2) {
+    const x = origin[0] + (h + 0.5) * step, y = origin[1] + (j + 0.5) * step, z = origin[2] + (k + 0.5) * step;
+    if (dens(x, y, z) > 0) continue;
+    let w = 1, v = 1, t = 0.6;
+    for (let m = 0; m < 5; m++, t *= 2.1) {
+      w = Math.min(w, -dens(x, y + t, z) / (t * 0.5));
+      v = Math.min(v, -dens(x + MOON[0] * t, y + MOON[1] * t, z + MOON[2] * t) / (t * 0.5));
+    }
+    o[i] = cl(w); o[i + 1] = cl(v);
+  }
+  return o;
+}

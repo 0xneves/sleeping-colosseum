@@ -2,15 +2,16 @@ import { SOLID_WGSL, POST_WGSL } from './shaders.js';
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
-import { MOON, POOL, lightMatrix } from './light.js';
-import { S1_DIMS } from './quality.js';
+import { MOON, POOL, lightMatrix, bakeOpen } from './light.js';
+import { gridDens } from './decor.js';
+import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [.98, .95, .91]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.11, 0.19, 0.29, 0]; // night-sky ambient (linear), scaled by openness in the shader
-const BOUNCE = 0.25; // fake bounce strength off the moon pool
+const BOUNCE = 0.4; // fake bounce strength off the moon pool
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
-const NB = 5; // bloom levels (1/2 .. 1/32 resolution)
+const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
 const SMS = 4096; // baked moon shadow map size
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
@@ -42,8 +43,11 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const dt = device.createTexture({ size: S1_DIMS, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: S1_DIMS[0] * 2, rowsPerImage: S1_DIMS[1] }, S1_DIMS);
+  // openness bake: rg8 3D texture, OPEN_STEP-metre cells over the same 58 x 24 x 28 m box as the density texture; r = zenith cone, g = moon cone (see bakeOpen)
+  const on = S1_DIMS.map((d) => Math.round(d * VOX / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rg8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: ot }, bakeOpen(gridDens(D, S1_DIMS, S1_ORIGIN, VOX), S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP), { bytesPerRow: on[0] * 2, rowsPerImage: on[1] }, on);
   const ce = [ub, pb, tex, smp].map((b, binding) => ({ binding, resource: binding > 1 ? b : { buffer: b } })); // bindings shared by both scene pipelines
-  ce.push({ binding: 8, resource: smv }, { binding: 9, resource: cmp }, { binding: 10, resource: dt.createView() }, { binding: 11, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) });
+  ce.push({ binding: 8, resource: smv }, { binding: 9, resource: cmp }, { binding: 10, resource: dt.createView() }, { binding: 11, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 12, resource: ot.createView() });
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [...ce, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
   const ibuf = mkBuf(device, dec.inst.byteLength, GPUBufferUsage.STORAGE, dec.inst), gbuf = mkBuf(device, dec.geo.byteLength, GPUBufferUsage.STORAGE, dec.geo);
   const bgi = device.createBindGroup({ layout: pi.getBindGroupLayout(0), entries: [...ce, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] });

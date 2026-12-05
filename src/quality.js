@@ -16,3 +16,4 @@ export const VOX = 0.25;
 export const S1_DIMS = [232, 96, 112]; // 58 x 24 x 28 m hall grid (2.5 M samples, 10 MB)
 export const S1_ORIGIN = [-30.13, -2.13, -14.13]; // off-lattice: flat layout faces never lie on a sample plane
 export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
+export const OPEN_STEP = 0.5; // metres per cell of the baked sky/moon openness texture (116 x 48 x 56 rg8)

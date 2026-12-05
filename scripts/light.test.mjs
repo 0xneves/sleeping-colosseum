@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { testHall } from '../src/layout.js';
 import { evalDensityCPU } from '../src/field.js';
-import { MOON, EL, BREACH, RUBBLE, BOUNDS, lightMatrix, occ } from '../src/light.js';
+import { MOON, EL, BREACH, RUBBLE, BOUNDS, lightMatrix, occ, bakeOpen } from '../src/light.js';
 import { POSES } from '../src/poses.js';
 import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
 
@@ -41,5 +41,12 @@ export default async (t) => {
     assert.ok(a[1] > b[1] + 0.15, `sky ${a[1]} vs ${b[1]}`);
     assert.ok(a[0] > b[0] + 0.1, `contact ${a[0]} vs ${b[0]}`);
     assert.ok(a[0] <= 1 && b[0] >= 0);
+  });
+  await t('light: baked openness is higher under the breach than in a sealed corner, and 0 in rock', () => {
+    const o = [BREACH[0] - 4.5, 0.25, BREACH[1] - 1.5], sz = [3, 1.5, 3], st = 1.5, b = bakeOpen(dens, o, sz, st), c = bakeOpen(dens, [-13.5, 0.25, 10], sz, st);
+    const mx = (a, ch) => Math.max(...a.filter((_, i) => i % 2 === ch));
+    assert.equal(b.length, 2 * 2 * 1 * 2);
+    assert.ok(mx(b, 0) > mx(c, 0) + 40, `zenith ${mx(b, 0)} vs ${mx(c, 0)}`);
+    assert.equal(bakeOpen(() => 1, [0, 0, 0], [1, 1, 1], 1).join(), '0,0');
   });
 };

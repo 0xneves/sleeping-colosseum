@@ -124,6 +124,7 @@ export const SOLID_WGSL = SDF + UD + `
 @group(0)@binding(9) var CS:sampler_comparison;
 @group(0)@binding(10) var DT:texture_3d<f32>;
 @group(0)@binding(11) var SC:sampler;
+@group(0)@binding(12) var OP:texture_3d<f32>;
 @group(0)@binding(2) var T:texture_3d<f32>;
 @group(0)@binding(3) var S:sampler;
 @group(0)@binding(4) var<storage,read> I:array<u32>;
@@ -188,13 +189,12 @@ for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,
 return s/6.;}
 // Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
 fn dd(q:vec3<f32>)->f32{return textureSampleLevel(DT,SC,(q-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.)+.5/vec3(232.,96.,112.),0.).r;}
-// x = contact occlusion (field marched along the normal), y = sky openness (soft cone toward the zenith and toward the moon), z = the moon cone alone (also gates shadow-map leaks at thin corners).
+// x = contact occlusion (field marched along the normal), y = sky openness, z = the moon cone alone (also gates shadow-map leaks at thin corners). The two cones are baked at load (light.js bakeOpen, rg8 3D, quality.js OPEN_STEP), one trilinear tap just off the surface.
 fn occ(p:vec3<f32>,n:vec3<f32>)->vec3<f32>{
 var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
-let z=normalize(n*.4+vec3(0.,1.,0.));let q=p+n*.15;var v=1.;var w=1.;var t=.6;
-for(var i=0;i<5;i=i+1){w=min(w,-dd(q+z*t)/(t*.5));v=min(v,-dd(q+u.moon.xyz*t)/(t*.5));t=t*2.1;}
-return vec3(1.-.85*a,clamp(max(v,w),0.,1.),clamp(v,0.,1.));}
+let o=textureSampleLevel(OP,SC,(p+n*.6-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.).rg;
+return vec3(1.-.85*a,max(o.x,o.y),o.y);}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
@@ -244,14 +244,14 @@ var n=n0;let dist=length(d);
 let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
 let sB=tx(pw,.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
-let amp=1./(1.+fw*18.);
+let amp=1./(1.+fw*18.);let rk=1.-smoothstep(.6,1.,mr);
 let aC=1.-smoothstep(.004,.015,fw);let aD=1.-smoothstep(.0015,.006,fw);
 let flr=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
 let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
 let gd=1.-smoothstep(.006+.02*flr,.03+.03*flr+fw,e2);
 let ch=(1.-smoothstep(.02,.12,e2))*smoothstep(.35,.7,sB.a)*select(1.,0.,seam);
 var hf=-.04*(1.-smoothstep(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
-var hc=(sB.r-.5)*.025*amp*(1.+flr)+(sC.r-.5)*.03*amp*aC+(sD.r-.5)*.007*amp*aD;
+var hc=(sB.r-.5)*.025*amp*(1.+flr)+(sC.r-.5)*.03*amp*aC+(sD.r-.5)*(.007+.012*rk)*amp*aD+(sC.r-.5)*.02*rk*amp*aC;
 hf=hf+dot(vec2(hr(bd.y,1.,7.)-.5,hr(bd.y,2.,7.)-.5)*.05,bd.zw)*smoothstep(.01,.1,e2); // block tilt fades into the joint: no height step across it
 // pits and cracks (rare, patchy)
 let pit=smoothstep(.72,.84,sC.g*.65+sB.g*.35)*smoothstep(.4,.6,sA.r)*amp*aC;hc=hc-pit*.025;
@@ -259,7 +259,7 @@ let ck=abs(sB.b-.5);let cw=max(max(.013,fwidth(sB.b)*1.2),fw*.9);
 let crack=(1.-smoothstep(0.,cw,ck))*(.013/cw)*smoothstep(.55,.72,sA.g+sB.a*.3)*smoothstep(.5,.7,sC.g)*step(.3,hr(bd.y,4.,8.))*(1.-smoothstep(.004,.012,fw));
 hc=hc-crack*.025*amp;
 // weather layers
-let jn=clamp(gd*.6+(1.-smoothstep(0.,.1,e2))*.4+crack*3.,0.,1.);
+let jn=clamp(gd*.6+(1.-smoothstep(0.,.1,e2))*.4,0.,1.); // no crack term: its width comes from fwidth(), which would stamp 2x2 quads onto the moss edge
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
@@ -280,7 +280,7 @@ let hh=hr(bd.y,7.,1.)*.7+sA.b*.3;
 let vv=(.72+.56*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.9)*mix(vec3(1.),vec3(1.07,1.,.9)+(vec3(.9,1.,1.15)-vec3(1.07,1.,.9))*hr(bd.y,11.,1.),flr*.8);
 var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,smoothstep(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
-al=mix(al,vec3(.2,.2,.19),smoothstep(.55,.95,n.y)*(.015+.05*sA.r)*(1.-mo));
+let top=smoothstep(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 al=al*mix(vec3(1.),vec3(.55,.57,.6),st);
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
@@ -288,18 +288,18 @@ al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
 al=al*(1.-.85*crack*amp)*mix(1.,.1,gd*amp);al=al*(1.+flr*gd*.9*smoothstep(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-smoothstep(.15,.75,mo);
-let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(vec3(.2,.26,.06),vec3(.36,.26,.07),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
+let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(vec3(.09,.14,.035),vec3(.17,.14,.045),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
 al=mix(al,mc,smoothstep(0.,.6,mo)*.9);
 al=al*(1.-.5*wt.x-.35*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let ng=n0;let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
 let oc=occ(p,ng);
 let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*smoothstep(0.,.08,nl)*smoothstep(0.,.12,oc.z);
-let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x);
+let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
-let amb=u.amb.rgb*((.9+2.4*oc.y)*mix(vec3(.85,.72,.62),vec3(1.),n.y*.5+.5)*(1.+.4*dot(n,hz))+2.*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.5+.5*oc.x);
-let pc=u.fog.xyz-p;let pl=length(pc);let bo=u.mc.rgb*vec3(1.,.93,.82)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.012)*oc.x;
+let amb=u.amb.rgb*((1.85+.5*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
+let pc=u.fog.xyz-p;let pl=length(pc);let bo=u.mc.rgb*vec3(.82,.9,1.)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.004)*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(.05,.14,ws)*(.4+1.2*sC.g)*(1.-mo)*sh;
 return vec4(al*(key+amb+bo)+u.mc.rgb*sp,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
@@ -313,21 +313,21 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.4,1.,smoothstep(0.,.5,p.y-i.m.y)),.3);}
+let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.3,1.,smoothstep(0.,.9,p.y-i.m.y)),.3);}
 // ---- night sky: drawn at depth 1 only where no geometry covers it. Stars are world-space 3-D cells (jittered, sized by the pixel footprint), moon disc + halo sit exactly on the moon vector.
 struct K{@builtin(position) p:vec4<f32>,@location(0) d:vec2<f32>}
 @vertex fn vk(@builtin(vertex_index) k:u32)->K{let x=f32((k<<1u)&2u)*2.-1.;let y=f32(k&2u)*2.-1.;return K(vec4(x,y,1.,1.),vec2(x,y));}
 @fragment fn fk(i:K)->@location(0) vec4<f32>{
 let d=normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz);let ps=u.F.w;
-let bn=exp(-pow(dot(d,vec3(.35,.8,.5)),2.)*14.);let nb=.5+.5*sin(d.x*9.+2.*sin(d.z*6.+d.y*4.));
-var c=mix(vec3(.034,.04,.07),vec3(.003,.007,.022),pow(clamp(d.y,0.,1.),.5))+vec3(.5,.62,1.)*bn*nb*.016;
-for(var k=0;k<3;k=k+1){
+let bn=exp(-pow(dot(d,vec3(.35,.8,.5)),2.)*7.);let nb=.5+.5*sin(d.x*9.+2.*sin(d.z*6.+d.y*4.));
+var c=mix(vec3(.005,.011,.034),vec3(.085,.115,.19),exp(-clamp(d.y,0.,1.)*1.9))+vec3(.5,.62,1.)*bn*(.35+.65*nb)*.09;
+for(var k=0;k<4;k=k+1){
 let s=45.*pow(2.2,f32(k));let q=d*s;let ci=floor(q);let g=hr(ci.x,ci.y,ci.z);
-if g>.9-.1*bn{let r0=.05+.07*hr(ci.z,ci.y,ci.x);let r=max(r0,s*ps);let o=vec3(hr(ci.y,ci.z,ci.x),hr(ci.z,ci.x,ci.y),hr(ci.x,ci.z,ci.y))*.6+.2;
+if g>.88-.1*bn{let r0=.05+.07*hr(ci.z,ci.y,ci.x);let r=max(r0,s*ps);let o=vec3(hr(ci.y,ci.z,ci.x),hr(ci.z,ci.x,ci.y),hr(ci.x,ci.z,ci.y))*.6+.2;
 let b=(.2+26.*pow(hr(ci.x+3.,ci.z,ci.y),7.))*min(1.,r0*r0/(r*r))*smoothstep(r,0.,length(q-ci-o));
 c=c+b*mix(vec3(1.,.8,.62),vec3(.62,.8,1.),g*10.-9.);}}
 let th=sqrt(max(2.*(1.-dot(d,u.moon.xyz)),0.));let md=1.-smoothstep(.04-ps,.04+ps,th);
-c=c+vec3(.6,.82,1.)*(.04*exp(-th*34.)+.012*exp(-th*7.))*14.+md*vec3(.95,.97,1.)*4.5*(.55+.45*sqrt(max(1.-th*th*625.,0.)))*(1.-.62*smoothstep(.3,.8,.5+.5*sin(dot(d,u.R.xyz)*150.+2.*sin(dot(d,u.Q.xyz)*230.))));
+c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.2))*14.+md*vec3(.95,.97,1.)*1.15*(.25+.75*sqrt(max(1.-th*th*625.,0.)))*(1.-.5*smoothstep(.3,.8,.5+.5*sin(dot(d,u.R.xyz)*150.+2.*sin(dot(d,u.Q.xyz)*230.))));
 return vec4(c,120.);}
 `;
 export const POST_WGSL = UD + `
@@ -340,9 +340,9 @@ export const POST_WGSL = UD + `
 @group(0)@binding(12) var SH:texture_2d<f32>;
 @group(0)@binding(13) var BL:texture_2d<f32>;
 const EXPOSURE=1.95; // linear HDR gain before the filmic curve
-const STEPS=18; // moon-shaft march steps (half resolution)
-const SIG=.011; // shaft scattering per metre
-const FA=.03;const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
+const STEPS=24; // moon-shaft march steps (half resolution)
+const SIG=.013; // shaft scattering per metre
+const FA=.034;const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
 const BLOOM=.05; // bloom strength
 fn rd(x:f32,y:f32)->vec3<f32>{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
 @vertex fn pv(@builtin(vertex_index) k:u32)->@builtin(position) vec4<f32>{return vec4(f32((k<<1u)&2u)*2.-1.,f32(k&2u)*2.-1.,0.,1.);}
@@ -358,8 +358,8 @@ for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.)
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 s=s+l*(.35+1.3*nz)*exp(-w.y*.12-.03*t)*step(abs(w.x),23.3)*dt;}
-let ph=.3+.9*pow(max(dot(e,u.moon.xyz),0.),8.);
-return vec4(u.mc.rgb*vec3(1.05,1.4,1.98)*s*SIG*ph,d);}
+let ph=.3+.6*pow(max(dot(e,u.moon.xyz),0.),10.);
+return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*SIG*ph,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
 fn tp(uv:vec2<f32>,o:f32)->vec3<f32>{let r=o/vec2<f32>(textureDimensions(H));
 return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
@@ -375,8 +375,8 @@ return s/ws;}
 fn hook(c:vec3<f32>,h:vec4<f32>,px:vec2<i32>)->vec3<f32>{
 let fs=vec2<f32>(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=h.a;
 if h.a>100.{t=70.;if e.y>.01{t=min(t,(11.4-y0)/e.y);}}
-let k=FB*e.y*t;let tau=FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t/(t+9.);let tr=exp(-tau);
-let m=pow(max(dot(e,u.moon.xyz),0.),3.);let fc=mix(vec3(.022,.05,.08),vec3(.14,.22,.32),m*.5);
+let k=FB*e.y*t;let tau=FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);let tr=exp(-tau);
+let m=pow(max(dot(e,u.moon.xyz),0.),3.);let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.5);
 let sh=shf(px,h.a);return c*tr+fc*(1.-tr)+sh/(1.+.6*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(vec2<f32>(px)+.5)/fs,0.).rgb*BLOOM;}
 @fragment fn pf(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
 let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*EXPOSURE;
