@@ -33,7 +33,7 @@ async function main() {
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
   function* build(id, tm) {
     const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]); }; // [stage, frames since the job began, ms since it began]
-    const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP };
+    const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP, lift: 0.2 }; // lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
     const core = coreOf(sc, o);
     const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox); mark('density');
     const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;

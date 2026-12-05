@@ -55,7 +55,7 @@ if (violations.length) fails.push(`frontmost was harness pid(s) ${[...new Set(vi
 if (mains.size !== 1) fails.push(`${mains.size} Chrome launches (want 1)`);
 if (survivors.length) fails.push(`${survivors.length} survivor(s) ${survivors}`);
 if (shots.some((s) => s.blank)) fails.push('blank/missing PNG');
-console.log(out.trim().split('\n').slice(-14).join('\n'));
+console.log(out.trim().split('\n').slice(-40).join('\n'));
 console.log(`\nquiet-test: launches ${mains.size} | tree pids seen ${seen.size} | polls ${polls} (250 ms) | frontmost violations ${violations.length} | survivors ${survivors.length} | ${secs}s`);
 for (const s of shots) console.log(`  ${s.name}: ${s.err || `${s.width}x${s.height} mean ${s.mean.toFixed(1)} std ${s.std.toFixed(1)}`}${s.blank ? ' BLANK' : ''}`);
 console.log(fails.length ? `FAIL: ${fails.join('; ')}` : 'PASS');
