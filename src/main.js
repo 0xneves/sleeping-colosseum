@@ -19,7 +19,7 @@ async function main() {
   const g = await initGPU(canvas);
   if (!g) return;
   // Load: one pass per sector of the table (local prims -> GPU density -> surface nets -> projection -> bakes -> decor / flora). Staging buffers die with each GPU call, so peak GPU memory is the largest sector.
-  const G = world(1), fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], secs = [], dbg = DEV && (window.__dbg = { device: g.device, tier, frames: 0, ms: 0, v: 0, tris: 0, cc: 0, cells: 0 }), dv = DEV && { md: 0, pd: 0, idm: 0, idn: 0, n: 0 };
+  const G = world(1), fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], secs = [], dbg = DEV && (window.__dbg = { device: g.device, tier, frames: 0, ms: 0, v: 0, tris: 0, cc: 0, cells: 0 }), dv = DEV && { md: 0, pd: 0, idm: 0, idn: 0, n: 0 }, lt = []; // lt (dev): per sector [field + mesh + checks, decor, light bake, flora + glow] ms
   for (const [i, sec] of SECTORS.entries()) {
     const t0 = DEV && performance.now(), hall = sectorPrims(G, sec), { dims, origin, vox } = sec; // gen timing is dev-only (not in the release bytes)
     const D = await computeField(g.device, fp, hall.prims, hall.count, dims, origin, vox);
@@ -45,9 +45,10 @@ async function main() {
         dv.idn++; if (c.id !== pb8[v * 16 + 15]) dv.idm++; // ids can differ where two prims are equidistant
       }
     }
-    const dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox);
-    const op = bakeOpen(dn, origin, size, sec.os), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
+    const t1 = DEV && performance.now(), dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox), t2 = DEV && performance.now();
+    const op = bakeOpen(dn, origin, size, sec.os), t3 = DEV && performance.now(), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
     bakeGlow(op, dn, origin, size, sec.os, fl.fg);
+    DEV && lt.push([t1 - t0, t2 - t1, t3 - t2, performance.now() - t3].map(mround));
     DEV && console.log(`sector ${i}: load ${mround(performance.now() - t0)} ms (fields, mesh, decor, light bake, flora), ${dec.inst.length / 12} rubble, ${fl.inst.length / 12} plants`);
     secs.push({ sec, hall, mesh, vb, D, dec: { ...dec, op, fl } });
   }
@@ -59,9 +60,10 @@ async function main() {
     document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
     document.title = s;
   }
-  const draw = await makeRenderer(g, canvas, secs, q);
+  const tr = DEV && performance.now(), draw = await makeRenderer(g, canvas, secs, q), tc = DEV && performance.now();
   // Collision: the walker gets its own copy of every D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
   secs.forEach(({ sec, D, dec }, i) => collide(sec, D, dec, i)); // later grids also take over the samples they share with earlier ones
+  if (DEV) $('dbg').textContent += `\nper sector [field+mesh+checks, decor, bake, flora] ms: ${lt.map((a) => a.join('/')).join('  ')} | renderer ${mround(tc - tr)} | collision ${mround(performance.now() - tc)} | ready at ${mround(performance.now())} ms after navigation`;
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags

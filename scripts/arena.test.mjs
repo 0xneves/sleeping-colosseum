@@ -327,6 +327,7 @@ export default async (t) => {
     const A = [...num(w)].sort(), B = [...num(twin)].sort();
     assert.deepEqual(A, B, 'WGSL ' + A + ' twin ' + B);
     assert.ok(A.length >= 6);
+    assert.doesNotMatch(DENS_WGSL, /P\[b\]>4\.5/, 'a ZONE is exactly type 5: a test `> 4.5` also swallows the ring (6): the first GPU run drew no tiers and no wall');
   });
   // walkable columns on a 1 m grid (capsule free, standing on rock): floors[i * nz + k] = heights, shared by the route planner and the flood fill
   const X0 = -64, Z0 = -41, nx = 222, nz = 83, H3 = [0.3, 0.9, 1.5], free = (x, y, z) => H3.every((h) => sdf(x, y + h, z) - 0.3 >= 0);

@@ -47,7 +47,7 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
   poses: [
     { name: 'rampmouth', position: [84, 7.5, -6.3], yaw: 0.25, pitch: 0.12, fov: 0.6 },
     { name: 'arenafloor', position: [100, 7.5, -2], yaw: 0.115, pitch: 0.22, fov: 0.6 },
-    { name: 'toptier', position: [66.6, 13.4, 5.7], yaw: -0.02, pitch: -0.1, fov: 0.6 },
+    { name: 'toptier', position: [66.4, 12.4, 5.7], yaw: -0.02, pitch: 0.06, fov: 0.65 },
   ],
 }), sec([229, 10, 8], [146, 34, 96], { // undercroft U: 36.5 x 8.5 x 24 m at 0.25 m, its first 3 sample columns are the hall's last 3 (x 27.12 .. 27.62); its core runs one coarse cell (0.5 m) past the cut at x 62.37 so the mixed-resolution seam in the ramp is covered twice; lift .45 = ambient floor under the vaults (below .5: the corridor's masonry scale stays off); own sparse damp growth (0.1 share) around the barrels
   core: [[2, 0, 0], [143, 34, 96]], lift: 0.45, share: 0.1, y: [3.2, 1.5], c: [45, 0], d: [18, 8], ds: [17, 7.5], f: [19, 8], fs: [18.5, 7.5],

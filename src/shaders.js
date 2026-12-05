@@ -49,7 +49,7 @@ fn dens(p:vec3<f32>)->f32{
 var d=64.;var zn=0.;
 for(var i=0u;i<u.d.w;i=i+1u){
 let b=i*12u;
-if P[b]>4.5{zn=max(zn,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));continue;}
+if P[b]==5.{zn=max(zn,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));continue;}
 let v=sd(b,p);let k=P[b+2u];
 if P[b+1u]<.5{d=-sm(-d,v,k);}else{d=sm(d,v,k);}}
 if abs(d)<1.5{let n=fb(p);var z=clamp(zn,0.,1.);z=z*z*(3.-2.*z);d=d+n*(.012+1.2*z)+z*1.4*(vn(p*.6+vec3(7.))-.5);}
@@ -74,7 +74,7 @@ let dv=p-p0;let dl=length(dv);
 if dl>.3{p=p0+dv/dl*.3;}
 // feature point (dual-contouring QEF): 8 corner samples of the cell, each Newton-projected with its own normal; the least-squares
 // intersection of their tangent planes puts arrises and corners on the true edge line. Skipped in weathering ZONEs (random normals).
-var zw=0.;for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{zw=max(zw,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));}}
+var zw=0.;for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]==5.{zw=max(zw,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));}}
 if zw<.02{
 var M=mat3x3<f32>(vec3(0.),vec3(0.),vec3(0.));var rb=vec3(0.);
 for(var k=0u;k<8u;k=k+1u){
@@ -87,8 +87,8 @@ let x=vec3(dot(r,cross(c1,c2)),dot(r,cross(c2,c0)),dot(r,cross(c0,c1)))/dt;
 let dd=x-p;let dn=length(dd);p=p+dd*min(1.,.2/max(dn,1e-6));}
 V[o]=bitcast<u32>(p.x);V[o+1u]=bitcast<u32>(p.y);V[o+2u]=bitcast<u32>(p.z);
 var bi=0u;var bd=1e9;
-for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{continue;}bd=min(bd,abs(sd(b,p)));}
-for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{continue;}if abs(sd(b,p))<=bd+.002{bi=i;}}
+for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]==5.{continue;}bd=min(bd,abs(sd(b,p)));}
+for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]==5.{continue;}if abs(sd(b,p))<=bd+.002{bi=i;}}
 V[o+3u]=(pack4x8snorm(vec4(-gr(p,.12),0.))&0xFFFFFFu)|(bi<<24u);}
 `;
 // Detail volume baked at load: 64^3 rgba16f tileable value noise, 4 independent channels, one dispatch per mip (octaves above the level's resolution dropped, so far mips are band-limited, not aliased).
@@ -264,7 +264,8 @@ let gs=1.-smoothstep(.07,.13,sgl(p,SGP[0],SGP[1]));
 n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.05);
 let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.5*gs,select(1.,.5,t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
-return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,c.a);}
+let fe=smoothstep(45.5,49.,length(vec2(p.x-108.,p.z*1.2857)))*step(62.,p.x)*step(p.y,6.6); // the arena plain outside the wall dissolves into the horizon before the sector's cut edge
+return vec4(mix(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,vec3(.034,.046,.076),fe),c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:vec3<f32>,n0:vec3<f32>,d:vec3<f32>,fw:f32,bd:vec4<f32>,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->vec4<f32>{
 var n=n0;let dist=length(d);
@@ -417,7 +418,7 @@ c=c+b*mix(vec3(1.,.8,.62),vec3(.62,.8,1.),g*10.-9.);}}
 let th=sqrt(max(2.*(1.-dot(d,u.moon.xyz)),0.));let mx=normalize(cross(u.moon.xyz,vec3(0.,1.,0.)));let my=cross(mx,u.moon.xyz);let md=1.-smoothstep(.04-ps,.04+ps,th);
 c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.2))*14.+md*vec3(.95,.97,1.)*1.15*(.25+.75*sqrt(max(1.-th*th*625.,0.)))*(1.-.3*smoothstep(.2,.9,.5+.5*sin(dot(d,mx)*95.+1.6*sin(dot(d,my)*70.+dot(d,mx)*40.))));
 return c;}
-@fragment fn fk(i:K)->@location(0) vec4<f32>{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w),120.);}
+@fragment fn fk(i:K)->@location(0) vec4<f32>{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w)*select(1.,.4,u.cam.x>27.5),120.);}
 `;
 export const POST_WGSL = UD + FG + `
 @group(0)@binding(0) var H:texture_2d<f32>;
