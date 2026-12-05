@@ -56,3 +56,12 @@ export function probeOpts(A) {
   const num = (k, d, lo, hi) => { const v = optArg(A, k); if (v === undefined) return d; if (!/^\d+$/.test(v) || +v < lo || +v > hi) throw new Error(`bad ${k} "${v}" (want ${lo}..${hi})`); return +v; };
   return { states: ALL.filter((n) => names.includes(n)), frames: num('--probe-frames', 8, 1, 8), capMs: num('--probe-cap', 60, 1, 240) * 1000, dsf: num('--probe-dsf', 1, 1, 2) > 1 ? [1, 2] : [1] } // --probe-dsf=2: a second pass with a 2x backing store;
 }
+// --dsf=N (device scale factor of the shots / bench, 1..3, default 1); --tier=Low|Medium|High (forced through localStorage '97.q'; undefined = the page's own choice);
+// --gov=off,on (bench only: which governor modes to measure, in this order; default both). All throw on junk.
+export function dsfArg(A) { const v = optArg(A, '--dsf'); if (v === undefined) return 1; if (!/^[123]$/.test(v)) throw new Error(`bad --dsf "${v}" (want 1..3)`); return +v; }
+export function tierArg(A) { const v = optArg(A, '--tier'); if (v !== undefined && !['Low', 'Medium', 'High'].includes(v)) throw new Error(`bad --tier "${v}" (want Low,Medium,High)`); return v; }
+export function govArg(A) {
+  const out = [];
+  for (const n of (optArg(A, '--gov') ?? 'off,on').split(',').map((x) => x.trim())) { if (!['off', 'on'].includes(n)) throw new Error(`bad --gov mode "${n}" (want off,on)`); if (!out.includes(n)) out.push(n); }
+  return out;
+}

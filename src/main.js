@@ -108,18 +108,22 @@ async function main() {
     L[0] += e.movementX * 0.0025;
     L[3] = mmax(-1.5, mmin(1.5, L[3] - e.movementY * 0.0025));
   });
-  // DEV only (tools/shots.mjs --bench): n back-to-back frames after a warm-up, each awaited on the GPU queue, so it does not depend on rAF; returns {mean, worst} ms.
-  if (DEV) window.__bench = async (n = 60, warm = 10) => {
-    busy = 1;
-    const one = async () => { const t = performance.now(); draw(cam); await g.device.queue.onSubmittedWorkDone(); return performance.now() - t; };
+  // DEV only (tools/shots.mjs --bench): n back-to-back frames after warm-up, each awaited on the GPU queue (no rAF). mode 0 = governor off (native size x tier scale, no cap); mode 1 = cap + the shipped `gov` on a virtual 16.7 ms clock, fed GPU ms (g.ts) or wall ms, resized on every change, run until 4.5 s without a change (max 1500 frames), then measured at the settled scale.
+  // Returns {mean, p50, p95, worst, gpu (mean timestamp ms or null), ts, n (governor scale steps / 20), w, h, wall mean}; the live governor is paused (busy) while it runs.
+  if (DEV) window.__bench = async (n = 120, warm = 10, mode) => {
+    busy = 1; if (mode != null) window.__off = !mode, gv = GOV0, resize(); // no mode: keep the current sizing (the probe)
+    const one = async () => { const t = performance.now(); draw(cam); await g.device.queue.onSubmittedWorkDone(); const x = g.ts ? draw.t : 0; draw.t = 0; return [performance.now() - t, x]; };
+    for (let i = 0, tv = 0, ch = 0; mode && i < 1500 && tv - ch < 4500; i++) { const [w, x] = await one(), on = gv.n; gv = gov(gv, g.ts ? mmin(x, 99) || null : w, tv += 16.7); if (gv.n != on) resize(), ch = tv; }
     for (let i = 0; i < warm; i++) await one();
-    let sum = 0, worst = 0;
-    for (let i = 0; i < n; i++) { const d = await one(); sum += d; worst = mmax(worst, d); }
+    const a = [], gs = [];
+    for (let i = 0; i < n; i++) { const [w, x] = await one(); a.push(w); x && gs.push(x); }
     busy = 0;
-    return { mean: sum / n, worst };
+    const s = [...a].sort((x, y) => x - y), av = (l) => l.length ? l.reduce((x, y) => x + y, 0) / l.length : null;
+    return { mean: av(a), p50: s[n >> 1], p95: s[mmin(n - 1, mround(n * 0.95))], worst: s[n - 1], gpu: av(gs), gpuN: gs.length, ts: !!g.ts, n: gv.n, w: canvas.width, h: canvas.height };
   };
   const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
+    if (DEV && window.__off) return [canvas.width, canvas.height] = [canvas.clientWidth, canvas.clientHeight].map((v) => mmax(1, mround(v * (st == 1 ? devicePixelRatio || 1 : 1) * q.scale))); // bench: pre-governor sizing
     const p = st == 1; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
     [canvas.width, canvas.height] = fit(canvas.clientWidth, canvas.clientHeight, p ? devicePixelRatio || 1 : 1, q.scale, p ? gv.n / 20 : 1); // tier pixel budget, then the governor scale (play only)
   };
@@ -146,7 +150,7 @@ async function main() {
     if (F.f) { const x = fpsTick(fs, now, canvas.width / (canvas.clientWidth * devicePixelRatio)); if (x) fe.textContent = x; }
     const k = busy ? 0 : draw(cam);
     const d = now - last0; iv.push(d); ivs += d; last0 = now;
-    { // governor: GPU ms when timestamp queries exist (null = no new readback), else the rAF stand-in; only fed in play
+    if (!DEV || !busy) { // governor: GPU ms when timestamp queries exist (null = no new readback), else the rAF stand-in; only fed in play
       let m; if (g.ts) m = mmin(draw.t, 99) || null, draw.t = 0; else [pd, m] = rafMs(pd, d); // the display period is learned on every frame, menus included
       const on = gv.n; gv = gov(gv, st == 1 ? m : 0, now); if (gv.n != on) resize();
     } if (iv.length > 60) ivs -= iv.shift();

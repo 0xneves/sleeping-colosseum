@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg } from '../tools/viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg } from '../tools/viewport.mjs';
 import { parsePs, chromeTree, parseFrontPid } from '../tools/procs.mjs';
 
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -61,5 +61,11 @@ export default async (t) => {
     assert.deepEqual(probeOpts([]), { states: ['start'], frames: 8, capMs: 60000, dsf: [1] });
     assert.deepEqual(probeOpts(['--probe-states=play,start', '--probe-frames', '3', '--probe-cap=20']), { states: ['start', 'play'], frames: 3, capMs: 20000, dsf: [1] }); assert.deepEqual(probeOpts(['--probe-dsf=2']).dsf, [1, 2]);
     for (const bad of ['--probe-frames=9', '--probe-frames=0', '--probe-cap=0', '--probe-cap=999', '--probe-states=stop', '--probe-frames=x', '--probe-dsf=3', '--probe-dsf=0']) assert.throws(() => probeOpts([bad]), /bad --probe/);
+  });
+  await t('tools.shots bench args: --dsf 1..3, --tier name, --gov off,on list', () => {
+    assert.equal(dsfArg([]), 1); assert.equal(dsfArg(['--dsf=2']), 2); assert.equal(dsfArg(['--dsf', '3']), 3);
+    for (const bad of ['--dsf=0', '--dsf=4', '--dsf=x', '--dsf=22']) assert.throws(() => dsfArg([bad]), /bad --dsf/);
+    assert.equal(tierArg([]), undefined); assert.equal(tierArg(['--tier=High']), 'High'); assert.throws(() => tierArg(['--tier=high']), /bad --tier/);
+    assert.deepEqual(govArg([]), ['off', 'on']); assert.deepEqual(govArg(['--gov=on']), ['on']); assert.deepEqual(govArg(['--gov', 'on,off,on']), ['on', 'off']); assert.throws(() => govArg(['--gov=auto']), /bad --gov/);
   });
 };
