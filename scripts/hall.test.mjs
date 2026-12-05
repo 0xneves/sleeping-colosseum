@@ -14,7 +14,7 @@ const nave = () => { respawn(); [P[0], P[1], P[2]] = NAVE; };
 const hex = (a) => createHash('sha256').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex').slice(0, 16);
 // GOLDEN: produced by running develop@eef518c's own src (git worktree outside the checkout) on testHall(1): layout records, CPU density grid (evalGridCPU), surface-nets mesh, rubble geometry and instances (makeDecor over gridDens). sha256, first 16 hex.
 // M1a: prims / D / vbuf / idx changed ONLY by opening the dead-end doorway stub west (two carve records, east face unchanged); geo / inst / draws (the rubble) are the original hashes. map.test.mjs proves the field is bit-identical for x >= -25.8.
-const GOLDEN = { prims: 'c81b1e93810eb6d7', D: '2b41e8d00b2376e6', vbuf: '7d225c8c381ec986', idx: '126365f03d442e3d', geo: '79780de507eec77e', inst: 'a357b587449351d4', draws: '[[72,0,78,0],[72,72,76,78],[72,144,85,154],[72,216,68,239],[72,288,63,307]]' };
+const GOLDEN = { prims: 'c81b1e93810eb6d7', D: '2b41e8d00b2376e6', vbuf: '367b3b98737e6150', idx: '126365f03d442e3d', geo: '79780de507eec77e', inst: 'a357b587449351d4', draws: '[[72,0,78,0],[72,72,76,78],[72,144,85,154],[72,216,68,239],[72,288,63,307]]' };
 const H = [0.3, 0.9, 1.5];
 const clear = () => Math.min(...H.map((h) => SDF.sdf(P[0], P[1] + h, P[2]) - 0.3));
 // the walker's input for one 60 Hz frame toward (tx,tz); returns the distance left

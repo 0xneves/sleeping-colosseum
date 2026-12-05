@@ -50,6 +50,7 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c
   for (let n = 0; n < nv; n++) {
     fv.set(pos.slice(n * 3, n * 3 + 3), n * 4);
     for (let c = 0; c < 3; c++) iv[n * 16 + 12 + c] = mround(nor[n * 3 + c] * 127);
+    iv[n * 16 + 15] = mround(vox * 100); // voxel size in cm: `proj` caps a vertex's travel at 0.65 voxel, so no projected edge can exceed 3 voxels (1.66 raw + 2 x 0.65)
   }
   // cull grid: bucket triangles by centroid into XZ cells
   const gw = mceil(nx * vox / cull), gd = mceil(nz * vox / cull), cnt = new Uint32Array(gw * gd + 1), cell = new Uint32Array(nt);

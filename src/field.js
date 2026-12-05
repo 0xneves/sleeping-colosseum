@@ -116,7 +116,7 @@ const featureCPU = (ev, gr, p) => {
   return [p[0] + dd[0] * k, p[1] + dd[1] * k, p[2] + dd[2] * k];
 };
 // CPU twin of the GPU `proj` entry: 3 Newton steps onto the zero set, then the unit normal toward air.
-export function projectCPU(P, count, [x0, y0, z0], feat = true) {
+export function projectCPU(P, count, [x0, y0, z0], feat = true, vox = 99) {
   const ev = (x, y, z) => evalDensityCPU(P, count, x, y, z);
   const gr = (x, y, z, e) => {
     const a = ev(x + e, y + e, z + e), b = ev(x + e, y - e, z - e), c = ev(x - e, y - e, z + e), d = ev(x - e, y + e, z - e);
@@ -131,6 +131,8 @@ export function projectCPU(P, count, [x0, y0, z0], feat = true) {
   const dv = [p[0] - x0, p[1] - y0, p[2] - z0], dl = Math.hypot(...dv);
   if (dl > 0.3) p = [x0 + dv[0] / dl * 0.3, y0 + dv[1] / dl * 0.3, z0 + dv[2] / dl * 0.3];
   if (feat && !zoneW(P, count, p)) p = featureCPU(ev, gr, p);
+  const dc = [p[0] - x0, p[1] - y0, p[2] - z0], lc = Math.hypot(...dc), cap = vox * 0.65; // vertex travel <= 0.65 voxel (twin of the `proj` cap)
+  if (lc > cap) p = [x0 + dc[0] / lc * cap, y0 + dc[1] / lc * cap, z0 + dc[2] / lc * cap];
   const g = gr(...p, 0.12);
   return { p, n: [-g[0], -g[1], -g[2]], id: primAt(P, count, ...p) };
 }

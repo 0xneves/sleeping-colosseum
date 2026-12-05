@@ -2,7 +2,7 @@
 
 Working title (provisional): see `TITLE` in `src/ui.js`, the only place the name lives.
 
-A procedural, walkable megalithic catacomb in one self-contained `dist/index.html` (<= 97,000 bytes), raw WebGPU/WGSL, no engine, no assets. Work in progress (slice V1a: one crisp megalithic hall under a neutral readable light).
+A procedural, walkable megalithic catacomb in one self-contained `dist/index.html` (release build prints its byte total and warns above a 160,000 B soft target), raw WebGPU/WGSL, no engine, no assets. Work in progress (slice V1a: one crisp megalithic hall under a neutral readable light).
 
     npm install
     npm run build       # release -> dist/index.html, size-gated

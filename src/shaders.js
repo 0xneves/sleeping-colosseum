@@ -70,7 +70,7 @@ fn proj(@builtin(global_invocation_id) g:vec3<u32>){
 if g.x>=u.d.x{return;}
 let o=g.x*4u;
 let p0=vec3(bitcast<f32>(V[o]),bitcast<f32>(V[o+1u]),bitcast<f32>(V[o+2u]));
-var p=p0;
+let vx=f32(V[o+3u]>>24u)*.0065;var p=p0;
 for(var i=0;i<3;i=i+1){p=p-gr(p,.05)*clamp(dens(p),-.3,.3);}
 let dv=p-p0;let dl=length(dv);
 if dl>.3{p=p0+dv/dl*.3;}
@@ -87,6 +87,7 @@ M=M+mat3x3<f32>(vec3(.3,0.,0.),vec3(0.,.3,0.),vec3(0.,0.,.3));
 let r=rb+p*.3;let c0=M[0];let c1=M[1];let c2=M[2];let dt=dot(c0,cross(c1,c2));
 let x=vec3(dot(r,cross(c1,c2)),dot(r,cross(c2,c0)),dot(r,cross(c0,c1)))/dt;
 let dd=x-p;let dn=length(dd);p=p+dd*min(1.,.2/max(dn,1e-6));}
+let dc=p-p0;let lc=length(dc);if lc>vx{p=p0+dc/lc*vx;}
 V[o]=bitcast<u32>(p.x);V[o+1u]=bitcast<u32>(p.y);V[o+2u]=bitcast<u32>(p.z);
 var bi=0u;var bd=1e9;
 for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]==5.{continue;}bd=min(bd,abs(sd(b,p)));}
@@ -268,7 +269,7 @@ n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.05);
 let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.5*gs,select(1.,.5,t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
 let fe=ss(45.5,49.,length(vec2(p.x-108.,p.z*1.2857)))*step(62.,p.x)*step(p.y,6.6); // the arena plain outside the wall dissolves into the horizon before the sector's cut edge
-return vec4(mix(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,vec3(.034,.046,.076),fe),c.a);}
+return vec4(mix(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,mix(vec3(.0035,.009,.012),vec3(.034,.046,.076),ss(-.12,-.02,d.y/length(d))),fe),c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V4{
 var n=n0;let dist=length(d);
@@ -470,7 +471,7 @@ let fs=V2(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px
 if h.a>100.{t=70.;if e.y>.01{t=clamp((11.4-y0)/e.y,0.,t);}}
 let tr=exp(-ftau(y0,e.y,t)*(1.-.3*ss(.3,.8,e.y)*step(100.,h.a)));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.3);
-let sh=shf(px,h.a);return c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.05*(1.-.7*step(100.,h.a));}
+let sh=shf(px,h.a);return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.05*(1.-.7*step(100.,h.a)),vec3(.0035,.009,.012),step(100.,h.a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
 @fragment fn pf(@builtin(position) p:V4)->@location(0) V4{
 let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*1.95;
 let l=dot(c,vec3(.3,.5,.2));c=c*mix(vec3(.84,1.03,1.1),vec3(1.),ss(0.,.5,l));c=mix(c,vec3(l),ss(.8,3.,l)*.35);
