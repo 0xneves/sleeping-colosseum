@@ -34,9 +34,9 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
   spawn: [-55.5, -0.75, 0.3, 0], share: 0.12, lift: 1, c: [-44.5, 0], d: [12.4, 2.1], ds: [12, 1.9], f: [12.2, 2], fs: [11.9, 1.9], m: 0.4, y: [2.2, 1], rv: [-57, -33, -2, 2, 2.2, 6, 5, 1.6, 4.2, 0.7],
   core: [[0, 0, 0], [110, 48, 52]],
   poses: [
-    { name: 'corridor', position: [-42, 1.3, 0.2], yaw: Math.PI, pitch: 0.04, fov: 0.85 },
-    { name: 'threshold', position: [-33.7, 1.5, 0.3], yaw: Math.PI, pitch: 0.02, fov: 0.8 },
-    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 3.06, pitch: 0.06, fov: 0.66 },
+    { name: 'corridor', position: [-53, 0.75, 0.1], yaw: 0, pitch: 0.12, fov: 0.85 },
+    { name: 'threshold', position: [-33.7, 1.5, 0.3], yaw: 3.14, pitch: 0.02, fov: 0.8 },
+    { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 2.94, pitch: 0.06, fov: 0.6 },
     { name: 'sigil', position: [-53.55, 0.8, 0.35], yaw: 3.3, pitch: -0.09, fov: 0.45 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
 })];

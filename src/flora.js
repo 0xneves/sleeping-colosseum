@@ -66,7 +66,7 @@ export function plantMeshes(r, rt) {
   // hanging strand: local y runs 0 (root) to -1 (tip) and is stretched by the instance length; leaves keep their size (their drop is divided by a nominal 5 m)
   const strand = (w, k = 0) => {
     const c = (t) => [0.13 * S(t * 8.8 + 1), -t, 0.1 * S(t * 6.7 + 1)];
-    for (const a of [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21)), 0, S(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21))], t, [-S(a), 0, C(a)]]; }), 0, 2);
+    for (const a of k ? [0, 1.05, 2.1] : [0, 1.57]) strip(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return [c(t), [C(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21)), 0, S(a) * w * (1 - t * 0.5) * (1 + k * S(t * 21))], t, [-S(a), 0, C(a)]]; }), 0, 2);
     return c;
   };
   kind(() => { // leafy vine: thick crossed-ribbon strand, small round leaves rooted on its centre line (leaf drop divided by the nominal 5 m)

@@ -123,26 +123,26 @@ export default async (t) => {
     assert.equal(sheen(p, [-1, 0, 0]), 0, 'a west-facing surface never sees the eastern moon');
     assert.equal(sheen([-32.25 - 0.03, 7.7, 0], [-1, 0, 0]), 0, 'the old lintel place: no sheen');
   });
-  await t('poses: corridor / threshold / doorback face the right way from walkable air; the corridor frame holds the moonlit sigil (unoccluded, spans >= 3 deg) with the breach overhead; doorback sees down the axis to the lit end wall', () => {
+  await t('poses: corridor / threshold / doorback face the right way from walkable air; the threshold frame holds the moonlit sigil (unoccluded, spans >= 3 deg), the corridor frame holds the collapse, the close-up frames the whole glyph; doorback sees down the axis to the lit end wall', () => {
     const P = Object.fromEntries(SECTORS.flatMap((s) => s.poses).map((p) => [p.name, p]));
     for (const p of [P.corridor, P.threshold]) {
       assert.ok(p.position.every((v, i) => v > E.box[0][i] && v < E.box[1][i]));
       assert.ok(d(...p.position) <= -0.3, p.name + ' field ' + d(...p.position));
     }
     assert.ok(dW(...P.doorback.position) <= -0.3, 'doorback stands in the hall');
-    assert.ok([P.threshold, P.corridor, P.doorback, P.sigil].every((q) => Math.cos(q.yaw) < -0.9), 'threshold, corridor, doorback and sigil all look -x: moonlight lands west of its opening, so only a westward view sees a lit patch');
+    assert.ok([P.threshold, P.doorback, P.sigil].every((q) => Math.cos(q.yaw) < -0.9) && Math.cos(P.corridor.yaw) > 0.9, 'threshold, doorback and the sigil close-up look -x (the glyph, the lit end wall); the corridor pose stands west of the collapse and looks +x at its floor patch and shaft: moonlight lands west of its opening');
     assert.ok(d(...P.sigil.position) <= -0.3, 'sigil close-up stands in the corridor air');
     const ndc = ({ position: c, yaw, pitch, fov }, [x, y, z]) => { // the renderer: half-angle fov vertical (render.js t = 1 / tan fov), 16:9
       const f = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)], r = [-Math.sin(yaw), 0, Math.cos(yaw)], u = [-Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw)], v = [x - c[0], y - c[1], z - c[2]], q = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], tf = Math.tan(fov);
       return [(v[0] * r[0] + v[2] * r[2]) / q / tf / (16 / 9), (v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / q / tf, q];
     };
     const [x, y, z] = places[0].pos, h = places[0].size * 1.2, los = (c, p) => { const v = p.map((q, i) => q - c[i]), n = Math.hypot(...v); for (let t = 0.1; t < n - 0.1; t += 0.1) if (dW(...c.map((q, i) => q + v[i] * t / n)) > 0) return 0; return 1; };
-    const K = [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]].map(([a, b]) => ndc(P.corridor, [x + 0.05, y + b, z + a]));
-    assert.ok(K.every(([a, b, q]) => q > 0 && Math.abs(a) < 0.9 && Math.abs(b) < 0.9), 'glyph box leaves the corridor frame ' + JSON.stringify(K));
+    const K = [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]].map(([a, b]) => ndc(P.threshold, [x + 0.05, y + b, z + a]));
+    assert.ok(K.every(([a, b, q]) => q > 0 && Math.abs(a) < 0.9 && Math.abs(b) < 0.9), 'glyph box leaves the threshold frame ' + JSON.stringify(K));
     const ang = 2 * Math.atan(h / K[0][2]);
-    console.log(`     corridor frame: sigil at NDC ${K[0][0].toFixed(2)}, ${K[0][1].toFixed(2)}, ${(ang * 57.3).toFixed(1)} deg across, ${Math.abs(K[1][0] - K[2][0]) / 2 * 100 | 0}% of the frame width`);
+    console.log(`     threshold frame: sigil at NDC ${K[0][0].toFixed(2)}, ${K[0][1].toFixed(2)}, ${(ang * 57.3).toFixed(1)} deg across, ${Math.abs(K[1][0] - K[2][0]) / 2 * 100 | 0}% of the frame width`);
     assert.ok(ang * 57.3 >= 3, 'glyph spans ' + ang * 57.3 + ' deg');
-    assert.ok(los(P.corridor.position, [x + 0.05, y, z]) && los(P.doorback.position, [x + 0.05, y, z]), 'unoccluded line of sight to the sigil from corridor and doorback');
+    assert.ok(los(P.threshold.position, [x + 0.05, y, z]) && los(P.doorback.position, [x + 0.05, y, z]), 'unoccluded line of sight to the sigil from threshold and doorback');
     const breach = ndc(P.corridor, [-45.3, 3.4, 1]);
     assert.ok(breach[2] > 0 && Math.abs(breach[0]) < 0.9 && breach[1] > 0 && breach[1] < 1, 'the collapse is in the corridor frame ' + breach);
     const th = ndc(P.threshold, [x + 0.05, y, z]), cl = ndc(P.sigil, [x + 0.05, y, z]), cb = [[h, h], [-h, -h]].map(([a, b]) => ndc(P.sigil, [x + 0.05, y + b, z + a]));

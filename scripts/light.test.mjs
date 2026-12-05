@@ -92,9 +92,9 @@ export default async (t) => {
     const top = E.box[1][1] - 0.3; let n = 0, v = 0, vd = 0;
     for (let y = -0.8; y < 2.4; y += 0.1) for (let z = -1; z < 0.9; z += 0.1) {
       const p = [-56.2, y, z]; if (dW(...p) > 0 || !reach(p, top)) continue;
-      n++; v += sees(POSE.corridor.position, p); vd += sees(POSE.doorback.position, p);
+      n++; v += sees(POSE.threshold.position, p); vd += sees(POSE.doorback.position, p);
     }
-    console.log(`     end wall: ${(n * 0.01).toFixed(2)} m2 lit, ${(v * 0.01).toFixed(2)} m2 seen from corridor, ${(vd * 0.01).toFixed(2)} m2 from doorback`);
+    console.log(`     end wall: ${(n * 0.01).toFixed(2)} m2 lit, ${(v * 0.01).toFixed(2)} m2 seen from threshold, ${(vd * 0.01).toFixed(2)} m2 from doorback`);
     assert.ok(n * 0.01 >= 1.5 && v * 0.01 >= 1.5 && vd * 0.01 >= 0.8);
   });
 };

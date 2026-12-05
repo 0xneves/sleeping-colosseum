@@ -209,7 +209,7 @@ for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
 // ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: a gapped ring arc and four strokes, mirrored on the vertical axis (no dots: a pair of dots over a curve reads as a face). sgl = distance to the nearest line in glyph units (9 = off the face).
-const SGP=array<vec4<f32>,2>(vec4(-56.3,.6,-.1,.75),vec4(1.,0.,0.,22.));
+const SGP=array<vec4<f32>,2>(vec4(-56.3,.6,-.1,.75),vec4(1.,0.,0.,186.));
 fn sgl(p:vec3<f32>,c:vec4<f32>,f:vec4<f32>)->f32{
 let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
 if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
@@ -242,7 +242,7 @@ let ln=p-cc;let an=abs(n);
 var q=vec2(0.);var L=vec2(1e4);var sk=pk;var fr=0.;var ee=1e4;var rub=0.;
 if t==0u||t==4u{
 var fa=0u;if an.y>an.x&&an.y>an.z{fa=1u;}else if an.z>an.x{fa=2u;}
-var ext=vec2(2.*sz.z,2.*sz.y);q=vec2(p.z,p.y);L=vec2(2.7,1.);
+var ext=vec2(2.*sz.z,2.*sz.y);q=vec2(p.z,p.y);L=select(vec2(2.7,1.),vec2(1.4,.55),sg.h.w>.5);
 if fa==1u{q=p.xz;ext=2.*sz.xz;L=vec2(3.4,2.6);}else if fa==2u{q=p.xy;ext=2.*sz.xy;}
 if ext.x<1.5{L.x=1e4;}if ext.y<1.2{L.y=1e4;}
 sk=f32(fa*2u)+step(0.,n[fa]);}
@@ -313,7 +313,7 @@ al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 al=al*mix(vec3(1.),vec3(.55,.57,.6),st);
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
-al=al*(1.-.85*crack*amp)*mix(1.,.1,gd*amp);al=al*(1.+flr*gd*.9*smoothstep(.5,.7,sC.g)*aC);
+al=al*(1.-.85*crack*amp)*mix(1.,.1+.15*sg.h.w,gd*amp);al=al*(1.+flr*gd*.9*smoothstep(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-smoothstep(.15,.75,mo);
 let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(vec3(.09,.14,.035),vec3(.17,.14,.045),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
@@ -351,7 +351,7 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.3+.3*sg.h.w,1.,smoothstep(0.,.9,p.y-i.m.y)),.3);}
+let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.3,1.,smoothstep(0.,.9,p.y-i.m.y)),.3);}
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:vec4<f32>,@location(0) w:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec2<f32>,@location(3) @interpolate(flat) m:vec2<f32>}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{
@@ -442,7 +442,7 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-56.5,w.x)*step(w.x,23.3)*(1.+2.*step(w.x,-30.))*dt;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-56.5,w.x)*step(w.x,23.3)*(1.+8.*step(w.x,-30.))*dt;
 let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.0185*ph+gf*.04,d);}
