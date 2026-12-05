@@ -1,5 +1,5 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from './quality.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from './quality.js';
 import { testHall } from './layout.js';
 import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
@@ -9,8 +9,8 @@ import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collide } from './sdf.js';
-import { next, initUI } from './ui.js';
-import { P, step, spawn, lp, bobT } from './player.js';
+import { next, initUI, fpsTick } from './ui.js';
+import { P, step, spawn, lp, bobT, bob } from './player.js';
 
 /* global DEV */
 async function main() {
@@ -60,7 +60,7 @@ async function main() {
   collide(D, S1_DIMS, S1_ORIGIN, VOX, dec);
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
-  let fly = dbgc, keys = {}, ba = 0, dip = 0;
+  let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
   const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; look(o.yaw, o.pitch); };
@@ -73,10 +73,15 @@ async function main() {
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
-  const ui = initUI(document.getElementById('o'), lock, [
-    ['wasd move · mouse look · shift sprint · space jump · esc pause', []],
+  // view bob / fps toggles do not reload: the action stores the flag and returns the new label.
+  const o = document.getElementById('o'), fe = document.getElementById('f'), fs = [0, 0], lab = ['off', 'on'], flip = (n) => () => (setFlag(n, (F[n] = +!F[n])), fe.hidden = !F.f, (fs[0] = 0), (fs[1] = performance.now()), lab[F[n]]);
+  fe.hidden = !F.f;
+  const ui = initUI(o, lock, [
+    ['wasd move · mouse look · shift sprint · space jump · f fps · esc pause', []],
     ['quality', TIERS.map((t) => [t, () => (setTier(t), location.reload()), t == tier])],
-  ]);
+    ['view bob', [[lab[F.b], flip('b'), F.b]]],
+    ['fps', [[lab[F.f], flip('f'), F.f]]],
+  ]), fb = o.lastChild.lastChild; // F clicks the fps button
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
@@ -88,6 +93,7 @@ async function main() {
     keys[e.code] = 1;
     if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
     if (e.code == 'Escape') go('unlock');
+    if (e.code == 'KeyF' && !e.repeat) fb.click();
     if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
@@ -127,12 +133,13 @@ async function main() {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p = [cam.p[0] + (cy * fw - sy * rt) * s, cam.p[1] + (k('KeyE') - k('KeyQ')) * s, cam.p[2] + (sy * fw + cy * rt) * s]; }
       } else {
         step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt);
-        ba = lp(ba, bobT(), dt, 0.12);
-        dip = Math.max(lp(dip, 0, dt, 0.15), Math.min(0.12, P[8] * 0.012));
-        const v = ba * 0.015 * Math.sin(P[7] * 9), l = ba * 0.008 * Math.sin(P[7] * 4.5);
+        ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
+        dip = Math.max(lp(dip, 0, dt, 0.15), Math.min(0.06, P[8] * 0.006)); // landing dip stays when bob is off
+        const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
         cam.p = [P[0] - sy * l, P[11] + v - dip, P[2] + cy * l];
       }
     }
+    if (F.f) { const x = fpsTick(fs, now); if (x) fe.textContent = x; }
     const k = busy ? 0 : draw(cam);
     iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
     window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;

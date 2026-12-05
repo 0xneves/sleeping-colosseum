@@ -5,7 +5,7 @@ import { VOX, S1_DIMS, S1_ORIGIN } from '../src/quality.js';
 import { BOUNDS } from '../src/light.js';
 import { rng } from '../src/util.js';
 import { sdfInit, sdf, grad, stamp } from '../src/sdf.js';
-import { P, step, respawn, spawn, EYE, lp, bobT } from '../src/player.js';
+import { P, step, respawn, spawn, EYE, lp, bobT, bob, stride } from '../src/player.js';
 
 // Synthetic field: f(x,y,z) = density (> 0 rock) on a 16 x 12 x 8 m box, origin 0 (outside the grid is solid).
 const synth = (f, dims = [64, 48, 32], org = [0, 0, 0]) => {
@@ -60,22 +60,22 @@ export default async (t) => {
   await t('walk: oblique approach slides along wall and column, corner does not stick', () => {
     real();
     put(-18, 0.05, 2.5); let m = 9;
-    run(3.2, walk(Math.PI - 0.5), () => (m = Math.min(m, clear())));
+    run(6.4, walk(Math.PI - 0.5), () => (m = Math.min(m, clear())));
     assert.ok(P[2] > 4.8 && m > -0.03, 'slid along the end wall z ' + P[2] + ' ' + m);
     put(-7.5, 0.05, 9.5); run(0.4, idle); m = 9; // oblique onto a plinth face: keeps sliding along it
-    run(1.6, walk(-Math.PI / 2 + 0.4), () => (m = Math.min(m, clear())));
+    run(3.2, walk(-Math.PI / 2 + 0.4), () => (m = Math.min(m, clear())));
     assert.ok(m > -0.03 && P[0] > -6.2 && P[2] < 9, 'plinth slide ' + P[0] + ',' + P[2]);
     // synthetic room 12 x 6 m with a corner and a round pillar
     syn((x, y, z) => Math.max(Math.abs(x - 8) - 6, Math.abs(z - 4) - 3, -y, y - 6, 0.6 - Math.hypot(x - 8, z - 4)));
     put(3, 0.05, 3.2); run(0.4, idle); m = 9;
-    run(5, walk(0.15), () => (m = Math.min(m, clear())));
+    run(10, walk(0.15), () => (m = Math.min(m, clear())));
     assert.ok(m > -0.03 && P[0] > 13, 'slid around the pillar ' + P[0]);
     put(12, 0.05, 1.5); run(0.4, idle);
-    run(6, walk(0.5), () => (m = Math.min(m, clear())));
+    run(12, walk(0.5), () => (m = Math.min(m, clear())));
     assert.ok(P[0] > 13.5 && P[2] > 6.5 && m > -0.03, 'pinned in the corner ' + P[0] + ',' + P[2]);
     const x = P[0];
-    run(0.8, walk(Math.PI));
-    assert.ok(x - P[0] > 1.2 && Math.hypot(P[3], P[5]) > 2, 'walks straight out of the corner');
+    run(1.6, walk(Math.PI));
+    assert.ok(x - P[0] > 1.2 && Math.hypot(P[3], P[5]) > 1, 'walks straight out of the corner');
   });
   const climb = (x0, yaw, sprint, z = 0.3) => {
     put(x0, 0.05, z); run(0.4, idle); let air = 0, maxAir = 0, m = 9;
@@ -90,7 +90,7 @@ export default async (t) => {
       assert.ok(a < 0.05 && m > -0.03, 'up: air ' + a + ' clearance ' + m);
       put(22.2, 2.15, 0.3); run(0.4, idle);
       let air = 0, mx = 0;
-      run(sp ? 2.2 : 3.7, walk(Math.PI, sp), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
+      run(sp ? 3 : 7.4, walk(Math.PI, sp), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
       assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5, 'down at the floor ' + P[1] + ' x ' + P[0]);
       assert.ok(mx < 0.05, 'down: no hopping, air ' + mx);
     }
@@ -103,7 +103,7 @@ export default async (t) => {
       assert.ok(a < 0.05 && m > -0.03, `z ${z}: up: air ${a} clearance ${m}`);
       put(22.2, 2.15, z); run(0.4, idle);
       let air = 0, mx = 0;
-      run(3.7, walk(Math.PI), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
+      run(7.4, walk(Math.PI), () => { air = P[6] ? 0 : air + 1 / 60; mx = Math.max(mx, air); });
       assert.ok(P[1] < 0.1 && P[1] > -0.06 && P[6] === 1 && P[0] < 14 && P[0] > 5 && mx < 0.05, `z ${z}: down ${P[1]} x ${P[0]} air ${mx}`);
     }
   });
@@ -113,6 +113,38 @@ export default async (t) => {
     P[6] = 0; assert.equal(bobT(), 0);
     const f = (dt) => { let s = 0; for (let i = 0; i < 1 / dt; i++) s = lp(s, 1, dt, 0.02); return s; };
     assert.ok(f(1 / 60) > 0.999 && Math.abs(f(1 / 60) - f(1 / 144)) < 1e-9 && Math.abs(lp(0, 1, 0.02, 0.02) - (1 - Math.exp(-1))) < 1e-12);
+  });
+  await t('walk: steady speeds through the real step are ~1.6 m/s walking and ~4.5 m/s sprinting', () => {
+    real();
+    for (const [sp, v] of [[0, 1.6], [1, 4.5]]) { put(-22, 0.05, 0); run(0.5, idle); run(0.4, walk(0, sp)); const x = P[0]; run(1, walk(0, sp)); assert.ok(Math.abs(P[0] - x - v) < 0.05 && Math.abs(P[10] - v) < 0.05, 'speed ' + (P[0] - x)); }
+  });
+  await t('bob: vertical peak ~2 cm walking, ~3.5 cm sprinting, lateral <= 1 cm, one vertical cycle per step', () => {
+    for (const [v, amp] of [[1.6, 0.02], [4.5, 0.035]]) {
+      let mv = 0, ml = 0, up = 0, pv = 0;
+      for (let i = 0; i < 2000; i++) { const [y, l] = bob(i / 1000, v, 1, 1, 1); mv = Math.max(mv, Math.abs(y)); ml = Math.max(ml, Math.abs(l)); if (pv <= 0 && y > 0) up++; pv = y; }
+      assert.ok(Math.abs(mv - amp) < 0.002 && ml <= 0.01, `v ${v}: vertical ${mv} lateral ${ml}`);
+      assert.ok(up === 2, 'two steps in two phase units ' + up);
+    }
+  });
+  await t('bob: cadence from distance is ~1.8 steps/s walking and 2.8-3 steps/s sprinting', () => {
+    assert.ok(Math.abs(1.6 / stride(1.6) - 1.8) < 0.02);
+    const c = 4.5 / stride(4.5); assert.ok(c > 2.8 && c < 3, 'sprint ' + c);
+    real(); put(-18, 0.05, 0); run(0.5, idle); run(1, walk(0)); // phase advances by distance: 10 m walked = 10 / stride(1.6) steps
+    const s12 = P[12]; run(2, walk(0)); assert.ok(Math.abs(P[12] - s12 - 2 * 1.8) < 0.1, 'steps in 2 s ' + (P[12] - s12));
+  });
+  await t('bob: zero while airborne, zero when the setting is off, fades without a jump', () => {
+    for (const ph of [0.1, 0.25, 0.6]) { assert.ok(bob(ph, 1.6, 1, 0, 1).every((x) => x === 0) && bob(ph, 4.5, 1, 1, 0).every((x) => x === 0)); }
+    real(); put(-18, 0.05, 0); run(0.5, idle);
+    let a = 0, pa = 0, pv = 0, mj = 0, ma = 0;
+    const sim = (secs, inp) => run(secs, inp, () => { a = lp(a, bobT(), 1 / 60, P[6] ? 0.12 : 0.04); const y = bob(P[12], P[10], a, P[6], 1)[0]; mj = Math.max(mj, Math.abs(y - pv)); pv = y; ma = Math.max(ma, Math.abs(a - pa)); pa = a; });
+    sim(3, walk(0)); assert.ok(a > 0.98, 'faded in ' + a); sim(1.5, idle);
+    assert.ok(a < 0.01 && Math.abs(pv) < 1e-3, 'faded out ' + a);
+    assert.ok(ma < 0.2 && mj < 0.006, 'no jump: fade step ' + ma + ' offset step ' + mj);
+  });
+  await t('bob: the landing dip is not part of the bob (stays when bob is off), main.js applies it unconditionally', async () => {
+    const src = (await import('node:fs')).readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(src, /dip = Math\.max\(lp\(dip, 0, dt, 0\.15\), Math\.min\(0\.06/);
+    assert.match(src, /bob\(P\[12\], P\[10\], ba, P\[6\], F\.b\)/);
   });
   await t('walk: cannot climb a steep ramp or a wall, does climb a gentle one', () => {
     for (const [deg, up] of [[60, 0], [85, 0], [40, 1]]) {

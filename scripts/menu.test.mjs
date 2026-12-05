@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TIERS, Q, getTier, setTier } from '../src/quality.js';
-import { next, TITLE } from '../src/ui.js';
+import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
+import { next, TITLE, fpsTick } from '../src/ui.js';
 import { makeFlora, CAP } from '../src/flora.js';
 import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
@@ -39,6 +39,25 @@ export default async (t) => {
   await t('menu.storage: setTier round-trips and never throws', () => {
     const s = mem({}); setTier('Medium', s); assert.equal(getTier(s, 8), 'Medium');
     setTier('Low', boom); setTier('Low', null);
+  });
+  await t('menu.flags: fps defaults off and view bob on; both persist, junk and blocked storage give the default, keys derive from the tier key', () => {
+    assert.equal(getFlag('f', 0, mem({})), 0); assert.equal(getFlag('b', 1, mem({})), 1);
+    const s = mem({}); setFlag('f', 1, s); setFlag('b', 0, s);
+    assert.equal(getFlag('f', 0, s), 1); assert.equal(getFlag('b', 1, s), 0);
+    assert.deepEqual(Object.keys(s.d).sort(), ['hypogeum.b', 'hypogeum.f'].sort());
+    for (const j of ['', 'true', '2', '__proto__']) assert.equal(getFlag('b', 1, mem({ 'hypogeum.b': j })), 1, j);
+    assert.equal(getFlag('f', 0, boom), 0); assert.equal(getFlag('b', 1, null), 1); setFlag('f', 1, boom); setFlag('f', 1, null);
+    setFlag('f', 0, s); assert.equal(getFlag('f', 1, s), 0);
+  });
+  await t('menu.fps: formatter yields a label at most ~4 times a second with correct fps and ms; main only calls it when on', async () => {
+    const s = [0, 0]; let n = 0, last = '';
+    for (let i = 1; i <= 600; i++) { const x = fpsTick(s, i * 1000 / 60); if (x) n++, last = x; } // 10 s at 60 fps
+    assert.ok(n >= 38 && n <= 40, 'updates ' + n);
+    assert.equal(last, '60 fps 16.7 ms');
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(src, /if \(F\.f\) \{ const x = fpsTick\(/);
+    assert.equal(src.split('fpsTick(').length, 2, 'one call site');
+    assert.match(readFileSync(new URL('../template.html', import.meta.url), 'utf8'), /<div id="f" hidden>/);
   });
   await t('menu.state: start -> playing -> paused -> playing; lock loss pauses; lock error stays', () => {
     assert.equal(next(0, 'lock'), 1);

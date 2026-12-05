@@ -5,8 +5,8 @@ const R = 0.3, H = [0.3, 0.9, 1.5], G = 18, JV = 6, VT = 28, DT = 1 / 120, ST = 
 export const EYE = 1.7;
 const sx = BREACH[0] - 35; // the nave end, looking down the hall at the breach
 export const spawn = [sx, 0.05, BREACH[1], Math.atan2(0, BREACH[0] - sx)]; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z)
-// State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y.
-export const P = new Array(12);
+// State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase).
+export const P = new Array(13);
 export const respawn = () => { P.fill(0); P[0] = spawn[0]; P[1] = spawn[1]; P[2] = spawn[2]; P[11] = P[1] + EYE; };
 respawn();
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)
@@ -45,7 +45,7 @@ const drop = (d, l = 0.4) => {
   return gc;
 };
 const sub = (ix, iz, up, sprint) => {
-  const gr = P[6], jump = gr && up, sp = sprint ? 6 : 3.2, k = Math.min(1, (gr ? 14 : 1.5) * DT);
+  const gr = P[6], jump = gr && up, sp = sprint ? 4.5 : 1.6, k = Math.min(1, (gr ? 14 : 1.5) * DT);
   P[3] += (ix * sp - P[3]) * k; P[5] += (iz * sp - P[5]) * k;
   const [x, y, z] = P, ux = ix * sp, uz = iz * sp;
   if (gr) P[4] = jump ? JV : 0;
@@ -71,7 +71,7 @@ const sub = (ix, iz, up, sprint) => {
   if (gr && !jump && !r) r = drop(ST);
   if (!gr && r) P[8] = Math.max(P[8], -vy);
   P[6] = r && !jump ? 1 : 0;
-  if (P[6]) P[7] += f;
+  if (P[6]) P[7] += f, P[12] += f / stride(P[10]);
 };
 // fw,rt in [-1,1] relative to yaw; dt: frame seconds (capped at 0.1).
 export const step = (fw, rt, yaw, jump, sprint, dt) => {
@@ -83,6 +83,9 @@ export const step = (fw, rt, yaw, jump, sprint, dt) => {
   const d = P[1] + EYE - P[11];
   P[11] += Math.abs(d) > 1 ? d : d * Math.min(1, dt * 14);
 };
-// Camera helpers: exponential low-pass step (frame-rate independent) and the head-bob target amplitude (0 airborne, fades in with speed).
+// Camera helpers: exponential low-pass step (frame-rate independent); head bob.
 export const lp = (s, t, dt, tau) => s + (t - s) * (1 - Math.exp(-dt / tau));
-export const bobT = () => P[6] * Math.min(1, P[10] / 2);
+export const bobT = () => P[6] * Math.min(1, P[10]); // fade target: 0 airborne, full from 1 m/s
+export const stride = (v) => 0.525 + 0.2276 * v; // metres per step: 0.89 at walk (1.8 steps/s), 1.55 at sprint (2.9 steps/s)
+// Pure bob offset [vertical, lateral] m. ph = steps walked (distance / stride), v speed m/s, a fade 0..1, g grounded, on = setting. Vertical peak 2 cm walk -> 3.5 cm sprint, one cycle per step; lateral 0.8 cm, one cycle per two steps; zero in the air or when off.
+export const bob = (ph, v, a, g, on) => { const m = g && on ? a : 0; return [m * (0.02 + (v - 1.6) * 0.0052) * Math.sin(ph * 6.283), m * 0.008 * Math.sin(ph * 3.14)]; };
