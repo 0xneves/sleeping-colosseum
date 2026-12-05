@@ -34,8 +34,8 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
   spawn: [-53.8, -0.75, 4.5, 0], share: 0.12, c: [-44.8, 2.2], d: [12.3, 4.9], ds: [12, 4.6], f: [12.2, 4.8], fs: [12, 4.6], m: 0.4, y: [2.2, 1],
   core: [[0, 0, 0], [110, 48, 52]],
   poses: [
-    { name: 'corridor', position: [-52.2, 0.9, 4.3], yaw: 0.02, pitch: 0.2, fov: 0.9 },
-    { name: 'threshold', position: [-37, 1.7, 0], yaw: 0, pitch: 0.28, fov: 1 },
+    { name: 'corridor', position: [-54.2, 0.9, 4.5], yaw: 0, pitch: 0.14, fov: 1.1 },
+    { name: 'threshold', position: [-37.3, 1.3, 0], yaw: 0, pitch: 0.4, fov: 1.15 },
   ],
 })];
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units.
