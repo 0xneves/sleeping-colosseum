@@ -1,5 +1,5 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, getFlag, setFlag, TIERS, Q, SECTORS, mabs, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, SECTORS, mabs, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
 import { world, sectorPrims } from './layout.js';
 import { fieldPipes, computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
@@ -118,11 +118,10 @@ async function main() {
     busy = 0;
     return { mean: sum / n, worst };
   };
-  const iv = []; let ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
+  const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
-    const r = (st == 1 ? devicePixelRatio || 1 : 1) * q.scale; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
-    canvas.width = mmax(1, (canvas.clientWidth * r) | 0);
-    canvas.height = mmax(1, (canvas.clientHeight * r) | 0);
+    const p = st == 1; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
+    [canvas.width, canvas.height] = fit(canvas.clientWidth, canvas.clientHeight, p ? devicePixelRatio || 1 : 1, q.scale, p ? gv.n / 20 : 1); // tier pixel budget, then the governor scale (play only)
   };
   addEventListener('resize', resize);
   resize();
@@ -144,9 +143,13 @@ async function main() {
         cam.p[0] = P[0] - sy * l; cam.p[1] = P[11] + v - dip; cam.p[2] = P[2] + cy * l;
       }
     }
-    if (F.f) { const x = fpsTick(fs, now); if (x) fe.textContent = x; }
+    if (F.f) { const x = fpsTick(fs, now, canvas.width / (canvas.clientWidth * devicePixelRatio)); if (x) fe.textContent = x; }
     const k = busy ? 0 : draw(cam);
-    iv.push(now - last0); ivs += now - last0; last0 = now; if (iv.length > 60) ivs -= iv.shift();
+    const d = now - last0; iv.push(d); ivs += d; last0 = now;
+    { // governor: GPU ms when timestamp queries exist (null = no new readback), else the rAF stand-in; only fed in play
+      let m; if (g.ts) m = mmin(draw.t, 99) || null, draw.t = 0; else [pd, m] = rafMs(pd, d); // the display period is learned on every frame, menus included
+      const on = gv.n; gv = gov(gv, st == 1 ? m : 0, now); if (gv.n != on) resize();
+    } if (iv.length > 60) ivs -= iv.shift();
     window.__ms = ivs / iv.length;
     if (++ready >= 4) window.__ready = true;
     if (DEV) { dbg.frames++; dbg.cells = k; }

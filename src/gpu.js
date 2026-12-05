@@ -3,19 +3,19 @@ export const say = (t) => {
   m.textContent = t;
   m.style.display = 'flex';
 };
-// Returns {device, ctx, format} or null (message shown).
+// Returns {device, ctx, format, ts (GPU timestamp queries available)} or null (message shown).
 export async function initGPU(canvas) {
   const gpu = navigator.gpu;
   const ad = gpu && (await gpu.requestAdapter());
   if (!ad) return say('This needs a WebGPU browser (Chrome/Edge)');
   const i = ad.info || {};
   window.__gpu = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join('/') + (ad.isFallbackAdapter ? ' (fallback)' : '');
-  const device = await ad.requestDevice();
+  const device = await ad.requestDevice({ requiredFeatures: ['timestamp-query'].filter((f) => ad.features.has(f)) }), ts = device.features.size; // only that one feature can be enabled
   device.lost.then((i) => say('GPU device lost: ' + (i.message || i.reason)));
   const ctx = canvas.getContext('webgpu');
   const format = gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: 'opaque' });
-  return { device, ctx, format };
+  return { device, ctx, format, ts };
 }
 export const mkBuf = (d, size, usage, data) => {
   const b = d.createBuffer({ size: (size + 3) & ~3, usage: usage | (data ? GPUBufferUsage.COPY_DST : 0) });

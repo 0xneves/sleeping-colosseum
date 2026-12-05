@@ -33,7 +33,7 @@ export default async (t) => {
     assert.equal(getTier(mem({}), 8), 'High');
     assert.equal(getTier(mem({}), 4), 'Medium');
     assert.equal(getTier(mem({}), 2), 'Low');
-    assert.equal(getTier(mem({}), undefined), 'Medium');
+    assert.equal(getTier(mem({}), undefined), 'High', 'no deviceMemory (Safari, Firefox) = High');
     for (const j of ['', 'low', 'Med', '{}', 'null', '__proto__']) assert.equal(getTier(mem({ '97.q': j }), 8), 'High', j);
     assert.equal(getTier(boom, 8), 'High');
     assert.equal(getTier(null, 8), 'High');
@@ -53,9 +53,9 @@ export default async (t) => {
   });
   await t('menu.fps: formatter yields a label at most ~4 times a second with correct fps and ms; main only calls it when on', async () => {
     const s = [0, 0]; let n = 0, last = '';
-    for (let i = 1; i <= 600; i++) { const x = fpsTick(s, i * 1000 / 60); if (x) n++, last = x; } // 10 s at 60 fps
+    for (let i = 1; i <= 600; i++) { const x = fpsTick(s, i * 1000 / 60, 0.8); if (x) n++, last = x; } // 10 s at 60 fps
     assert.ok(n >= 38 && n <= 40, 'updates ' + n);
-    assert.equal(last, '60 fps 16.7 ms');
+    assert.equal(last, '60 fps · 16.7 ms · 0.80x');
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     assert.match(src, /if \(F\.f\) \{ const x = fpsTick\(/);
     assert.equal(src.split('fpsTick(').length, 2, 'one call site');
@@ -182,7 +182,7 @@ export default async (t) => {
   });
   await t('menu.scale: menu states render at ratio 1, playing at devicePixelRatio, and every state change re-sizes the canvas', () => {
     const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-    assert.match(main, /const r = \(st == 1 \? devicePixelRatio \|\| 1 : 1\) \* q\.scale;/, 'state 1 uses the real ratio, 0 (start) and 2 (pause) use 1');
+    assert.match(main, /const p = st == 1;[^\n]*\n\s*\[canvas\.width, canvas\.height\] = fit\(canvas\.clientWidth, canvas\.clientHeight, p \? devicePixelRatio \|\| 1 : 1, q\.scale,/, 'state 1 uses the real ratio, 0 (start) and 2 (pause) use 1');
     assert.match(main, /if \(n != st\) \{ st = n; ui\(n\); resize\(\);/, 'the canvas is re-sized right after the state changes');
     assert.match(main, /addEventListener\('resize', resize\);\s*resize\(\);/, 'and on window resize and once at load');
   });

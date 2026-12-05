@@ -22,5 +22,5 @@ export function initUI(o, lock, rows, keys) {
   // CSS: only .a1 (playing) carries the fade-out, so the paused state appears at once (transparent and hidden at the end of the transition; none of it runs while closed).
   return (s) => { cur = s; o.className = 'a' + s; s > 1 && re.focus(); };
 }
-// FPS readout: s = [frames, window start ms]; call once per frame, returns the label about every 250 ms (else ''). Only called while the readout is on.
-export const fpsTick = (s, now) => { const n = ++s[0], d = now - s[1]; if (d < 250) return ''; s[0] = 0; s[1] = now; return `${(1e3 * n / d).toFixed(0)} fps ${(d / n).toFixed(1)} ms`; };
+// FPS readout: s = [frames, window start ms], k = render scale vs native pixels; call once per frame, returns the label about every 250 ms (else ''). Only called while the readout is on.
+export const fpsTick = (s, now, k) => { const n = ++s[0], d = now - s[1]; if (d < 250) return ''; s[0] = 0; s[1] = now; return `${(1e3 * n / d).toFixed(0)} fps · ${(d / n).toFixed(1)} ms · ${k.toFixed(2)}x`; };
