@@ -11,10 +11,10 @@ export function menuKey(o, s, e, lock, go) {
   else if (v) go(v);
   else if (s > 1 && /^Ar/.test(c)) { const b = [...o.querySelectorAll('.p button')], i = b.indexOf(e.target); e.preventDefault(); b.at(/[DR]/.test(c) ? i + 1 - b.length : i - 1).focus(); }
 }
-export function initUI(o, lock, rows, keys) {
+export function initUI(o, lock, rows, keys, seed) { // seed: the maze seed, shown as plain small text under the pause menu
   document.title = TITLE;
   let cur;
-  o.innerHTML = `<a><h1>${TITLE}<small>Ancient moonlit ruin</small></h1><button class=g>Click to enter</button></a><div class=p><h1>${TITLE}</h1><button class=r>Resume</button><div><h3>Settings</h3><div class=s>${rows.map(([t, bs, a]) => `<span>${t}</span><div class=q>${bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join('')}</div>`).join('')}</div><p>Changing quality reloads.</div><div><h3>Controls</h3><div class=w>${keys.join('\n').replace(/(.*):(.*)/g, '<kbd>$1</kbd><span>$2</span>')}</div></div></div>`;
+  o.innerHTML = `<a><h1>${TITLE}<small>Ancient moonlit ruin</small></h1><button class=g>Click to enter</button></a><div class=p><h1>${TITLE}</h1><button class=r>Resume</button><div><h3>Settings</h3><div class=s>${rows.map(([t, bs, a]) => `<span>${t}</span><div class=q>${bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join('')}</div>`).join('')}</div><p>Changing quality reloads.</div><div><h3>Controls</h3><div class=w>${keys.join('\n').replace(/(.*):(.*)/g, '<kbd>$1</kbd><span>$2</span>')}</div></div><small style="flex-basis:100%;opacity:.55;font-size:11px">seed ${seed}</small></div>`;
   const re = o.querySelector('.r');
   re.onclick = lock;
   o.onclick = () => cur || lock();

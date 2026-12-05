@@ -1,8 +1,13 @@
 // Room streaming logic (src/stream.js): live set, LRU cap, eviction safety, build order, cell lookup, deterministic regeneration, time slicer.
 import assert from 'node:assert/strict';
 import { gen, CELL, DX, DZ } from '../src/gen.js';
-import { roomSector } from '../src/rooms.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, job, pump } from '../src/stream.js';
+import { roomSector, roomsOf } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
+import { views, VIEWS } from '../src/poses.js';
+import { seedArg, viewsArg } from '../tools/viewport.mjs';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump } from '../src/stream.js';
+import { roomInfo } from '../src/rooms.js';
+import { sdfInit, sdfDel, sdfPlugs, sdf } from '../src/sdf.js';
 
 const SEEDS = 60, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
@@ -105,6 +110,60 @@ const run = async (t) => {
       for (const id of live) { const r = m.rooms[id]; assert.ok(lo[0] <= r.x * CELL - 1 && hi[0] >= (r.x + r.w) * CELL + 1 && lo[2] <= r.z * CELL - 1 && hi[2] >= (r.z + r.d) * CELL + 1); }
     }
   });
+  await t('views: spawn / lit / door / end stand in air, 1.6 m above the floor, the lit view sees the patch and the door view looks through a doorway (10 seeds)', () => {
+    for (let s = 0; s < 10; s++) {
+      const m = gen(seedOf(s)), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = views(m, d);
+      for (const n of VIEWS) {
+        const v = V[n], [x, y, z] = v.position, f = c.info[v.room].fy;
+        assert.ok(Math.abs(y - f - 1.6) < 1e-9, `${n}: eye height`);
+        assert.ok(d(x, y, z) < 0 && d(x, f + 0.5, z) < 0, `seed ${s} ${n}: stands in rock`);
+        assert.ok(Math.abs(v.yaw) <= 3.1416 && v.fov > 0);
+      }
+      const L = c.info[V.lit.room], dir = [Math.cos(V.lit.yaw) * Math.cos(V.lit.pitch), Math.sin(V.lit.pitch), Math.sin(V.lit.yaw) * Math.cos(V.lit.pitch)], dl = Math.hypot(L.lit[0] - V.lit.position[0], L.lit[2] - V.lit.position[2]);
+      assert.ok(dl > 1.5 && dl < 4.6 && V.lit.pitch < -0.2, 'lit view looks down at the patch from a few metres');
+      assert.ok(Math.hypot(...[0, 1, 2].map((q) => V.lit.position[q] + dir[q] * dl / Math.cos(V.lit.pitch) - [L.lit[0], L.lit[1], L.lit[2]][q])) < 0.2);
+      assert.equal(V.end.room, m.end); assert.equal(V.spawn.room, m.spawn);
+    }
+  });
+  await t('tools: --seed / --views parse (several seeds, unsigned integers, names checked)', () => {
+    assert.deepEqual(seedArg(['--seed=1,22,4294967295']), [1, 22, 4294967295]); assert.equal(seedArg([]), undefined);
+    for (const bad of ['--seed=-1', '--seed=1.5', '--seed=4294967296', '--seed=a', '--seed=']) assert.throws(() => seedArg([bad]), /bad --seed/);
+    assert.deepEqual(viewsArg(['--views=lit,end,lit']), ['lit', 'end']); assert.throws(() => viewsArg(['--views=sky']), /bad --views/);
+  });
+  await t('stream: mesh cores of neighbouring rooms abut exactly on the lattice (every edge meshed once), 20 seeds', () => {
+    let n = 0;
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s));
+      for (const r of m.rooms) {
+        const a = roomSector(m, r.id), ca = coreOf(a, r);
+        for (let k = 0; k < 3; k++) assert.ok(ca[0][k] >= 0 && ca[0][k] < ca[1][k] && ca[1][k] <= a.dims[k], 'non-empty core inside the grid');
+        for (const d of r.doors) {
+          const b = roomSector(m, d.to), cb = coreOf(b, m.rooms[d.to]), ax = d.side & 1 ? 0 : 2;
+          const [out, inn] = d.side == 1 || d.side == 2 ? [ca[1], cb[0]] : [ca[0], cb[1]];
+          assert.ok(Math.abs(a.origin[ax] + out[ax] * a.vox - (b.origin[ax] + inn[ax] * b.vox)) < 1e-9, `seed ${s} door ${r.id}->${d.to}`);
+          n++;
+        }
+      }
+    }
+    assert.ok(n > 500);
+  });
+  await t('stream: door plugs - one per doorway whose neighbour is not drawable, gone the moment it is, solid for the walker', () => {
+    const m = gen(seedOf(3)), info = (id) => roomInfo(m, id), c = m.path[1], I = info(c), nb = nbrs(m, c);
+    const all = plugsOf(m, info, [c], new Set()), one = plugsOf(m, info, [c], new Set([nb[0]]));
+    assert.equal(all.quads.length, I.doors.length * 8); assert.equal(all.boxes.length, I.doors.length);
+    assert.equal(one.boxes.length, I.doors.length - I.doors.filter((d) => d.to == nb[0]).length);
+    assert.equal(plugsOf(m, info, [c], new Set(nb)).boxes.length, 0);
+    const d = I.doors[0], s = m.rooms[c].doors[0].side, ox = DX[s], oz = DZ[s];
+    assert.ok(Math.abs(all.quads[0] - (d.p[0] + ox * 0.2)) < 1e-9 && all.quads[3] > d.w / 2 && all.quads[6] > d.h / 2, 'quad past the edge, wider and taller than the opening');
+    // solid: a big open grid with the plugs laid over it
+    const D = new Float32Array(100 * 40 * 100).fill(-1), o = [d.p[0] - 12.5, d.p[1] - 5, d.p[2] - 12.5];
+    sdfInit(D, [100, 40, 100], o, 0.25); sdfPlugs(all.boxes);
+    const at = (k, y) => sdf(d.p[0] + ox * k, d.p[1] + y, d.p[2] + oz * k);
+    assert.ok(at(-0.5, 1) > 0.3 && at(0.45, 1) < 0 && at(0.8, 1) < 0, 'free inside the room, solid in the plug');
+    assert.ok(at(0.45, 2.9) < 0 && at(0.45, 1) < at(-1.5, 1), 'full door height');
+    sdfPlugs([]); assert.ok(at(0.45, 1) > 0, 'the plug is gone with its box');
+    sdfDel(D); assert.ok(sdf(0, 0, 0) < 0, 'no grid at all = solid');
+  });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;
     const now = () => clock, g = function* () { for (let i = 0; i < 10; i++) { clock += 1; yield; } yield new Promise((r) => setTimeout(r, 5)); clock += 1; yield; return 'x'; };
@@ -118,6 +177,6 @@ const run = async (t) => {
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('stream.test.mjs')) {
   let p = 0, f = 0;
-  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 70)); } catch (x) { f++; console.log('FAIL', n.slice(0, 70), x.message.slice(0, 400)); } });
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 70)); } catch (x) { f++; console.log('FAIL', n.slice(0, 70), x.stack.split("\n").slice(0,3).join(" | ").slice(0, 500)); } });
   console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
 }

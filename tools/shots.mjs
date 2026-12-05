@@ -15,8 +15,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { POSES } from '../src/poses.js';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg } from './viewport.mjs';
+import { views as roomViews, VIEWS } from '../src/poses.js';
+import { gen } from '../src/gen.js';
+import { roomsOf } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
+import { pngStats } from './pngstats.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
@@ -25,15 +29,18 @@ const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: sep
 const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : undefined), govs = bench ? govArg(A) : [];
 const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
 let [W, H] = vps[0];
-const plan = shotPlan({ menu: menuArg(A), cams: camsArg(A), out: arg('--out', 'cam'), poses: arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name) });
+const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), vn = viewsArg(A), devPage = flag('--dev'); // --seed=N[,M...] (several mazes, one launch), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output)
+const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses: arg('--poses', '') ? arg('--poses').split(',') : [] });
+const wantViews = vn !== undefined || (!menu && !cams.length && !arg('--poses', '')); // default run = the room views of seed 1
+const seedList = seeds || (wantViews ? [1] : []), viewNames = vn || VIEWS;
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
 const APP = process.env.CHROME || 'Google Chrome'; // only selects the app bundle given to `open -a`; Chrome is never spawned directly
 const relHtml = resolve(root, 'dist/index.html'), devHtml = resolve(root, 'dist/bench.html'); // the DEV build carries window.__bench (not shipped in release)
-const html = bench ? devHtml : relHtml; // pages for the shots; the probe always uses devHtml
+const html = bench || devPage ? devHtml : relHtml; // pages for the shots; the probe always uses devHtml
 
 if (!flag('--no-build')) {
   for (const dv of [false, true]) {
-    if (dv ? !(bench || probe) : bench) continue; // release for the shots (unless --bench), DEV for --bench / --probe
+    if (dv ? !(bench || probe || devPage) : bench || devPage) continue; // release for the shots (unless --bench), DEV for --bench / --probe
     const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(dv ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
     if (r.status) process.exit(r.status);
   }
@@ -112,7 +119,8 @@ try {
     logs.length = 0;
     // start / pause load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
-    await page.goto(`${base}${kind == 'start' || kind == 'pause' ? '' : '?' + (kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n))}`, { waitUntil: 'load' });
+    const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : ''].filter(Boolean).join('&');
+    await page.goto(`${base}${qp ? '?' + qp : ''}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 25 }); }
     catch (e) { if (/detached/i.test(e.message)) throw e; console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`); throw new Error('ready timeout'); }
     const load = Math.round(performance.now() - tl);
@@ -128,8 +136,30 @@ try {
     console.log(bench ? `${n}: load ${load} ms | ${gen || 'no __dbg'} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
+  // Room views: per seed ONE page load at the spawn view, then window.__tp teleports to each other view and waits for the page's own __ready (walker room + ring 1 drawable) before the shot. Views are computed in Node from gen / rooms (with the CPU density twin, so none stands in rock).
+  const shootViews = async (seed) => {
+    const m = gen(seed), c = roomsOf(m), V = roomViews(m, (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z)), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
+    logs.length = 0;
+    const tl = performance.now();
+    await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });
+    for (const [i, n] of viewNames.entries()) {
+      const t1 = performance.now();
+      if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
+      try { await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 }); }
+      catch (e) { console.error(`TIMEOUT waiting for __ready on seed ${seed} view ${n}`); throw new Error('ready timeout'); }
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
+      if (!adapter) adapter = await page.evaluate(() => window.__gpu);
+      const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
+      writeFileSync(file, png);
+      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${Math.round(performance.now() - (i ? t1 : tl))} ms | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${await page.evaluate(() => window.__ms.toFixed(1))} ms/frame -> ${file}`);
+    }
+    const d = await page.evaluate(() => { const b = window.__dbg; return b && { ttfw: b.ttfw, frames: b.frames, pumpAvg: b.pump / b.pumpN, pumpMax: b.pumpMax, rooms: b.rooms.map((r) => ({ id: r.id, arch: r.arch, v: r.v, t: r.t, frames: r.frames, st: r.stages.map((x) => x.join(':')).join(' ') })) }; });
+    if (d) { console.log(`seed ${seed} DEV: first walkable ${d.ttfw?.[0]} ms after navigation (${d.ttfw?.[1]} ms after the renderer was ready) | pump per frame avg ${d.pumpAvg.toFixed(2)} max ${d.pumpMax.toFixed(2)} ms over ${d.frames} frames | ${d.rooms.length} rooms built`); for (const r of d.rooms) console.log(`   room ${r.id} ${r.arch}: ${r.v} v ${r.t} t, ${r.frames} frames | stage:frames:ms ${r.st}`); }
+    for (const l of logs) console.log('   ' + l);
+  };
   for (const vp of vps) {
     [W, H] = vp; await setVp();
+    for (const seed of seedList) if (wantViews) { try { await shootViews(seed); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry seed ${seed}: ${e.message}`); await shootViews(seed); } }
     for (const n of plan) {
       try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n.name}: ${e.message}`); await shoot(n); } // one bounded retry
     }

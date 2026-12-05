@@ -65,3 +65,19 @@ export function govArg(A) {
   for (const n of (optArg(A, '--gov') ?? 'off,on').split(',').map((x) => x.trim())) { if (!['off', 'on'].includes(n)) throw new Error(`bad --gov mode "${n}" (want off,on)`); if (!out.includes(n)) out.push(n); }
   return out;
 }
+// --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
+export const VIEW_NAMES = ['spawn', 'lit', 'door', 'end'];
+export function seedArg(A) {
+  const v = optArg(A, '--seed');
+  if (v === undefined) return undefined;
+  const l = String(v).split(',').map((x) => x.trim());
+  if (!l.length || l.some((x) => !/^\d{1,10}$/.test(x) || +x > 4294967295)) throw new Error(`bad --seed "${v}" (want unsigned integers N[,M...])`);
+  return l.map(Number);
+}
+export function viewsArg(A) {
+  const v = optArg(A, '--views');
+  if (v === undefined) return undefined;
+  const l = String(v).split(',').map((x) => x.trim());
+  if (l.some((x) => !VIEW_NAMES.includes(x))) throw new Error(`bad --views "${v}" (want ${VIEW_NAMES.join(',')})`);
+  return [...new Set(l)];
+}

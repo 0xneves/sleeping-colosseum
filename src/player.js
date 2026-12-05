@@ -7,7 +7,9 @@ export const EYE = 1.7;
 export const spawn = SECTORS[1].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the west end of the entry corridor, looking east along it
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
-export const respawn = () => { const s = P[0] > 60 ? SECTORS[2].rs : spawn; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
+let BD = BOUNDS, SP = 0; // BD = world box (the respawn trigger), SP = respawn point: v1's box and sector table until setWorld (streamed maze) replaces them
+export const setWorld = (b, s) => { BD = b; SP = s; respawn(); };
+export const respawn = () => { const s = SP || (P[0] > 60 ? SECTORS[2].rs : spawn); P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
 respawn();
 const cp = (a, b) => P.copyWithin(a, b, b + 6); // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)
@@ -79,7 +81,7 @@ export const step = (fw, rt, yaw, jump, sprint, dt) => {
   const c = mcos(yaw), s = msin(yaw), m = mmax(1, mhypot(fw, rt));
   P[8] = 0; P[9] += mmin(dt, 0.05);
   for (; P[9] >= DT; P[9] -= DT) sub((c * fw - s * rt) / m, (s * fw + c * rt) / m, jump, sprint);
-  for (let i = 0; i < 3; i++) if (P[i] < BOUNDS[0][i] || P[i] > BOUNDS[1][i]) { respawn(); break; }
+  for (let i = 0; i < 3; i++) if (P[i] < BD[0][i] || P[i] > BD[1][i]) { respawn(); break; }
   P[10] = mhypot(P[3], P[5]);
   const d = P[1] + EYE - P[11];
   P[11] += mabs(d) > 1 ? d : d * mmin(1, dt * 14);

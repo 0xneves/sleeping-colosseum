@@ -1,16 +1,17 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, SECTORS, mabs, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
-import { world, sectorPrims } from './layout.js';
-import { fieldPipes, computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
-import { surfaceNets } from './mesh.js';
-import { getPose, POSES, TITLE_POSE } from './poses.js';
-import { makeDecor, gridDens } from './decor.js';
-import { makeFlora } from './flora.js';
-import { bakeOpen, bakeGlow } from './light.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
+import { gen, CELL } from './gen.js';
+import { roomSector, roomInfo } from './rooms.js';
+import { mk, update, nbrs, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
+import { fieldPipes, fieldG, projG } from './field.js';
+import { surfaceNetsG } from './mesh.js';
+import { getPose, POSES, views } from './poses.js';
+import { gridDens } from './decor.js';
+import { bakeOpen } from './light.js';
 import { makeRenderer } from './render.js';
-import { collide } from './sdf.js';
+import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick } from './ui.js';
-import { P, step, spawn, lp, bobT, bob } from './player.js';
+import { P, step, setWorld, lp, bobT, bob } from './player.js';
 
 /* global DEV */
 const $ = (i) => document.getElementById(i);
@@ -18,62 +19,44 @@ async function main() {
   const canvas = $('c');
   const g = await initGPU(canvas);
   if (!g) return;
-  // Load: one pass per sector of the table (local prims -> GPU density -> surface nets -> projection -> bakes -> decor / flora). Staging buffers die with each GPU call, so peak GPU memory is the largest sector.
-  const G = world(1), fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], secs = [], dbg = DEV && (window.__dbg = { device: g.device, tier, frames: 0, ms: 0, v: 0, tris: 0, cc: 0, cells: 0 }), dv = DEV && { md: 0, pd: 0, idm: 0, idn: 0, n: 0 }, lt = []; // lt (dev): per sector [field + mesh + checks, decor, light bake, flora + glow] ms
-  for (const [i, sec] of SECTORS.entries()) {
-    const t0 = DEV && performance.now(), hall = sectorPrims(G, sec), { dims, origin, vox } = sec; // gen timing is dev-only (not in the release bytes)
-    const D = await computeField(g.device, fp, hall.prims, hall.count, dims, origin, vox);
-    const mesh = surfaceNets(D, dims, origin, vox, 8, sec.core);
-    const vb = await projectMesh(g.device, fp, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
-    if (DEV) {
-      dbg.ms += mround(performance.now() - t0); dbg.v += mesh.vcount; dbg.cc += mesh.cells.length; dbg.tris += mesh.idx.length / 3;
-      console.log(`sector ${i}: gen ${dbg.ms} ms, ${mesh.vcount} v, ${mesh.idx.length / 3} t`);
-      // GPU vs CPU density on a deterministic sample (every 89th cell).
-      const [nx, ny] = dims;
-      for (let c = 0; c < D.length; c += 89, dv.n++) {
-        const x = c % nx, y = ((c / nx) | 0) % ny, z = (c / (nx * ny)) | 0;
-        dv.md = mmax(dv.md, mabs(D[c] - evalDensityCPU(hall.prims, hall.count, origin[0] + x * vox, origin[1] + y * vox, origin[2] + z * vox)));
-      }
-      // GPU-projected vertices vs the CPU twin (every 5000th vertex).
-      const rb = g.device.createBuffer({ size: mesh.vbuf.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      const ce = g.device.createCommandEncoder(); ce.copyBufferToBuffer(vb, 0, rb, 0, rb.size); g.device.queue.submit([ce.finish()]);
-      await rb.mapAsync(GPUMapMode.READ);
-      const pv = new F32(rb.getMappedRange().slice(0)), r0 = new F32(mesh.vbuf), pb8 = new Uint8Array(pv.buffer);
-      for (let v = 0; v < mesh.vcount; v += 5000) {
-        const c = projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]);
-        dv.pd = mmax(dv.pd, mhypot(...c.p.map((x, i) => x - pv[v * 4 + i])));
-        dv.idn++; if (c.id !== pb8[v * 16 + 15]) dv.idm++; // ids can differ where two prims are equidistant
-      }
-    }
-    const t1 = DEV && performance.now(), dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox), t2 = DEV && performance.now();
-    const op = bakeOpen(dn, origin, size, sec.os), t3 = DEV && performance.now(), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
-    bakeGlow(op, dn, origin, size, sec.os, fl.fg);
-    DEV && lt.push([t1 - t0, t2 - t1, t3 - t2, performance.now() - t3].map(mround));
-    DEV && console.log(`sector ${i}: load ${mround(performance.now() - t0)} ms (fields, mesh, decor, light bake, flora), ${dec.inst.length / 12} rubble, ${fl.inst.length / 12} plants`);
-    secs.push({ sec, hall, mesh, vb, D, dec: { ...dec, op, fl } });
+  // World: seed = ?seed= (unsigned integer) or a fresh random uint32 per load. gen(seed) -> maze; rooms are built one at a time as mini-sectors by `build` below and streamed around the walker (src/stream.js decides which).
+  const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed), V = views(maze);
+  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, T0 = DEV && performance.now(), dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], pump: 0, pumpN: 0, pumpMax: 0 });
+  const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
+  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9, maze.H * CELL + 2]]; // respawn box = the maze extent
+  setWorld(bnd, SPW);
+  // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
+  const rooms = new Map(), have = new Set(), SS = mk(), tl = [];
+  let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0;
+  const refresh = () => { const { quads, boxes } = plugsOf(maze, (id) => roomInfo(maze, id), rooms.keys(), rooms); draw.plugs(quads); sdfPlugs(boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs + moon shadow window for the drawable set
+  const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
+  // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
+  function* build(id, tm) {
+    const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]); }; // [stage, frames since the job began, ms since it began]
+    const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP };
+    const core = coreOf(sc, o);
+    const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox); mark('density');
+    const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;
+    for (let z = 0; z < nz; z += 24) { const e = mmin(nz, z + 24) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
+    mark('f16');
+    const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
+    const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
+    const op = bakeOpen(gridDens(D, dims, origin, vox), origin, dims.map((d) => d * vox), OPEN_STEP); yield; mark('open');
+    const grid = yield* collideG(sec, D); mark('collide');
+    if (!SS.live.includes(id)) { vb.destroy(); dt.destroy(); have.delete(id); return; } // evicted while it was building
+    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op }); rooms.set(id, { grid }); have.add(id); refresh(); mark('commit');
+    if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });
   }
-  if (DEV) {
-    const { md, pd, idm, idn, n } = dv, ok = md <= 1e-3 && pd <= 5e-3 && idm <= idn * 0.05;
-    Object.assign(dbg, { maxdiff: md, projdiff: pd, idmiss: idm, samples: n, pass: ok });
-    const s = `gpu ok | gen ${dbg.ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} id ${idm}/${idn} | ${ok ? 'PASS' : 'FAIL'} | tris ${dbg.tris}`;
-    console.log(s);
-    document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
-    document.title = s;
-  }
-  const tr = DEV && performance.now(), draw = await makeRenderer(g, canvas, secs, q), tc = DEV && performance.now();
-  // Collision: the walker gets its own copy of every D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
-  secs.forEach(({ sec, D, dec }, i) => collide(sec, D, dec, i)); // later grids also take over the samples they share with earlier ones
-  if (DEV) $('dbg').textContent += `\nper sector [field+mesh+checks, decor, bake, flora] ms: ${lt.map((a) => a.join('/')).join('  ')} | renderer ${mround(tc - tr)} | collision ${mround(performance.now() - tc)} | ready at ${mround(performance.now())} ms after navigation`;
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
-  const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
+  const qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
   const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; cam.yaw = o.yaw; cam.pitch = o.pitch; look(o.yaw, o.pitch); };
   if (dbgc) {
-    place(getPose(qs.get('pose')));
+    place(V[qs.get('pose')] || getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  } else { place(TITLE_POSE); look(spawn[3], 0); } // start screen: the title pose, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
+  } else { place(V.spawn); look(SPW[3], 0); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
   // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
@@ -85,13 +68,14 @@ async function main() {
     tog('b', 'View bob'),
     tog('f', 'FPS'),
     ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())], // last: the note under the list belongs to it
-  ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause']), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
+  ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause'], seed), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
     if (e > 'u') keys = {}; // 'unlock'
     if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
+  window.__tp = (a) => { place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); fly = 1; ready = 0; window.__ready = false; }; // harness: teleport the camera (streaming follows it); __ready comes back when its room + ring 1 are drawable
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
@@ -140,12 +124,25 @@ async function main() {
       if (fly) {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
-        step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt);
+        sr0 && step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt); // the walker waits (menu / title) until its room and ring 1 are drawable
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
         cam.p[0] = P[0] - sy * l; cam.p[1] = P[11] + v - dip; cam.p[2] = P[2] + cy * l;
       }
+    }
+    fr++;
+    {
+      const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have), pm = DEV && performance.now();
+      cur = r.cur;
+      for (const id of r.evict) drop(id);
+      if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
+      if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job(build(id, [])) }; }
+      if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14
+      if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); }
+      sr = [cur, ...nbrs(maze, cur)].every((id) => rooms.has(id));
+      if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
+      cam.lit = roomInfo(maze, cur).lit;
     }
     if (F.f) { const x = fpsTick(fs, now, canvas.width / (canvas.clientWidth * devicePixelRatio)); if (x) fe.textContent = x; }
     const k = busy ? 0 : draw(cam);
@@ -155,7 +152,7 @@ async function main() {
       const on = gv.n; gv = gov(gv, st == 1 ? m : 0, now); if (gv.n != on) resize();
     } if (iv.length > 60) ivs -= iv.shift();
     window.__ms = ivs / iv.length;
-    if (++ready >= 4) window.__ready = true;
+    if (++ready >= 4 && sr) window.__ready = true; // the page is ready once the walker's room and ring 1 are drawable
     if (DEV) { dbg.frames++; dbg.cells = k; }
     requestAnimationFrame(frame);
   };

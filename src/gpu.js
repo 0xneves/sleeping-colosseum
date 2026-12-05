@@ -11,6 +11,7 @@ export async function initGPU(canvas) {
   const i = ad.info || {};
   window.__gpu = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join('/') + (ad.isFallbackAdapter ? ' (fallback)' : '');
   const device = await ad.requestDevice({ requiredFeatures: ['timestamp-query'].filter((f) => ad.features.has(f)) }), ts = device.features.has('timestamp-query'); // never count features: Chrome adds implicit ones
+  device.onuncapturederror = (e) => console.error('GPU error: ' + e.error.message); // validation / out-of-memory errors (bind group, WGSL, resources) reach the console, and so the harness
   device.lost.then((i) => say('GPU device lost: ' + (i.message || i.reason)));
   const ctx = canvas.getContext('webgpu');
   const format = gpu.getPreferredCanvasFormat();

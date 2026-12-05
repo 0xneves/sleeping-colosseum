@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromeTree, psRows, frontPid } from './procs.mjs';
 import { pngStats, isBlank } from './pngstats.mjs';
-import { POSES } from '../src/poses.js';
+import { VIEWS } from '../src/poses.js';
 
 const root = new URL('.', import.meta.url).pathname;
 const mark = `quiet${process.pid}x${Date.now().toString(36)}-`, label = 'quiet-test';
@@ -45,8 +45,8 @@ clearInterval(timer);
 for (const p of survivors) { try { process.kill(p, 'SIGKILL'); } catch {} } // only this test's marker
 
 const dir = resolve(root, '..', 'shots', label), shots = [];
-for (const { name } of POSES) {
-  const f = join(dir, `${name}.png`);
+for (const name of VIEWS) { // the default shots run = the four room views of seed 1
+  const f = join(dir, `seed1-${name}.png`);
   try { const s = pngStats(readFileSync(f)); shots.push({ name, ...s, blank: isBlank(s) || s.width !== 1600 || s.height !== 900 }); } catch (e) { shots.push({ name, err: e.message, blank: true }); }
 }
 const fails = [];

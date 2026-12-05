@@ -56,8 +56,8 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
 export const sgData = ({ origin, dims, vox, lift = 0 }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), lift]);
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (the WGSL `vq` shader mirrors NFF as 260u)
-// scale: canvas backing-store scale; steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.
-export const Q = { Low: { scale: 0.5, steps: 12, nmt: 1200, flora: 0.4 }, Medium: { scale: 0.75, steps: 16, nmt: 2400, flora: 0.7 }, High: { scale: 1, steps: 24, nmt: NMT, flora: 1 } };
+// scale: canvas backing-store scale; sm: moon shadow map size (one sliding window); steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.
+export const Q = { Low: { scale: 0.5, steps: 12, nmt: 1200, flora: 0.4, sm: 1024 }, Medium: { scale: 0.75, steps: 16, nmt: 2400, flora: 0.7, sm: 2048 }, High: { scale: 1, steps: 24, nmt: NMT, flora: 1, sm: 2048 } };
 // Boolean setting `n` ('1' / '0'); anything else, a missing key or blocked storage gives d.
 export function getFlag(n, d, s = ls()) { try { const v = s.getItem(PX + n); return v == '1' ? 1 : v == '0' ? 0 : d; } catch { return d; } }
 export function setFlag(n, v, s = ls()) { try { s.setItem(PX + n, +v); } catch {} }

@@ -18,7 +18,7 @@ const at = ({ D, n: [nx, ny, nz], o: [ox, oy, oz], V }, x, y, z) => {
   return E ? mmin(d, 0) - E : d;
 };
 export const sdf = (x, y, z) => {
-  let r, b = 1e9;
+  let r = -9, b = 1e9; // no grid at all (nothing built yet): solid
   for (const g of GR) if (x >= g.o[0] && y >= g.o[1] && z >= g.o[2] && x <= g.o[0] + (g.n[0] - 1) * g.V && y <= g.o[1] + (g.n[1] - 1) * g.V && z <= g.o[2] + (g.n[2] - 1) * g.V) { r = at(g, x, y, z); b = 0; break; } // the first grid that contains the point
   if (b) for (const g of GR) { const d = at(g, x, y, z); if (E < b && (b = E, r = d, !b)) break; }
   for (const [a, c, e, h, i, j] of PL) {

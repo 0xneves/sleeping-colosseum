@@ -18,7 +18,8 @@ export default async (t) => {
   await t('menu.tiers: three tiers, every knob strictly Low < Medium < High, High is the shipped look', () => {
     assert.deepEqual(TIERS, ['Low', 'Medium', 'High']);
     for (const k of ['scale', 'steps', 'nmt', 'flora']) assert.ok(Q.Low[k] < Q.Medium[k] && Q.Medium[k] < Q.High[k], k);
-    assert.deepEqual(Q.High, { scale: 1, steps: 24, nmt: 3600, flora: 1 });
+    assert.deepEqual(Q.High, { scale: 1, steps: 24, nmt: 3600, flora: 1, sm: 2048 }); // sm: moon shadow map size (S3c: one sliding 2048 map; Low 1024)
+    assert.ok(Q.Low.sm < Q.High.sm && Q.Low.sm == 1024);
   });
   await t('menu.tiers: flora factor 1 is the identical build, Low builds fewer plants within its caps', () => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
@@ -159,7 +160,7 @@ export default async (t) => {
     const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
     assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.join\(/);
-    assert.match(main, /place\(TITLE_POSE\)/, 'start camera = the title pose, fov applied through place()'); assert.match(main, /cam\.fov = o\.fov/);
+    assert.match(main, /place\(V\.spawn\)/, 'start camera = the spawn view of the generated maze, fov applied through place()'); assert.match(main, /cam\.fov = o\.fov/);
     assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');

@@ -96,13 +96,13 @@ const run = async (t) => {
       }
     });
   });
-  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes and lattice origin match light.js / quality.js, main.js does not import rooms.js', () => {
+  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes and lattice origin match light.js / quality.js, main.js streams them (imports roomSector)', () => {
     const src = readFileSync(new URL('../src/rooms.js', import.meta.url), 'utf8');
     assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js']);
     for (const w of ['Math.random', 'document', 'window', 'navigator', 'GPU']) assert.ok(!src.replace(/^\/\/.*$/gm, '').includes(w), w);
     assert.ok(Math.abs(MOON[0] / MOON[1] - MX) < 2e-3 && Math.abs(MOON[2] / MOON[1] - MZ) < 2e-3, `${MOON[0] / MOON[1]} ${MOON[2] / MOON[1]}`);
     assert.deepEqual(ORG, S1_ORIGIN); assert.equal(VOX, QVOX);
-    assert.ok(!/rooms\.js/.test(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')));
+    assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /roomSector.*from '\.\/rooms\.js'/); // S3c: the page streams these rooms now
   });
   await t(`rooms: descriptors (spawn pose stands facing its door, open lies on the moon ray above lit, unique sigil seeds, END ring of 8 on the floor, variety of ceilings and light shapes), ${N_CHEAP} seeds`, () => {
     const ce = {}, lk = {}, fl = {};

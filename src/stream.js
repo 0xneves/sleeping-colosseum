@@ -36,6 +36,20 @@ export const shadowBox = (m, ids) => {
   for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
   return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1], (z1 + 1) * CELL]];
 };
+// Sample range [[i0, j0, k0], [i1, j1, k1]] (half-open sample edges, mesh.js `core`) of room o inside its sector sec: its own cell box on the shared lattice, whole height. Neighbours get complementary ranges, so every edge is meshed once.
+export const coreOf = ({ dims, origin, vox }, o) => { const c = (x, a) => Math.min(dims[a], Math.max(0, Math.ceil((x - origin[a]) / vox - 1e-9))); return [[c(o.x * CELL, 0), 0, c(o.z * CELL, 2)], [c((o.x + o.w) * CELL, 0), dims[1], c((o.z + o.d) * CELL, 2)]]; };
+// Door plugs for every doorway of a drawable room (ids) whose neighbour is not drawable (built has it): `quads` = 8 floats each for the renderer (centre xyz, half width | tangent x, z, half height, 0): an unlit quad 0.2 m past the cell edge,
+// wider and taller than the opening so it overlaps the jambs; `boxes` = [cx, cy, cz, hx, hy, hz] solid boxes for sdf.js over the same doorway (0 .. 0.9 m past the edge: the room grids end 1 m past it).
+// info(id) = the rooms.js descriptor.
+export const plugsOf = (m, info, ids, built) => {
+  const quads = [], boxes = [];
+  for (const id of ids) for (const d of info(id).doors) if (!built.has(d.to)) {
+    const [x, fy, z] = d.p, s = m.rooms[id].doors.find((o) => o.to == d.to).side, ox = DX[s], oz = DZ[s], hw = d.w / 2 + 0.45, hh = d.h / 2 + 0.35;
+    quads.push(x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, hw, +!ox, +!oz, hh, 0);
+    boxes.push([x + ox * 0.45, fy + d.h / 2, z + oz * 0.45, ox ? 0.45 : hw, hh, oz ? 0.45 : hw]);
+  }
+  return { quads, boxes };
+};
 // Time-sliced job runner. job = {g: generator, wait, done, out, err}; the generator yields undefined (a slice boundary) or a Promise (wait for it, no CPU). pump runs it for about `ms`.
 export const job = (g) => ({ g, wait: 0, done: 0, out: 0, err: 0 });
 export function pump(j, ms, now = () => performance.now()) {
