@@ -94,9 +94,9 @@ export function testHall(seed = 1, e) { // e: also the entry corridor's records 
 }
 // Entry corridor E, sector 1 (west of the hall's doorway, x -55.3 .. -32.25): a landing chamber behind the doorway, then a tight corbel-vaulted passage with a dog-leg (west along z 0, north along x -45.1, west along z 4.5), the floor stepping down 0.2 m every three segments, roots through the roof, one collapse that opens the roof along the moon ray (a shaft of spheres up to the grid top). Own seeded stream; every segment, rib, root and slab draws its own sizes, offsets and presence. Records west of x -32.25 only (the hall list stays at 255).
 export function entry(seed) {
-  const r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], P = (...a) => (a[1] ? L : A).push(R(...a)), T = (a, p, q, y) => a ? [q, y, p] : [p, y, q]; // carves go first, all rock additions after them (a later segment's block must not fill an earlier leg's opening); T: (along, lateral, y) -> x y z
+  const F = -48.6, r = rng(seed * 31 + 7), U = (a, b) => a + (b - a) * r(), J = (n) => U(-n, n), L = [], A = [], Z = [], P = (...a) => (a[1] ? L : A).push(R(...a)), T = (a, p, q, y) => a ? [q, y, p] : [p, y, q]; // carves go first, all rock additions after them (a later segment's block must not fill an earlier leg's opening); T: (along, lateral, y) -> x y z
   const B = (op, a, p, q0, q1, y0, y1, h) => P(BOX, op, 0.05, 0, T(a, p, (q0 + q1) / 2, (y0 + y1) / 2), 0, T(a, h, (q1 - q0) / 2, (y1 - y0) / 2)); // box along leg axis a (0 x, 2 z): along centre p half h, lateral [q0, q1], y [y0, y1]
-  B(CARVE, 0, -35.075, -2.6, 2.6, 0, 6.9, 2.825); B(CARVE, 0, -35.075, -1.8, 1.8, 6.9, 7.6, 2.825); // landing chamber: its east wall (x -32.25) frames the doorway; the flat lintel face above it is z +-1.8, y 6.3 .. 7.6
+  B(CARVE, 0, -35.075, -2.6, 2.6, 0, 6.9, 2.825); B(CARVE, 0, -35.075, -1.9, 1.9, 6.9, 9.4, 2.825); // landing chamber: its east wall (x -32.25) frames the doorway; the flat lintel face above it is z +-1.9, y 6.3 .. 9.4 (a tall narrow well for the sigil)
   let i = 0;
   for (const [a, p0, p1, q] of [[0, -37.9, -44.1, 0], [2, -1.35, 5.85, -45.1], [0, -44.2, -55.3, 4.5]]) {
     const d = Math.sign(p1 - p0);
@@ -105,13 +105,15 @@ export function entry(seed) {
       let lo = q - wl, hi = q + wr;
       for (const [y0, y1, k] of [[f, wh, 0], [wh, wh + 0.55, 1], [wh + 0.55, y, 1]]) B(CARVE, a, c, lo += k * U(0.2, 0.42), hi -= k * U(0.2, 0.42), y0, y1, h); // corbel steps: each side its own width
       r() < 0.55 && B(ADD, a, u(0.3), q - wl - 0.3, q + wr + 0.3, f + U(2.5, 2.7), f + U(3, 3.15), U(0.13, 0.24)); // rib
-      for (let n = r() * 4 | 0; n--;) { const g = U(0.35, 0.95); P(CYL, ADD, 0.12, 1, T(a, u(0.6), q + J(0.6), y + 0.05 - g / 2), 0, [U(0.04, 0.11), 0, g / 2], 0.3); } // root strands hanging from the roof (lowest end 2.5 m up)
+      for (let n = 1 + r() * 3 | 0; n--;) { const g = U(0.5, 0.95); P(CYL, ADD, 0.12, 1, T(a, u(0.6), q + J(0.6), y + 0.05 - g / 2), 0, [U(0.05, 0.14), 0, g / 2], 0.3); } // root strands hanging from the roof (lowest end 2.3 m up)
       if (c > -52.2 && r() < 0.8) { const m = q + J(0.45); B(ADD, a, u(0.4), m - U(0.3, 0.55), m + U(0.3, 0.55), f - 0.1, f + U(-0.01, 0.1), U(0.35, 0.65)); } // floor slab: missing, sunk or raised (none on the spawn pad)
       p += d * l;
     }
   }
   L.push(...A);
-  for (let n = 0; n < 9; n++) { const h = 3.1 + 0.9 * n; P(ELL, CARVE, 1.2, 0, [-49.08 + 1.2517 * h + J(0.15), -0.8 + h, 4.1 + 0.266 * h + J(0.15)], 0, [U(1.1, 1.5) * 1.1, U(1.1, 1.4), U(1.1, 1.3)]); } // the collapse: the floor patch lands at (-49.08, -0.8, 4.1); this shaft of spheres climbs the moon ray (1.25 m east and 0.27 m north per metre up) from the vault at (-45.2, 4.9) to the grid top
+  const Q = []; // roots: added after the shaft is cut
+  for (let n = 0; n < 9; n++) { const h = 3.1 + 0.9 * n, c = [F + 1.2517 * h + J(0.15), -0.8 + h, 4.7 + 0.266 * h + J(0.15)]; P(ELL, CARVE, 1.2, 0, c, 0, [U(1.5, 1.9) * 1.1, U(1.5, 1.9), U(1.5, 1.8) - 0.09 * n]); n && n < 6 && Q.push(R(CYL, 0, 0.12, 2, [c[0] + J(0.4), c[1] + J(0.5), c[2]], 0, [U(0.05, 0.11), 0, 2.4], 0.3)); } // the collapse: the floor patch lands at (F, -0.8, 4.1); this shaft of fat spheres climbs the moon ray (1.25 m east and 0.27 m north per metre up) to the grid top; strands of root bridge it
+  L.push(...Q);
   for (const c of [[-40.6, 6.5, 6, 3.5, 3, 2.8], [-45.2, 2.5, 4.9, 3, 2.2, 2.6], [-45.3, -0.6, 4.9, 1.4, 0.6, 1.2]]) Z.push(R(ZONE, 0, 0, 0, c.slice(0, 3), 0, c.slice(3))); // weathering: shaft, hole rim, the fallen roof (the third is the decor cone centre)
   return { L, Z };
 }

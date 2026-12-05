@@ -187,8 +187,8 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     if (lit(...add(h[0], scale(h[1], 0.4)))[1] > (relax ? 0.45 : 0.28) && r() > 0.1) return 0;
     return mush(h, fg.length & 1 ? 0 : 1);
   };
-  PS.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
-  for (let i = 0; i < 4000 && fg.length < FUNGI.clusters * share; i++) fgTry(...sc(), 0);
+  K.h && PS.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
+  for (let i = 0; i < 4000 * !!K.h && fg.length < FUNGI.clusters * share; i++) fgTry(...sc(), 0);
   // firefly anchors (a 64-entry table the vertex shader reads): spaced ground-plant sites plus a ring at the pool edge
   const gp = [];
   for (let k = 0; k < 3; k++) out[k].forEach((o) => gp.push([o[0], o[2], o[1]]));

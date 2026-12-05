@@ -115,15 +115,17 @@ export default async (t) => {
       assert.ok(i === mx - 1 && Math.abs(SE.sec.origin[2] + k * VOX) < 2.2 && SE.sec.origin[1] + j * VOX < 6.4, 'open boundary sample ' + [i, j, k]);
     }
     assert.ok(top >= 8 && top < 200, 'shaft samples on the top plane ' + top);
-    // the moon reaches the floor patch: a ray from the patch toward the moon stays in air until it leaves the grid top
+    // the moon reaches the floor under the collapse: lit floor (0.25 m cells of the corridor, x -53..-46, z 3..6) is at least 3 m2, a ray toward the moon staying in air until the grid top
     const dens = gridDens(D, SE.sec.dims, SE.sec.origin, VOX);
     let ok = 0;
-    for (const [x, z] of [[-49.08, 4.1], [-48.4, 4.1], [-49.7, 4.1], [-49.08, 4.6], [-49.08, 3.6]]) {
+    for (let z = 3; z < 6; z += 0.25) for (let x = -53; x < -46; x += 0.25) {
+      let y = 1.2; while (y > -1.2 && dens(x, y, z) < 0) y -= 0.05;
+      if (y <= -1.2 || dens(x, y + 0.08, z) > 0) continue;
       let free = 1;
-      for (let s = 0.2; s < 18 && free; s += 0.1) { const y = -0.7 + MOON[1] * s; if (y > 9.4) break; if (dens(x + MOON[0] * s, y, z + MOON[2] * s) > 0) free = 0; }
+      for (let s = 0.1; s < 20 && free; s += 0.1) { const h = y + 0.1 + MOON[1] * s; if (h > 9.4) break; if (dens(x + MOON[0] * s, h, z + MOON[2] * s) > 0) free = 0; }
       ok += free;
     }
-    assert.ok(ok >= 3, 'moonlit floor points ' + ok + '/5');
+    assert.ok(ok * 0.0625 >= 3, 'moonlit floor area ' + ok * 0.0625 + ' m2');
   });
   await t('map: E spawn and both E poses stand in free space (0.5 m clear) and the spawn on a floor', () => {
     const d = (x, y, z) => evalDensityCPU(SE.pr.prims, SE.pr.count, x, y, z);
@@ -217,7 +219,7 @@ export default async (t) => {
     assert.deepEqual(Array.from(F.inst), Array.from(F2.inst));
     const c = F.draws.map((d) => d[2]);
     assert.ok(c.every((v, k) => v <= Math.round(CAP[k] * sh[1])), 'E caps ' + c);
-    assert.ok(c[0] >= 100 && c[4] >= 8 && c[1] >= 20, 'E plants ' + c);
+    assert.ok(c[0] >= 100 && c[4] == 0 && c[1] >= 20, 'E plants (no fungi: roots own the growth) ' + c);
     for (let i = 0; i < F.inst.length; i += 12) { const [x, y, z] = F.inst.subarray(i, i + 3); assert.ok(x < -32.4 && x > -56 && z > -3 && z < 7.5 && y > -1.2 && y < 4.5, `outside E ${x},${y},${z}`); }
     assert.equal(F.anch.length, 256);
   });

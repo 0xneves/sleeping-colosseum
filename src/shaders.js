@@ -211,7 +211,7 @@ for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
 // ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: a gapped ring arc, three strokes and two dots, mirrored on the vertical axis. sgl = distance to the nearest line in glyph units (9 = off the face).
-const SGP=array<vec4<f32>,2>(vec4(-32.25,6.95,0.,.5),vec4(-1.,0.,0.,7.));
+const SGP=array<vec4<f32>,2>(vec4(-32.25,7.7,0.,1.),vec4(-1.,0.,0.,7.));
 fn sgl(p:vec3<f32>,c:vec4<f32>,f:vec4<f32>)->f32{
 let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
 if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
@@ -261,10 +261,10 @@ var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
 else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
-let gs=1.-smoothstep(.035,.07,sgl(p,SGP[0],SGP[1]));
-n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.012);
+let gs=1.-smoothstep(.05,.1,sgl(p,SGP[0],SGP[1]));
+n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.03);
 let c=shade(p,n,d,fw,bd,one,seam,dm,1.,select(1.,.5,t==3u));
-return vec4(c.rgb+vec3(.1,.3,.36)*gs*(.08+.6*max(dot(n,u.moon.xyz),0.)),c.a);}
+return vec4(c.rgb+vec3(.1,.3,.36)*gs*(.45+.6*max(dot(n,u.moon.xyz),0.)),c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:vec3<f32>,n0:vec3<f32>,d:vec3<f32>,fw:f32,bd:vec4<f32>,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->vec4<f32>{
 var n=n0;let dist=length(d);
