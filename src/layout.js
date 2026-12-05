@@ -37,7 +37,7 @@ export function testHall(seed = 1) {
   P(CYL, CARVE, 0.05, 0, [-25.8, 4.2, 0], 1, [2.1, 0, 2.5]);
   P(BOX, CARVE, 0.05, 0, [25.2, 4.25, 0], 0, [1.9, 4.25, 4.6]); // apse recess (+x)
   P(CYL, CARVE, 0.05, 0, [25.2, 8.5, 0], 1, [4.6, 0, 1.9]);
-  P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [27.5, 6, 12.4]); // open sky above the roof slab
+  P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [28, 6, 13.2]); // open sky above the roof slab
   // additions: columns (plinth, step, torus, 4 drums, echinus, abacus), arches, frames, pilasters
   for (const s of S) for (const x of XS) {
     const z = s * CZ;
@@ -68,6 +68,8 @@ export function testHall(seed = 1) {
   B(1, 18, -4.5, 3, 5, 2.6);
   B(-2, 16, 5, 2.6, 4, 2.4);
   P(ELL, CARVE, 0.8, 0, [-11 + j(0.3), 14, 9.1 + j(0.3)], 0, [1.7, 6, 1.7]); // small aisle shaft
+  // collapse cracks cut along the moon ray (light travels toward -x,-z, 1.25 m west and .27 m north per metre of fall): a ragged chain over the +z aisle lands a silver patch at (-17.5, 6.4) for the column and arcade views; a short one over the nave lands on the doorway wall
+  for (const [x, y, z, r] of [[-4.5, 10.4, 9.2, 2.6], [-2.5, 12, 9.6, 2.8], [-.5, 13.6, 10, 2.5], [1.5, 15.2, 10.4, 2.4], [3.5, 16.8, 10.9, 2.2], [5.5, 18.4, 11.3, 2.2], [-6.35, 17.4, -0.55, 2.4], [-4.6, 18.8, -0.2, 2]]) P(ELL, CARVE, 1.2, 0, [x + j(0.3), y, z + j(0.3)], 0, [r, r * 1.1, r * 0.9]);
   // rubble where the roof landed (inside the moon pool) + a toppled column
   P(ELL, ADD, 0.8, 0, [rx, 0.2, rz], 0, [3.2, 1.7, 2.8]);
   P(ELL, ADD, 0.8, 0, [rx + 2.4, 0, rz - 1.4], 0, [2, 1.1, 1.7]);
@@ -78,6 +80,8 @@ export function testHall(seed = 1) {
   for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.88, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
   P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [13, 8.5, 9.5]);
   P(ZONE, 0, 0, 0, [-11, 14, 9.1], 0, [3, 6, 3]);
+  P(ZONE, 0, 0, 0, [-5.5, 18, -0.4], 0, [4, 3, 4]); // ragged rims on the two cracks
+  P(ZONE, 0, 0, 0, [0.5, 14, 10.3], 0, [6, 5, 3.5]);
   P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
   return { prims: new Float32Array(L.flat()), count: L.length };
 }

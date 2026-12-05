@@ -8,7 +8,7 @@ import { POOL } from './light.js';
 
 export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
 export const CAP = [2600, 750, 260, 110, 420]; // grass, fern, flower, vine, fungi
-export const FUNGI = { clusters: 34, glow: 0.4 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
+export const FUNGI = { clusters: 34, glow: 0.27 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
 // [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
 const M = Math, C = M.cos, S = M.sin;
 const ON = S1_DIMS.map((d) => M.round(d * VOX / OPEN_STEP));
@@ -98,9 +98,9 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
   const pose = (x, z, d) => POSES.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
   const put = (k, x, z, s, tint) => {
     if (out[k].length >= CAP[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
-    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0;
-    const g = floorY(dens, x, z);
-    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && lit(x, g + 0.35, z)[1] < LIT)) return 0;
+    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 3.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
+    const g = floorY(dens, x, z), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
+    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
     out[k].push([x, g, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };

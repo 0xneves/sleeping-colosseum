@@ -6,7 +6,7 @@ import { MOON, POOL, lightMatrix } from './light.js';
 import { S1_DIMS, VOX, OPEN_STEP, NFF, NMT } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
-const MC = [.98, .95, .91]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
+const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.11, 0.19, 0.29, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.4; // fake bounce strength off the moon pool
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
@@ -34,7 +34,6 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const ps = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } });
   const psi = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
   const pfl = device.createRenderPipeline({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
-  const psl = device.createRenderPipeline({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vf' } });
   const add = { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } }; // additive RGB, alpha (view distance) untouched
   const psp = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'none' }, multisample: { count: 4 }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: add }] } }); // fireflies + dust motes
   const dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
@@ -59,7 +58,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo);
   const fbg = (pl, ub, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 6, resource: { buffer: fib } }, { binding: 7, resource: { buffer: fgb } }, ...e] });
   const bgl = fbg(pfl, ub, ...ce.filter((c) => [8, 9, 11, 12].includes(c.binding)));
-  const bgq = device.createBindGroup({ layout: psp.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 8, resource: smv }, { binding: 9, resource: cmp }, { binding: 13, resource: { buffer: sb(fl.anch) } }] });
+  const bgq = device.createBindGroup({ layout: psp.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 8, resource: smv }, { binding: 9, resource: cmp }, ...ce.filter((c) => [10, 11].includes(c.binding)), { binding: 13, resource: { buffer: sb(fl.anch) } }] });
   const bgk = device.createBindGroup({ layout: pk.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });
   const U = new Float32Array(64), lm = lightMatrix();
   U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
@@ -75,8 +74,6 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     pass.draw(mesh.idx.length);
     pass.setPipeline(psi); pass.setBindGroup(0, device.createBindGroup({ layout: psi.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub2 } }, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] }));
     dr(pass, dec.draws);
-    pass.setPipeline(psl); pass.setBindGroup(0, fbg(psl, ub2));
-    dr(pass, fl.draws.slice(0, 3)); // ground plants cast (vines and fungi are left out)
     pass.end();
     device.queue.submit([enc.finish()]);
   }

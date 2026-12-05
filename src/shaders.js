@@ -117,7 +117,12 @@ textureStore(o,id,c);}
 const UD = `
 struct U{vp:mat4x4<f32>,cam:vec4<f32>,moon:vec4<f32>,mc:vec4<f32>,amb:vec4<f32>,fog:vec4<f32>,lm:mat4x4<f32>,F:vec4<f32>,R:vec4<f32>,Q:vec4<f32>}
 `;
-export const SOLID_WGSL = SDF + UD + `
+// Height fog optical depth along a view ray (shared by the post pass and the firefly vertex shader).
+const FG = `
+const FA=.03;const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
+fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
+`;
+export const SOLID_WGSL = SDF + UD + FG + `
 // cam.w = first ZONE record, moon = (dir, prim count), mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(8) var SM:texture_depth_2d;
@@ -159,7 +164,7 @@ return vec2((sqrt(d2)-sqrt(d1))*.5,id);}
 // Detail volume tap at scale s; the LOD comes from the world-position footprint (geometric mean of both screen axes: no grazing smear, continuous across prim seams).
 var<private> G:f32;
 const PUD=.64; // puddle threshold on the floor noise (lower = more water)
-const GLOWK=5.; // fungi light on stone and plants
+const GLOWK=3.3; // fungi light on stone and plants
 const WREF=1.; // water reflectivity
 fn tx(p:vec3<f32>,s:f32)->vec4<f32>{return textureSampleLevel(T,S,p*s,clamp(G+log2(s),0.,6.));}
 // Dampness 0..1: strongest in the weathering ZONE records (breach, shaft).
@@ -176,7 +181,7 @@ return smoothstep(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:f32,j:f32)->vec2<f32>{
 let fl=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
-let th=PUD-.2*d-.1*j;
+let th=PUD-.2*d-.1*j+.3*(1.-smoothstep(5.,13.,length(p.xz-u.fog.xz)));
 return vec2(smoothstep(th,th+.1,nz),smoothstep(th-.16,th,nz))*fl;}
 fn bump(n:vec3<f32>,p:vec3<f32>,g:vec2<f32>)->vec3<f32>{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
@@ -193,7 +198,7 @@ return s/6.;}
 // Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
 fn dd(q:vec3<f32>)->f32{return textureSampleLevel(DT,SC,(q-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.)+.5/vec3(232.,96.,112.),0.).r;}
 var<private> GL:vec4<f32>; // the last occ() texel: zenith, moon, teal glow, violet glow
-fn glc(g:vec4<f32>)->vec3<f32>{return vec3(.15,1.,.8)*g.b+vec3(.65,.2,1.)*g.a;} // fungi light colour (x GLOWK where used)
+fn glc(g:vec4<f32>)->vec3<f32>{return vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a;} // fungi light colour (x GLOWK where used)
 // x = contact occlusion (field marched along the normal), y = sky openness, z = the moon cone alone (also gates shadow-map leaks at thin corners). The two cones are baked at load (light.js bakeOpen, rg8 3D, quality.js OPEN_STEP), one trilinear tap just off the surface.
 fn occ(p:vec3<f32>,n:vec3<f32>)->vec3<f32>{
 var a=0.;var h=.18;
@@ -316,7 +321,7 @@ let fr=(.03+.97*pow(1.-clamp(dot(nw,-r0),0.,1.),5.))*WREF;
 let vis=max(smoothstep(.05,.55,GL.x),GL.y*smoothstep(.7,.96,dot(rf,u.moon.xyz)))*smoothstep(-.05,.35,rf.y);
 let rs=sky(rf,u.F.w)*vis+u.amb.rgb*1.2*(.4+.6*oc.y)*(1.-vis);
 let gl=pow(max(dot(rf,u.moon.xyz),0.),500.)*60.*sh*smoothstep(0.,.2,rf.y);
-col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.35+u.mc.rgb*gl,wa);}
+col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*(.35+.5*sh)+u.mc.rgb*gl,wa);}
 return vec4(col,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
 @group(0)@binding(6) var<storage,read> IN:array<vec4<f32>>;
@@ -341,18 +346,18 @@ return F(u.vp*vec4(p,1.),p,qr(q,h.xyz),vec2(g.w,h.w),vec2(a.w,s.z));}
 @fragment fn ff(i:F)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let dl=length(d);let e=d/dl;var n=normalize(i.n);n=n*select(-1.,1.,dot(n,-e)>=0.);
 let kd=floor(i.m.y);let tn=fract(i.m.y)*1.001;let hh=i.m.x;let h=i.c.x;let mt=i.c.y;let L=u.moon.xyz;
-var al=mix(mix(vec3(.02,.07,.032),vec3(.1,.16,.04),fract(hh*3.7+tn*.5)*.7+h*.4),vec3(.06,.1,.085),step(.78,fract(hh*5.1))*.8);
+var al=mix(vec3(.016,.05,.026),vec3(.07,.09,.026),fract(tn*3.1+hh*.5)*(.4+.5*h));al=mix(al,vec3(.045,.064,.05),step(.68,fract(hh*5.1))*.8);al=mix(al,vec3(.12,.078,.03),step(.93,fract(hh*9.7+tn)));
 var ao=mix(.3,1.,smoothstep(0.,.55,h));
-if(mt>.5){al=mix(mix(vec3(.8,.78,.72),vec3(.46,.33,.8),smoothstep(.3,.36,tn)),vec3(.9,.66,.15),smoothstep(.64,.7,tn));ao=1.;}
-if(mt>1.8){al=vec3(.9,.5,.05);}
+if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),smoothstep(.3,.36,tn)),vec3(.36,.26,.07),smoothstep(.64,.7,tn));ao=1.;}
+if(mt>1.8){al=vec3(.5,.26,.04);}
 let og=textureSampleLevel(OP,SC,(p+vec3(0.,select(.3,0.,kd>2.),0.)-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.);let o=og.rg;
 if kd>3.5{ // glowing fungi: emissive HDR, gills brightest, slow per-cluster pulse
-let cc=select(vec3(.15,1.,.8),vec3(.65,.2,1.),tn>.5);let em=select(select(.35,1.4+1.4*h,mt>.5),3.6,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
-return vec4(cc*em*(1.+.5*fract(hh*7.))+vec3(.3)*em*h*h,dl);}
+let cc=select(vec3(.2,.7,.62),vec3(.55,.18,.9),tn>.5);let em=select(select(.14,.6+.6*h,mt>.5),1.5,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
+return vec4(cc*em*(1.+.4*fract(hh*7.)),dl);}
 let sh=msh(p+n*.06)*smoothstep(.1,.4,o.y);
 let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
 let key=u.mc.rgb*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
-let amb=u.amb.rgb*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*2.2;
+let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*1.8;
 let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
 return vec4(key+amb+u.mc.rgb*sp+al*glc(og)*GLOWK,dl);}
 // ---- additive sprites (fireflies, then dust motes): one quad per instance, positions from instance id + time. AN = 64 firefly anchors (vec4) from flora.js. Alpha is left alone by the blend state.
@@ -360,7 +365,7 @@ return vec4(key+amb+u.mc.rgb*sp+al*glc(og)*GLOWK,dl);}
 struct Q{@builtin(position) p:vec4<f32>,@location(0) c:vec2<f32>,@location(1) @interpolate(flat) k:vec3<f32>}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
 const FFB=7.; // firefly brightness (HDR)
-const MTB=3.2; // dust mote brightness (HDR)
+const MTB=2.; // dust mote brightness (HDR)
 @vertex fn vq(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->Q{
 let t=u.amb.w;let ph=vec3(h1(j,1u),h1(j,2u),h1(j,3u))*6.283;let hh=h1(j,4u);var w=vec3(0.);var r0=.03;var b=0.;var cl=vec3(1.,.62,.2);
 if j<260u{
@@ -368,13 +373,15 @@ let a=AN[j%64u].xyz;let s1=.5+.5*sin(t*.13+ph.x);let s2=.5+.5*sin(t*.41+ph.y);
 w=a+vec3(1.3*sin(t*.21+ph.x)+.5*sin(t*.57+ph.y),.3+(1.1*s1+.35*s2)*(1.+1.2*hh*hh),1.3*sin(t*.17+ph.z)+.5*cos(t*.49+ph.x));
 b=FFB*smoothstep(.3,.9,.5+.5*sin(t*(.45+.5*hh)+ph.z*5.));}
 else{
-r0=.004+.007*h1(j,5u);cl=vec3(.75,.88,1.);
+r0=.0028+.005*h1(j,5u);cl=vec3(.75,.88,1.);
 w=vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+vec3(.5*sin(t*.07+ph.x)+.15*sin(t*.19+ph.y),.4*sin(t*.05+ph.y),.5*cos(t*.06+ph.z));
 PX=vec2(f32(j&255u),f32(j>>8u));
-if w.y>.2&&w.y<17.&&abs(w.x)<23.{b=MTB*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
-let dd=length(w-u.cam.xyz);
-if j<260u{r0=.03*(1.+1.5*smoothstep(5.,.8,dd));}else{b=b*smoothstep(.25,1.6,dd);}
-let r=max(r0,u.F.w*dd*1.4);b=b*min(1.,r0*r0/(r*r));
+if w.y>.2&&w.y<17.&&abs(w.x)<23.{b=MTB*msh(w)*smoothstep(1.,2.8,-dd(w))*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
+let ds=length(w-u.cam.xyz);let pw=u.F.w*ds;
+if j<260u{ // fog by the firefly's own distance: undo the post fog of whatever lies behind it (sphere-traced along the view ray)
+let ev=(w-u.cam.xyz)/ds;var tb=0.;for(var i=0;i<12;i=i+1){tb=tb+max(-dd(w+ev*tb)*.9,.4);}
+b=b*min(exp(ftau(u.cam.y,ev.y,ds+tb)-ftau(u.cam.y,ev.y,ds)),6.);}else{b=b*smoothstep(.25,1.6,ds)*(1.-smoothstep(16.,40.,ds));}
+let r=clamp(r0,pw*1.4,pw*4.5);b=b*min(1.,r0*r0/(r*r));
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
 let wp=w+(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y)*r;
 var o=Q(u.vp*vec4(wp,1.),c,cl*b);if b<.01{o.p=vec4(2.,2.,2.,1.);}return o;}
@@ -395,7 +402,7 @@ c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.
 return c;}
 @fragment fn fk(i:K)->@location(0) vec4<f32>{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w),120.);}
 `;
-export const POST_WGSL = UD + `
+export const POST_WGSL = UD + FG + `
 @group(0)@binding(0) var H:texture_2d<f32>;
 @group(0)@binding(1) var<uniform> u:U;
 @group(0)@binding(2) var T:texture_3d<f32>;
@@ -407,9 +414,8 @@ export const POST_WGSL = UD + `
 @group(0)@binding(14) var OP:texture_3d<f32>;
 const EXPOSURE=1.95; // linear HDR gain before the filmic curve
 const STEPS=24; // moon-shaft march steps (half resolution)
-const SIG=.013; // shaft scattering per metre
-const FA=.034;const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
-const FOG=.06; // fungi light scattered in the fog
+const SIG=.016; // shaft scattering per metre
+const FOG=.04; // fungi light scattered in the fog
 const BLOOM=.05; // bloom strength
 fn rd(x:f32,y:f32)->vec3<f32>{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
 @vertex fn pv(@builtin(vertex_index) k:u32)->@builtin(position) vec4<f32>{return vec4(f32((k<<1u)&2u)*2.-1.,f32(k&2u)*2.-1.,0.,1.);}
@@ -418,15 +424,15 @@ fn rd(x:f32,y:f32)->vec3<f32>{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
 let q=vec2<i32>(p.xy);let fs=vec2<f32>(textureDimensions(H));let dm=vec2<i32>(fs)-1;var d=120.;
 for(var i=0;i<4;i=i+1){d=min(d,textureLoad(H,min(q*2+vec2(i&1,i>>1),dm),0).a);}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
-if e.y>.01{tm=min(tm,(11.4-O.y)/e.y);}
+if e.y>.01{tm=min(tm,(14.5-O.y)/e.y);}
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.12-.03*t)*step(abs(w.x),23.3)*dt;
-let g=textureSampleLevel(OP,S,clamp((w-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.15,1.,.8)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
-let ph=.3+.6*pow(max(dot(e,u.moon.xyz),0.),10.);
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(abs(w.x),23.3)*dt;
+let g=textureSampleLevel(OP,S,clamp((w-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
+let ph=.42+.5*pow(max(dot(e,u.moon.xyz),0.),8.);
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*SIG*ph+gf*FOG,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
 fn tp(uv:vec2<f32>,o:f32)->vec3<f32>{let r=o/vec2<f32>(textureDimensions(H));
@@ -443,7 +449,7 @@ return s/ws;}
 fn hook(c:vec3<f32>,h:vec4<f32>,px:vec2<i32>)->vec3<f32>{
 let fs=vec2<f32>(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=h.a;
 if h.a>100.{t=70.;if e.y>.01{t=min(t,(11.4-y0)/e.y);}}
-let k=FB*e.y*t;let tau=FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);let tr=exp(-tau);
+let tr=exp(-ftau(y0,e.y,t));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.);let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.5);
 let sh=shf(px,h.a);return c*tr+fc*(1.-tr)+sh/(1.+.6*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(vec2<f32>(px)+.5)/fs,0.).rgb*BLOOM;}
 @fragment fn pf(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
