@@ -92,18 +92,19 @@ export default async (t) => {
   await t('menu.motion: every animation is scoped to the start screen, the only transition to .a1 (fade-out into play), backdrop-filter to the pause state; reduced motion switches all of it off', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
-    assert.deepEqual(anim, ['body:has(.a0) canvas'], 'only the start-state fade-in animates (pulse, drift and sigil are cut for the byte budget)');
+    assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
+    assert.match(rules.find((r) => r[1].trim() == '.a0 .g')[2], /animation:b 2s infinite alternate/); assert.match(css, /@keyframes b\{to\{opacity:\.7\}\}/, 'the pulse never dims below .7');
     assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['#o.a2']);
     assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}\.a1\{transition:none\}\}/);
     const tr = rules.filter((r) => /transition:(?!none)/.test(r[2])).map((r) => r[1].trim());
     assert.deepEqual(tr, ['.a1'], 'only the playing state fades');
-    assert.ok(!/animation:[^;}]*(infinite)[^;}]*alternate/.test(css), 'no endless drift left running');
+    assert.equal([...css.matchAll(/infinite/g)].length, 1, 'the prompt pulse is the only endless animation'); assert.ok(!/animation[^;}]*(\.a[12]|#o\.a2)/.test(css) && !/\.p\{[^}]*(animation|transition)/.test(css), 'nothing animates in the playing / paused state');
   });
   await t('menu.pause: the paused state appears instantly (no transition, no animation on it or on #o) while the playing state fades out', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     for (const r of rules) if (/\ba2\b|^#o$/.test(r[1].trim())) assert.ok(!/transition|animation/.test(r[2]), 'paused / base state: ' + r[1]);
     assert.match(rules.find((r) => r[1].trim() == '.a1')[2], /transition:\.8s;opacity:0;visibility:hidden/);
-    assert.match(rules.find((r) => r[1].trim() == '#o.a2')[2], /background:#000a;backdrop-filter:blur\(6px\)/);
+    assert.match(rules.find((r) => r[1].trim() == '#o.a2')[2], /background:#0006;backdrop-filter:blur\(2px\)/);
     assert.match(readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), /o\.className = 'a' \+ s/, 'state class set synchronously, no timer');
   });
   await t('menu.keys: pause controls tab in DOM order (Resume, then each segment row by row), no tabindex, Resume gets focus on open', () => {
@@ -119,6 +120,15 @@ export default async (t) => {
     assert.match(panel, /<button class=r>Resume/);
     assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
     assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
+  });
+  await t('menu.panel: pause panel is two columns (settings, then controls legend) under a full-width Resume, controls in the required DOM order', () => {
+    let html = ''; globalThis.document = { title: '' };
+    initUI({ set innerHTML(h) { html = h; }, querySelector: () => ({}), querySelectorAll: () => [] }, () => {}, [['View bob', ['Off', 'On'], 1, () => {}], ['Quality', TIERS, 2, () => {}]], ['WASD:Move', 'Esc:Pause']);
+    delete globalThis.document;
+    const p = html.slice(html.indexOf('<div class=p>')), cols = p.split('<div><h3>').slice(1);
+    assert.equal(cols.length, 2, 'two column blocks'); assert.match(p, /^<div class=p><button class=r>Resume<\/button><div><h3>Settings/); assert.match(cols[1], /^Controls<\/h3><div class=w><kbd>WASD<\/kbd><span>Move<\/span>/);
+    assert.ok(cols[0].indexOf('<button aria-pressed') > 0 && !/<button/.test(cols[1]), 'every settings button sits in column one, the legend has none');
+    assert.deepEqual([...p.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ['Resume', 'Off', 'On', 'Low', 'Medium', 'High']);
   });
   await t('menu.arrows: in the pause menu arrows walk the controls in DOM order and wrap both ways, preventDefault, no effect in states 0 and 1', () => {
     let cur;
@@ -145,21 +155,23 @@ export default async (t) => {
     }
     assert.match(readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), /o\.onclick = \(\) => cur \|\| lock\(\)/, 'the model mirrors the real handler');
   });
-  await t('menu.structure: data-driven rows and legend, native buttons, no tooltips or copy handlers, start camera is the nave pose', () => {
+  await t('menu.structure: data-driven rows and legend, native buttons, no tooltips or copy handlers, start camera is the title pose', () => {
     const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
     assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.join\(/);
-    assert.match(main, /getPose\('nave'\)/);
+    assert.match(main, /place\(TITLE_POSE\)/, 'start camera = the title pose, fov applied through place()'); assert.match(main, /cam\.fov = o\.fov/);
     assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
     assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
-    assert.match(tpl, /\.p\{[^}]*max-height:90vh;overflow:auto/, 'panel scrolls on short viewports');
-    assert.match(tpl, /\.p\{[^}]*width:min\(25em,92vw\)/, 'panel takes most of a narrow viewport and no more than its content fills');
-    assert.match(tpl, /\.q\{[^}]*font-size:\.75rem/, 'segments fit three across 360 px'); assert.match(tpl, /\.w\{[^}]*gap:\.8rem/); assert.match(tpl, /kbd\{[^}]*font-size:\.8rem/);
-    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 55%,#0007\),linear-gradient\(#0000 45%,#000d 85%\)/, 'start vignette and lower third'); assert.match(tpl, /\.g\{margin-top:2em/);
-    assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 20px #000/, 'start text keeps contrast on the bright shaft');
+    assert.match(tpl, /\.p\{[^}]*max-height:85vh;overflow:auto/, 'panel scrolls on short viewports');
+    assert.match(tpl, /\.p\{[^}]*width:min\(29em,86vw\)/, 'about 30em with its padding, never wider than the viewport minus a margin'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
+    assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.8em/);
+    const kbd = tpl.match(/kbd\{([^}]*)\}/)[1]; assert.match(kbd, /border-radius/); assert.ok(!/monospace|border:1px solid(?! #abd)/.test(kbd), 'soft key caps: rounded, palette fill, UI font');
+    assert.match(tpl, /button:hover\{/, 'hover state'); assert.match(tpl, /#o\{[^}]*radial-gradient\(#0000 60%,#0006\),linear-gradient\(#0000 55%,#0007\)/, 'start vignette and a light lower scrim (no near-black band)'); assert.match(tpl, /\.g\{font-size:clamp\(16px,1\.5vw,24px\)/); assert.match(tpl, /small\{[^}]*font-size:clamp\(14px,1\.5vw,18px\)/, 'scale: title 64 > prompt 24 > subtitle 18 at desktop');
+    assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 12px #000/, 'start text keeps contrast on the bright floor');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
+    assert.match(readFileSync(new URL('../src/poses.js', import.meta.url), 'utf8'), /TITLE_POSE = \{[^}]*fov: 0\.75/); assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);

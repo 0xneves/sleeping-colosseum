@@ -3,7 +3,7 @@ import { getTier, setTier, getFlag, setFlag, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, 
 import { testHall } from './layout.js';
 import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
-import { getPose, POSES } from './poses.js';
+import { getPose, POSES, TITLE_POSE } from './poses.js';
 import { makeDecor, gridDens } from './decor.js';
 import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
@@ -64,11 +64,11 @@ async function main() {
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
-  const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; look(o.yaw, o.pitch); };
+  const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; cam.yaw = o.yaw; cam.pitch = o.pitch; look(o.yaw, o.pitch); };
   if (dbgc) {
     place(getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  } else { const v = getPose('nave'); cam.p = [...v.position]; cam.yaw = v.yaw; cam.pitch = v.pitch; look(spawn[3], 0); } // start screen: the nave vista (CSS sways the canvas); the first walking frame takes the camera over
+  } else { place(TITLE_POSE); look(spawn[3], 0); } // start screen: the title pose, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
   // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
@@ -85,7 +85,7 @@ async function main() {
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
     if (e > 'u') keys = {}; // 'unlock'
-    if (n != st) { st = n; ui(n); if ((paused = +(n != 1))) document.exitPointerLock(); }
+    if (n != st) { st = n; ui(n); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {

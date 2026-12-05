@@ -14,7 +14,7 @@ export function menuKey(o, s, e, lock, go) {
 export function initUI(o, lock, rows, keys) {
   document.title = TITLE;
   let cur;
-  o.innerHTML = `<a><hr><h1>${TITLE}<small>Ancient moonlit ruin</small></h1><button class=g>Click to enter</button></a><div class=p><button class=r>Resume</button><h3>Settings</h3><div class=w>${rows.map(([t, bs, a]) => `<span>${t}</span><div class=q>${bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join('')}</div>`).join('')}</div><p>Changing quality reloads.</p><h3>Controls</h3><div class=w>${keys.join('\n').replace(/(.*):(.*)/g, '<kbd>$1</kbd><span>$2</span>')}</div></div>`;
+  o.innerHTML = `<a><hr><h1>${TITLE}<small>Ancient moonlit ruin</small></h1><button class=g>Click to enter</button></a><div class=p><button class=r>Resume</button><div><h3>Settings</h3><div class=s>${rows.map(([t, bs, a]) => `<span>${t}</span><div class=q>${bs.map((x, i) => `<button aria-pressed=${i == a}>${x}</button>`).join('')}</div>`).join('')}</div><p>Changing quality reloads.</p></div><div><h3>Controls</h3><div class=w>${keys.join('\n').replace(/(.*):(.*)/g, '<kbd>$1</kbd><span>$2</span>')}</div></div></div>`;
   const re = o.querySelector('.r');
   re.onclick = lock;
   o.onclick = () => cur || lock();
