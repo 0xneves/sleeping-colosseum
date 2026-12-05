@@ -5,7 +5,7 @@
 // Triangles wind counter-clockwise seen from the air side.
 // core = [[i0,j0,k0],[i1,j1,k1]]: only the sample EDGES whose origin sample lies in the half-open range are meshed (default: the whole grid), and only the cells those edges touch get a vertex. Two sectors that overlap on the lattice give complementary ranges, so every edge is meshed once and the overlap is not drawn twice.
 import { mceil, mfloor, mhypot, mmax, mmin, mround, F32 } from './quality.js';
-export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c1] = [[0, 0, 0], [nx, ny, nz]]) {
+export function* surfaceNetsG(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c1] = [[0, 0, 0], [nx, ny, nz]]) {
   const cx = nx - 1, cy = ny - 1, cz = nz - 1, ci = new Int32Array(cx * cy * cz).fill(-1);
   const pos = [], nor = [], v = new F32(8);
   const E = [];
@@ -13,7 +13,7 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c
   const at = (i, j, k) => D[mmin(mmax(i, 0), nx - 1) + nx * (mmin(mmax(j, 0), ny - 1) + ny * mmin(mmax(k, 0), nz - 1))];
   const grad = (i, j, k) => [at(i + 1, j, k) - at(i - 1, j, k), at(i, j + 1, k) - at(i, j - 1, k), at(i, j, k + 1) - at(i, j, k - 1)];
   const rg = (a, n) => [mmax(c0[a] - 1, 0), mmin(c1[a], n)], [i0, i1] = rg(0, cx), [j0, j1] = rg(1, cy), [k0, k1] = rg(2, cz);
-  for (let k = k0; k < k1; k++) for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+  for (let k = k0; k < k1; k++, yield) for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
     let m = 0;
     for (let b = 0; b < 8; b++) { v[b] = D[i + (b & 1) + nx * (j + ((b >> 1) & 1) + ny * (k + (b >> 2)))]; if (v[b] < 0) m |= 1 << b; }
     if (!m || m === 255) continue;
@@ -35,7 +35,7 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c
     nor.push(-gx / l, -gy / l, -gz / l); // toward air
   }
   const tri = [], cs = [1, cx, cx * cy], N = [nx, ny, nz], st = [1, nx, nx * ny];
-  for (let k = mmax(1, c0[2]); k < mmin(nz - 1, c1[2]); k++) for (let j = mmax(1, c0[1]); j < mmin(ny - 1, c1[1]); j++) for (let i = mmax(0, c0[0]); i < mmin(nx - 1, c1[0]); i++) {
+  for (let k = mmax(1, c0[2]); k < mmin(nz - 1, c1[2]); k++, yield) for (let j = mmax(1, c0[1]); j < mmin(ny - 1, c1[1]); j++) for (let i = mmax(0, c0[0]); i < mmin(nx - 1, c1[0]); i++) {
     const p = [i, j, k], s0 = D[i + nx * (j + ny * k)];
     for (let a = 0; a < 3; a++) {
       const u = (a + 1) % 3, w = (a + 2) % 3;
@@ -72,3 +72,5 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c
   for (let c = 0; c < gw * gd; c++) if (cnt[c + 1] > cnt[c]) cells.push({ first: cnt[c] * 3, count: (cnt[c + 1] - cnt[c]) * 3, min: bb[c].slice(0, 3).map((x) => x - vox), max: bb[c].slice(3).map((x) => x + vox) }); // padded: GPU projection moves vertices <= 0.3 m
   return { vbuf, vcount: nv, idx, cells };
 }
+// Same result in one go (a generator that yields once per z slab: the streamer pumps it a few ms per frame).
+export const surfaceNets = (...a) => { const g = surfaceNetsG(...a); let r; while (!(r = g.next()).done); return r.value; };

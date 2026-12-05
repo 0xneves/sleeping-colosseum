@@ -191,3 +191,43 @@ export async function projectMesh(device, { proj: pipe }, P, count, vbuf, nv) {
   ub.destroy(); pb.destroy();
   return vb;
 }
+// Streaming twins of computeField / projectMesh: generators for tools/ and the streamer (src/stream.js `pump`). Each submits ONE slice of GPU work per step (so a frame never waits on a whole room), then yields; the last yield is a Promise
+// (readback / queue drain). fieldG returns the density grid (Float32Array); projG returns the GPU vertex buffer. A z slab of 24 samples writes its own sub-range of the buffer (offsets stay 256-aligned while nx * ny is a multiple of 8).
+export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
+  const [nx, ny, nz] = dims, bytes = nx * ny * nz * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
+  const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST), tmp = [pb, db, rb];
+  for (let z = 0; z < nz; z += 24) {
+    const n = Math.min(24, nz - z), ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
+    new Uint32Array(ud, 0, 4).set([nx, ny, n, count]);
+    new Float32Array(ud, 16, 4).set([origin[0], origin[1], origin[2] + z * vox, vox]);
+    device.queue.writeBuffer(ub, 0, ud); tmp.push(ub);
+    const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: { buffer: db, offset: z * nx * ny * 4, size: n * nx * ny * 4 } }] });
+    const e = device.createCommandEncoder(), p = e.beginComputePass();
+    p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(n / 4)); p.end();
+    device.queue.submit([e.finish()]);
+    yield;
+  }
+  const e = device.createCommandEncoder();
+  e.copyBufferToBuffer(db, 0, rb, 0, bytes);
+  device.queue.submit([e.finish()]);
+  yield rb.mapAsync(GPUMapMode.READ);
+  const out = new Float32Array(rb.getMappedRange().slice(0));
+  rb.unmap(); tmp.forEach((b) => b.destroy());
+  return out;
+}
+export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
+  const mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, tmp = [], CH = 32768; // 32768 vertices x 16 B = a 256-aligned offset step
+  const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), vb = mk(vbuf.byteLength, U.VERTEX | U.STORAGE | U.COPY_DST | U.COPY_SRC, vbuf);
+  for (let v = 0; v < nv; v += CH) {
+    const n = Math.min(CH, nv - v), ub = mk(32, U.UNIFORM | U.COPY_DST, new Uint32Array([n, 0, 0, count, 0, 0, 0, 0]));
+    tmp.push(ub);
+    const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 3, resource: { buffer: vb, offset: v * 16, size: n * 16 } }] });
+    const e = device.createCommandEncoder(), p = e.beginComputePass();
+    p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.end();
+    device.queue.submit([e.finish()]);
+    yield;
+  }
+  yield device.queue.onSubmittedWorkDone();
+  tmp.forEach((b) => b.destroy()); pb.destroy();
+  return vb;
+}
