@@ -35,7 +35,7 @@ if (pad) html += '<!--' + 'x'.repeat(pad) + '-->';
 const size = Buffer.byteLength(html);
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, html);
-console.log(`total ${out}: ${size} bytes (limit ${LIMIT}, ${dev ? 'dev' : 'release'})`);
-if (size > LIMIT) { console.error(`SIZE GATE FAILED: ${size} > ${LIMIT}`); process.exit(1); }
+console.log(`total ${out}: ${size} bytes (${dev ? `dev, not gated; release limit ${LIMIT}` : `limit ${LIMIT}, release`})`);
+if (!dev && size > LIMIT) { console.error(`SIZE GATE FAILED: ${size} > ${LIMIT}`); process.exit(1); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run();

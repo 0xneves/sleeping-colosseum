@@ -29,6 +29,13 @@ await t('size gate fails when padded over budget', () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /SIZE GATE FAILED/);
 });
+await t('dev build over 97000 B exits 0 and reports its size', () => {
+  const r = build('--dev', '--pad', '100000');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /SIZE GATE FAILED/);
+  const m = r.stdout.match(/total \S+: (\d+) bytes/);
+  assert.ok(m && +m[1] > 97000, r.stdout);
+});
 await t('normal build passes the gate', () => {
   const r = build();
   assert.equal(r.status, 0, r.stderr);
