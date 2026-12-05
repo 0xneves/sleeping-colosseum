@@ -13,4 +13,6 @@ Debug camera (S1): click the canvas for pointer lock (or drag), WASD move, Q/E d
 
 Dev build only: `#dbg` / `document.title` / `window.__dbg` show `gpu ok | gen N ms | maxdiff X | PASS/FAIL | tris T` (GPU density vs CPU `evalDensityCPU` on a sampled grid, PASS <= 1e-3), readable with `chrome --headless=new --enable-unsafe-webgpu --dump-dom file://.../dist/index.html`.
 
+Screenshots (real GPU): `npm run shots -- --label v0` builds the release and drives a headed system Chrome (puppeteer-core, throwaway profile in the OS temp dir) to write `shots/<label>/<pose>.png` at 1600x900, printing console errors, adapter and ms/frame. `--bench` renders 2560x1440 with vsync/frame limit off (ms is the rAF interval, i.e. CPU submit rate, not GPU time); `--poses nave,door` selects poses; `--server` uses localhost instead of file://. Poses live in `src/poses.js`: open `dist/index.html?pose=nave` (or `?pose=1`..`5`), keys 1-5 jump at runtime. Page hooks: `window.__ready`, `window.__ms`.
+
 Originality: all code is original; the technique (single-file raw WebGPU) is inspired by a public MIT WebGPU demo, no code or assets copied.

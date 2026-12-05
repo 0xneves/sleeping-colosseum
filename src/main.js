@@ -3,6 +3,7 @@ import { getTier, VOX, S1_DIMS, S1_ORIGIN } from './quality.js';
 import { testHall } from './layout.js';
 import { computeField, evalDensityCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
+import { getPose, POSES } from './poses.js';
 import { makeRenderer, flyCam } from './render.js';
 
 /* global DEV */
@@ -33,6 +34,9 @@ async function main() {
   }
   const draw = await makeRenderer(g, canvas, mesh);
   const cam = flyCam(canvas);
+  cam.set(getPose(new URLSearchParams(location.search).get('pose')));
+  addEventListener('keydown', (e) => { const i = +e.key; if (i >= 1 && i <= POSES.length) cam.set(getPose(i)); });
+  const iv = []; let ready = 0;
   const resize = () => {
     const r = devicePixelRatio || 1;
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
@@ -40,10 +44,13 @@ async function main() {
   };
   addEventListener('resize', resize);
   resize();
-  let last = performance.now();
+  let last = performance.now(), last0 = last;
   const frame = (now) => {
     cam.step(Math.min((now - last) / 1000, 0.1)); last = now;
     const k = draw(cam);
+    iv.push(now - last0); last0 = now; if (iv.length > 60) iv.shift();
+    window.__ms = iv.reduce((a, b) => a + b, 0) / iv.length;
+    if (++ready >= 4) window.__ready = true;
     if (DEV) { dbg.frames++; dbg.cells = k; }
     requestAnimationFrame(frame);
   };

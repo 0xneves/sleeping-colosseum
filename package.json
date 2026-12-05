@@ -6,9 +6,11 @@
   "scripts": {
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "shots": "node tools/shots.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "puppeteer-core": "^22.15.0"
   }
 }

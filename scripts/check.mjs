@@ -6,6 +6,7 @@ import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX, S1_DIMS, S1_ORIGIN, WORLD_DIMS } from '../src/quality.js';
 import { DENS_WGSL, SOLID_WGSL } from '../src/shaders.js';
+import { POSES, getPose } from '../src/poses.js';
 import { minifyWGSL } from '../build.mjs';
 
 let pass = 0, fail = 0;
@@ -97,6 +98,18 @@ await t('triangle normals face the air; cull ranges tile the index buffer', () =
   let at = 0;
   for (const c of mesh.cells) { assert.equal(c.first, at); at += c.count; assert.ok(c.min[0] <= c.max[0]); }
   assert.equal(at, mesh.idx.length);
+});
+await t('poses: 5 unique finite named poses', () => {
+  assert.equal(POSES.length, 5);
+  assert.equal(new Set(POSES.map((p) => p.name)).size, 5);
+  for (const p of POSES) {
+    assert.ok(p.name && p.position.length === 3);
+    assert.ok([...p.position, p.yaw, p.pitch, p.fov].every(Number.isFinite));
+  }
+});
+await t('poses: lookup by name, by 1-5 index, unknown falls back', () => {
+  POSES.forEach((p, i) => { assert.equal(getPose(p.name), p); assert.equal(getPose(i + 1), p); assert.equal(getPose(String(i + 1)), p); });
+  for (const q of ['nope', null, undefined, '', 0, 6, '9', '-1']) assert.equal(getPose(q), POSES[0]);
 });
 await t('timing (informational)', () => {
   const [, tw] = ms(() => {

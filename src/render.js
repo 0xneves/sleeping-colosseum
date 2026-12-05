@@ -35,7 +35,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh) {
     const r = norm([-f[2], 0, f[0]]), up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
     const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
-    const t = 1 / Math.tan(0.6), n = 0.1, z = 120;
+    const t = 1 / Math.tan(cam.fov || 0.6), n = 0.1, z = 120;
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
     U.set(vp, 0); U.set(p, 16);
     device.queue.writeBuffer(ub, 0, U);
@@ -68,6 +68,7 @@ export function flyCam(canvas, p = [-10, 1.7, 0]) {
     cam.yaw += e.movementX * 0.0025;
     cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - e.movementY * 0.0025));
   });
+  cam.set = (o) => { cam.p = [...o.position]; cam.yaw = o.yaw; cam.pitch = o.pitch; cam.fov = o.fov; };
   cam.step = (dt) => {
     const s = dt * (keys.ShiftLeft ? 12 : 4), k = (c) => (keys[c] ? 1 : 0), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
     const fw = k('KeyW') - k('KeyS'), rt = k('KeyD') - k('KeyA');
