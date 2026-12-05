@@ -5,18 +5,21 @@ import { X, SH, EV, reset } from './giant.js';
 import { MOON } from './light.js';
 import { SECTORS } from './quality.js';
 import { mkBuf } from './gpu.js';
+import { rng, clamp } from './util.js';
 
 const { abs, min, max, floor, ceil, sqrt, sin, cos, exp, hypot, PI } = Math, NM = 17, NV = 11, SZ = 2048, REACH = 0.45; // REACH: the geometry stays within its collider box + this many metres
 const hh = (a, b, c, s) => { let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 1103515245) ^ Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-const vn = (x, y, z, s) => { const i = floor(x), j = floor(y), k = floor(z), u = x - i, v = y - j, w = z - k; let r = 0; for (let c = 0; c < 8; c++) { const a = c & 1, b = c >> 1 & 1, d = c >> 2, f = (t) => t * t * (3 - 2 * t); r += hh(i + a, j + b, k + d, s) * (a ? f(u) : 1 - f(u)) * (b ? f(v) : 1 - f(v)) * (d ? f(w) : 1 - f(w)); } return r; };
-const fb = (x, y, z, s) => 0.4 * vn(x * 0.14, y * 0.14, z * 0.14, s + 3) + 0.3 * vn(x * 0.3, y * 0.3, z * 0.3, s) + 0.2 * vn(x * 0.85, y * 0.85, z * 0.85, s + 1) + 0.1 * vn(x * 2.4, y * 2.4, z * 2.4, s + 2); // large-scale erosion first: it shapes the silhouette
+const sm = (t) => t * t * (3 - 2 * t);
+const vn = (x, y, z, s) => { const i = floor(x), j = floor(y), k = floor(z), u = sm(x - i), v = sm(y - j), w = sm(z - k); let r = 0; for (let c = 0; c < 8; c++) { const a = c & 1, b = c >> 1 & 1, d = c >> 2; r += hh(i + a, j + b, k + d, s) * (a ? u : 1 - u) * (b ? v : 1 - v) * (d ? w : 1 - w); } return r; };
+const fb = (x, y, z, s) => { let r = 0; for (const [a, f, o] of [[0.4, 0.14, 3], [0.3, 0.3, 0], [0.2, 0.85, 1], [0.1, 2.4, 2]]) r += a * vn(x * f, y * f, z * f, s + o); return r; }; // large-scale erosion first: it shapes the silhouette
 const cl = (t) => (t < 0 ? -1 : 1) * (1 - (1 - abs(t)) ** 1.7); // lattice spacing: finer toward the edges (chamfers, broken arrises)
-const ss = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const ss = (a, b, x) => sm(clamp((x - a) / (b - a), 0, 1));
 
-// One roughly box- or drum-shaped stone. o: h half extents, tp top/bottom size ratio, rd chamfer radius (box) / rim dome fraction (drum), cyl, seed, brk corner mask, A erosion amplitude, n lattice, c centre, tl tilt (x, z rad), key, jn open-joint distance on, rec hood recess.
+// One roughly box- or drum-shaped stone of mass M (module state set by genMesh: M, KD kind, SEED, DU world up per mass; V, F output arrays). pc piece index, h half extents, tp top/bottom size ratio, rd chamfer radius (box) / rim dome fraction (drum), cyl, A erosion amplitude, n lattice, jn open-joint distance on, c centre, tl tilt (x, z rad), brk corner mask, rec hood recess. Absent optional args: 0.
+let V, F, DU, M, KD, SEED;
 // The surface is the lattice of a cube (welded: one vertex per lattice point), then: taper, chamfer / drum profile, planar bites at the broken corners, noise erosion along the normal (mostly inward), irregular edge pull, tilt.
-function piece(o, V, F) {
-  const [hx, hy, hz] = o.h, [nx, ny, nz] = o.n, { tp = 1, rd = 0.3, cyl, seed, brk = 0, A = 0.9, c = [0, 0, 0], tl = [0, 0], key, jn, rec } = o, N = [nx, ny, nz];
+function piece(pc, [hx, hy, hz], tp, rd, cyl, A, N, jn, c, tl, brk, rec) {
+  const [nx, ny, nz] = N, seed = SEED, key = M * 64 + pc; c = c || [0, 0, 0]; tl = tl || [0, 0];
   const id = new Int32Array((nx + 1) * (ny + 1) * (nz + 1)).fill(-1), p = [], base = V.length / NV, at = (a, b, e) => (a * (ny + 1) + b) * (nz + 1) + e;
   const vt = (a, b, e) => {
     const k = at(a, b, e);
@@ -62,37 +65,38 @@ function piece(o, V, F) {
     for (const w of [q[t], q[t + 1], q[t + 2]]) { nn[w * 3] += cx; nn[w * 3 + 1] += cy; nn[w * 3 + 2] += cz; }
   }
   for (let i = 0; i < p.length / 5; i++) {
-    const l = hypot(nn[i * 3], nn[i * 3 + 1], nn[i * 3 + 2]) || 1, nx2 = nn[i * 3] / l, ny2 = nn[i * 3 + 1] / l, nz2 = nn[i * 3 + 2] / l, m = floor(key / 64), du = o.du[m];
-    V.push(p[i * 5], p[i * 5 + 1], p[i * 5 + 2], nx2, ny2, nz2, key, p[i * 5 + 3], max(0, nx2 * du[0] + ny2 * du[1] + nz2 * du[2]), o.kd, max(0.25, p[i * 5 + 4]));
+    const l = hypot(nn[i * 3], nn[i * 3 + 1], nn[i * 3 + 2]) || 1, nx2 = nn[i * 3] / l, ny2 = nn[i * 3 + 1] / l, nz2 = nn[i * 3 + 2] / l, du = DU[M];
+    V.push(p[i * 5], p[i * 5 + 1], p[i * 5 + 2], nx2, ny2, nz2, key, p[i * 5 + 3], max(0, nx2 * du[0] + ny2 * du[1] + nz2 * du[2]), KD, max(0.25, p[i * 5 + 4]));
   }
   for (const w of q) F.push(base + w);
 }
 const qrot = (x, y, z, w, v) => { const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]; };
-const res = (h, d) => clampI(ceil(2 * h / d), 4, 26), clampI = (v, a, b) => min(b, max(a, v));
+const res = (h, d) => clamp(ceil(2 * h / d), 4, 26);
 // all masses -> {vb Float32Array, ib Uint32Array}. Uses the DORMANT pose (reset) for the moss that grew while the giant lay down: du = world up in each mass's local frame.
 export function genMesh() {
   reset();
-  const du = [], V = [], F = [];
-  for (let m = 0; m < NM; m++) du.push(qrot(-X[m * 7 + 3], -X[m * 7 + 4], -X[m * 7 + 5], X[m * 7 + 6], [0, 1, 0]));
-  for (let m = 0; m < NM; m++) {
-    const [hx, hy, hz, tp, kd, sd, br] = SH.subarray(m * 8, m * 8 + 7), r = (() => { let s = sd + 1; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
-    const end = m > 4 && (m - 5) % 3 == 2, bone = m > 4 && !end, ta = (y) => 1 + (tp - 1) * (y + hy) / (2 * hy), P = (o) => piece({ du, kd: m < 2 ? 2 : kd == 1 && bone ? 1 : 0, seed: sd, ...o, key: m * 64 + o.pc }, V, F);
+  DU = []; V = []; F = [];
+  for (let m = 0; m < NM; m++) DU.push(qrot(-X[m * 7 + 3], -X[m * 7 + 4], -X[m * 7 + 5], X[m * 7 + 6], [0, 1, 0]));
+  for (M = 0; M < NM; M++) {
+    const m = M, [hx, hy, hz, tp, kd, sd, br] = SH.subarray(m * 8, m * 8 + 7), r = rng(sd + 1);
+    const end = m > 4 && (m - 5) % 3 == 2, bone = m > 4 && !end, ta = (y) => 1 + (tp - 1) * (y + hy) / (2 * hy);
+    KD = m < 2 ? 2 : kd == 1 && bone ? 1 : 0; SEED = sd;
     if (m < 2 || bone) { // a stack of separate stones: courses (stele, legs) or drums (arms), different widths, offsets and tilts, open joints between them
       const N = m < 2 ? 4 : 3, cyl = kd == 1 && bone, gap = 0.13, hs = [];
       let sum = 0; for (let j = 0; j < N; j++) sum += hs[j] = 0.75 + 0.5 * r();
       const hmax = 2 * hy - gap * (N - 1); let y = -hy;
-      const mid = ta(0); P({ pc: 0, h: [hx * 0.7 * mid, hy, hz * 0.7 * mid], tp, rd: 0.1, cyl, A: 0, n: [3, 8, 3], tl: [0, 0] });
+      const mid = ta(0); piece(0, [hx * 0.7 * mid, hy, hz * 0.7 * mid], tp, 0.1, cyl, 0, [3, 8, 3]);
       for (let j = 0; j < N; j++) {
         const hj = hs[j] / sum * hmax, y0 = y, y1 = y + hj, t0 = ta(y0), t1 = ta(y1), mm = (t0 + t1) / 2, wf = 0.8 + 0.2 * r(), ox = (1 - wf) * hx * mm * (r() * 2 - 1), oz = (1 - wf) * hz * mm * (r() * 2 - 1), ends = j == 0 || j == N - 1;
-        const nxz = cyl ? clampI(ceil(PI * hx * mm / 2 / 0.42), 4, 9) : res(hx * wf * mm, 0.42);
-        P({ pc: j + 1, h: [hx * wf * mm, hj / 2, hz * wf * mm], tp: t1 / t0, rd: cyl ? (ends ? 0.26 : 0.13) : 0.3 + 0.1 * r(), cyl, A: 1.7, jn: 1, n: [nxz, clampI(ceil(hj / 0.45), 4, 10), cyl ? nxz : res(hz * wf * mm, 0.42)], c: [ox, (y0 + y1) / 2, oz], tl: [(r() - 0.5) * 0.1, (r() - 0.5) * 0.1], brk: (br & (j == 0 ? 0x33 : j == N - 1 ? 0xcc : 0)) | (r() < 0.6 ? 1 << floor(r() * 8) : 0) });
+        const nxz = cyl ? clamp(ceil(PI * hx * mm / 2 / 0.42), 4, 9) : res(hx * wf * mm, 0.42);
+        piece(j + 1, [hx * wf * mm, hj / 2, hz * wf * mm], t1 / t0, cyl ? (ends ? 0.26 : 0.13) : 0.3 + 0.1 * r(), cyl, 1.7, [nxz, clamp(ceil(hj / 0.45), 4, 10), cyl ? nxz : res(hz * wf * mm, 0.42)], 1, [ox, (y0 + y1) / 2, oz], [(r() - 0.5) * 0.1, (r() - 0.5) * 0.1], (br & (j == 0 ? 0x33 : j == N - 1 ? 0xcc : 0)) | (r() < 0.6 ? 1 << floor(r() * 8) : 0));
         y = y1 + gap;
       }
     } else if (end) { // hand / foot: one broad slab and three finger / toe stones along its front
-      P({ pc: 1, h: [hx, hy, hz - 0.45], rd: 0.3, A: 1, n: [res(hx, 0.4), 5, res(hz, 0.4)], c: [0, 0, -0.45], brk: br & 0xcc, tl: [0, 0] });
-      for (let j = 0; j < 3; j++) { const fh = hy * (0.75 + 0.25 * r()); P({ pc: 2 + j, h: [hx / 3 - 0.05, fh, 0.5], rd: 0.18, A: 0.7, n: [5, 4, 4], c: [(j - 1) * hx * 2 / 3, fh - hy, hz - 0.5], tl: [0, 0] }); }
-    } else if (kd == 3) P({ pc: 0, h: [hx, hy, hz], tp, rd: 0.9 * min(hx, hz), A: 1.8, n: [13, 15, 13], brk: br, rec: 1, tl: [0, 0] }); // eroded hooded lump with a dark hollow in front
-    else P({ pc: 0, h: [hx, hy, hz], rd: 0.38, A: 1.4, n: [res(hx, 0.3), 6, res(hz, 0.3)], brk: br | 1 << floor(hh(sd, 3, 3, 3) * 8), tl: [0, 0] }); // shoulder lintel: one huge slab, chipped ends
+      piece(1, [hx, hy, hz - 0.45], 1, 0.3, 0, 1, [res(hx, 0.4), 5, res(hz, 0.4)], 0, [0, 0, -0.45], 0, br & 0xcc);
+      for (let j = 0; j < 3; j++) { const fh = hy * (0.75 + 0.25 * r()); piece(2 + j, [hx / 3 - 0.05, fh, 0.5], 1, 0.18, 0, 0.7, [5, 4, 4], 0, [(j - 1) * hx * 2 / 3, fh - hy, hz - 0.5]); }
+    } else if (kd == 3) piece(0, [hx, hy, hz], tp, 0.9 * min(hx, hz), 0, 1.8, [13, 15, 13], 0, 0, 0, br, 1); // eroded hooded lump with a dark hollow in front
+    else piece(0, [hx, hy, hz], 1, 0.38, 0, 1.4, [res(hx, 0.3), 6, res(hz, 0.3)], 0, 0, 0, br | 1 << floor(hh(sd, 3, 3, 3) * 8)); // shoulder lintel: one huge slab, chipped ends
   }
   return { vb: new Float32Array(V), ib: new Uint32Array(F), nv: V.length / NV };
 }
@@ -119,15 +123,16 @@ export function fitShadow(out) {
   return t;
 }
 // ---- footfall camera tremor: out = [vertical m, pitch rad, yaw rad]; each footfall of EV rings for ~1.2 s (6.5 Hz, decaying), strength falls off with the horizontal distance; T = the giant's clock. Allocation-free, deterministic.
+const TG = [0.022, 0.0045, 0.0025], TL = [0.04, 0.008, 0.004]; // gain and clamp per channel
 export function tremor(out, T, x, z) {
   out[0] = out[1] = out[2] = 0;
   for (let k = 0; k < 8; k++) {
     const s = EV[k * 5 + 4], age = T - EV[k * 5 + 3];
     if (!s || age < 0 || age > 1.5) continue;
     const d = hypot(x - EV[k * 5], z - EV[k * 5 + 2]), a = s / (1 + d * d / 225) * exp(-age * 3.2) * (1 - exp(-age * 30)) * sin(age * 2 * PI * 6.5);
-    out[0] += 0.022 * a; out[1] += 0.0045 * a; out[2] += 0.0025 * a;
+    for (let j = 0; j < 3; j++) out[j] += TG[j] * a;
   }
-  out[0] = min(0.04, max(-0.04, out[0])); out[1] = min(0.008, max(-0.008, out[1])); out[2] = min(0.004, max(-0.004, out[2]));
+  for (let j = 0; j < 3; j++) out[j] = min(TL[j], max(-TL[j], out[j]));
 }
 // ?giant=1: the arena mouth (SECTORS[2].rs, on the flat floor just outside the wake zone) facing the sleeping giant. [x, y, z, yaw]
 export const giantSpawn = () => { const s = SECTORS[2].rs; return [s[0], s[1], s[2], Math.atan2(-s[2], 119.5 - s[0])]; };
@@ -137,8 +142,8 @@ export function makeGiantGfx(device, mod, HDR) {
   const U = GPUBufferUsage, m = genMesh(), GU = new Float32Array(20), SU = new Float32Array(64), XC = new Float32Array(X.length); // GU: giant light matrix + on flag (binding 16); SU: the shadow pass's own scene uniform (only vp is read)
   const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 256, U.UNIFORM | U.COPY_DST), vb = mkBuf(device, m.vb.byteLength, U.STORAGE, m.vb), ib = mkBuf(device, m.ib.byteLength, U.INDEX, m.ib), xb = mkBuf(device, X.byteLength, U.STORAGE | U.COPY_DST);
   const tx = device.createTexture({ size: [SZ, SZ], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView();
-  const pm = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' }, vertex: { module: mod, entryPoint: 'vg' }, fragment: { module: mod, entryPoint: 'fg', targets: [{ format: HDR }] } });
-  const ps = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 2 }, vertex: { module: mod, entryPoint: 'vg' } });
+  const pm = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'back' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' }, vertex: { module: mod, entryPoint: 'vg' }, fragment: { module: mod, entryPoint: 'fg', targets: [{ format: HDR }] } });
+  const ps = device.createRenderPipeline({ layout: 'auto', depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 2 }, vertex: { module: mod, entryPoint: 'vg' } });
   const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bgs = device.createBindGroup({ layout: ps.getBindGroupLayout(0), entries: [e(0, sub), e(18, vb), e(19, xb)] });
   const pd = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
   let bgm, on = 0, dirty = 1;
