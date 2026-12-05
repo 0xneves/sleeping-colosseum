@@ -3,14 +3,16 @@
 //   cells: [{first, count, min:[x,y,z], max:[x,y,z]}] (index ranges per XZ cull cell, empty cells omitted)}.
 // Positions here are the raw cell vertices; the GPU `proj` pass (field.js projectMesh) snaps them to the analytic surface.
 // Triangles wind counter-clockwise seen from the air side.
-export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8) {
+// core = [[i0,j0,k0],[i1,j1,k1]]: only the sample EDGES whose origin sample lies in the half-open range are meshed (default: the whole grid), and only the cells those edges touch get a vertex. Two sectors that overlap on the lattice give complementary ranges, so every edge is meshed once and the overlap is not drawn twice.
+export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8, [c0, c1] = [[0, 0, 0], [nx, ny, nz]]) {
   const cx = nx - 1, cy = ny - 1, cz = nz - 1, ci = new Int32Array(cx * cy * cz).fill(-1);
   const pos = [], nor = [], v = new Float32Array(8);
   const E = [];
   for (let b = 0; b < 8; b++) for (const m of [1, 2, 4]) if (!(b & m)) E.push([b, b | m]);
   const at = (i, j, k) => D[Math.min(Math.max(i, 0), nx - 1) + nx * (Math.min(Math.max(j, 0), ny - 1) + ny * Math.min(Math.max(k, 0), nz - 1))];
   const grad = (i, j, k) => [at(i + 1, j, k) - at(i - 1, j, k), at(i, j + 1, k) - at(i, j - 1, k), at(i, j, k + 1) - at(i, j, k - 1)];
-  for (let k = 0; k < cz; k++) for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) {
+  const rg = (a, n) => [Math.max(c0[a] - 1, 0), Math.min(c1[a], n)], [i0, i1] = rg(0, cx), [j0, j1] = rg(1, cy), [k0, k1] = rg(2, cz);
+  for (let k = k0; k < k1; k++) for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
     let m = 0;
     for (let b = 0; b < 8; b++) { v[b] = D[i + (b & 1) + nx * (j + ((b >> 1) & 1) + ny * (k + (b >> 2)))]; if (v[b] < 0) m |= 1 << b; }
     if (!m || m === 255) continue;
@@ -32,7 +34,7 @@ export function surfaceNets(D, [nx, ny, nz], [ox, oy, oz], vox, cull = 8) {
     nor.push(-gx / l, -gy / l, -gz / l); // toward air
   }
   const tri = [], cs = [1, cx, cx * cy], N = [nx, ny, nz], st = [1, nx, nx * ny];
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+  for (let k = Math.max(1, c0[2]); k < Math.min(nz - 1, c1[2]); k++) for (let j = Math.max(1, c0[1]); j < Math.min(ny - 1, c1[1]); j++) for (let i = Math.max(0, c0[0]); i < Math.min(nx - 1, c1[0]); i++) {
     const p = [i, j, k], s0 = D[i + nx * (j + ny * k)];
     for (let a = 0; a < 3; a++) {
       const u = (a + 1) % 3, w = (a + 2) % 3;

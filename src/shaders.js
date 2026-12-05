@@ -113,9 +113,13 @@ textureStore(o,id,c);}
 // Solid surface pass: procedural masonry. Vertex pulling: each triangle carries the ids of its 3 vertices' prims (flat, packed 8 bits each);
 // the fragment picks the nearest of those 3 prims by evaluating their SDFs at the pixel, so a prim seam is a pixel-exact line on the real edge.
 // The prim only chooses the joint frame (planar / cylindrical / voussoir); every tint, grain, moss and stain term is a continuous WORLD-space field.
-// u.moon.xyz = unit vector TOWARD the moon, u.mc = moon light colour, u.amb.xyz = cold ambient, u.amb.w = fog density, u.fog = clear colour, u.cam.w = first ZONE record, u.moon.w = record count.
+// u.moon.xyz = unit vector TOWARD the moon, u.mc = moon light colour, u.amb.xyz = cold ambient, u.amb.w = fog density, u.fog = clear colour. The sector's first ZONE record and record count are in the sg uniform.
 const UD = `
 struct U{vp:mat4x4<f32>,cam:vec4<f32>,moon:vec4<f32>,mc:vec4<f32>,amb:vec4<f32>,fog:vec4<f32>,lm:mat4x4<f32>,F:vec4<f32>,R:vec4<f32>,Q:vec4<f32>}
+// Per-sector grid data (quality.js sgData): o = grid origin xyz + first ZONE record, s = box size m xyz + record count, h = half a density texel in uv.
+struct SG{o:vec4<f32>,s:vec4<f32>,h:vec4<f32>}
+@group(0)@binding(15) var<uniform> sg:SG;
+fn gp(p:vec3<f32>)->vec3<f32>{return (p-sg.o.xyz)/sg.s.xyz;}
 `;
 // Height fog optical depth along a view ray (shared by the post pass and the firefly vertex shader).
 const FG = `
@@ -123,7 +127,7 @@ const FA=.03;const FB=.14; // height fog: density at floor (1/m) and its exponen
 fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return FA*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
 `;
 export const SOLID_WGSL = SDF + UD + FG + `
-// cam.w = first ZONE record, moon = (dir, prim count), mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
+// moon = dir, mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(8) var SM:texture_depth_2d;
 @group(0)@binding(9) var CS:sampler_comparison;
@@ -171,7 +175,7 @@ fn tx(p:vec3<f32>,s:f32)->vec4<f32>{let lv=clamp(G+log2(s),0.,6.);let n=64./exp2
 // Dampness 0..1: strongest in the weathering ZONE records (breach, shaft).
 fn damp(p:vec3<f32>)->f32{
 var z=0.;
-for(var i=u32(u.cam.w);i<u32(u.moon.w);i=i+1u){let b=i*12u;if P[b]>4.5{z=max(z,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));}}
+for(var i=u32(sg.o.w);i<u32(sg.s.w);i=i+1u){let b=i*12u;if P[b]>4.5{z=max(z,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));}}
 z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // Moss cover 0..1: damp under the breach, on the north (-z) faces, in joints/cracks, at bases and on upper ledges; the floor only in joints and wet patches.
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
@@ -197,14 +201,14 @@ let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.2832*fract(52.9
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0013,c.z-.0009);}
 return s/6.;}
 // Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
-fn dd(q:vec3<f32>)->f32{return textureSampleLevel(DT,SC,(q-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.)+.5/vec3(232.,96.,112.),0.).r;}
+fn dd(q:vec3<f32>)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:vec4<f32>; // the last occ() texel: zenith, moon, teal glow, violet glow
 fn glc(g:vec4<f32>)->vec3<f32>{return vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a;} // fungi light colour (x GLOWK where used)
 // x = contact occlusion (field marched along the normal), y = sky openness, z = the moon cone alone (also gates shadow-map leaks at thin corners). The two cones are baked at load (light.js bakeOpen, rg8 3D, quality.js OPEN_STEP), one trilinear tap just off the surface.
 fn occ(p:vec3<f32>,n:vec3<f32>)->vec3<f32>{
 var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
-let o=textureSampleLevel(OP,SC,(p+n*.6-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.);GL=o;
+let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
@@ -351,7 +355,7 @@ var al=mix(vec3(.016,.05,.026),vec3(.07,.09,.026),fract(tn*3.1+hh*.5)*(.4+.5*h))
 var ao=mix(.3,1.,smoothstep(0.,.55,h));
 if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),smoothstep(.3,.36,tn)),vec3(.36,.26,.07),smoothstep(.64,.7,tn));ao=1.;}
 if(mt>1.8){al=vec3(.5,.26,.04);}
-let og=textureSampleLevel(OP,SC,(p+vec3(0.,select(.3,0.,kd>2.),0.)-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),0.);let o=og.rg;
+let og=textureSampleLevel(OP,SC,gp(p+vec3(0.,select(.3,0.,kd>2.),0.)),0.);let o=og.rg;
 if kd>3.5{ // glowing fungi: emissive HDR, gills brightest, slow per-cluster pulse
 let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(.08,.14+.14*h,mt>.5),.34,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
 return vec4(cc*em*(1.+.3*fract(hh*7.))*(.5+.5*clamp(n.y*.7+.4,0.,1.)),dl);}
@@ -432,7 +436,7 @@ for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.)
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(abs(w.x),23.3)*dt;
-let g=textureSampleLevel(OP,S,clamp((w-vec3(-30.13,-2.13,-14.13))/vec3(58.,24.,28.),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
+let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*SIG*ph+gf*FOG,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5

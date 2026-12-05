@@ -3,7 +3,7 @@ import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
 import { MOON, POOL, lightMatrix } from './light.js';
-import { S1_DIMS, VOX, OPEN_STEP, NFF } from './quality.js';
+import { VOX, OPEN_STEP, NFF, sgData } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
@@ -14,8 +14,7 @@ const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
 const SMS = 4096; // baked moon shadow map size
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
-// D = the CPU density grid (S1_DIMS), uploaded as r16f for the openness / contact-AO taps. Returns draw(cam); draw.light = what the V2-b shafts pass needs.
-export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall, dec, D, q) { // q = quality tier row (steps, nmt)
+export async function makeRenderer({ device, ctx, format }, canvas, secs, q) { // secs = one record per sector {sec, hall, mesh, vb, D, dec}; q = quality tier row (steps, nmt)
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
@@ -38,48 +37,47 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const psp = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'none' }, multisample: { count: 4 }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: add }] } }); // fireflies + dust motes
   const dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const sb = (a) => mkBuf(device, a.byteLength, GPUBufferUsage.STORAGE, a);
-  const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.STORAGE, mesh.idx);
   const ub = mkBuf(device, 256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), ub2 = mkBuf(device, 256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-  const tex = await bakeNoise(device);
+  const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
-  const dt = device.createTexture({ size: S1_DIMS, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: S1_DIMS[0] * 2, rowsPerImage: S1_DIMS[1] }, S1_DIMS);
-  // openness bake: rgba8 3D texture, OPEN_STEP-metre cells over the same 58 x 24 x 28 m box as the density texture; r = zenith cone, g = moon cone (bakeOpen), b / a = teal / violet fungi glow (bakeGlow)
-  const on = S1_DIMS.map((d) => Math.round(d * VOX / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: ot }, dec.op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
-  const ce = [ub, pb, tex, smp].map((b, binding) => ({ binding, resource: binding > 1 ? b : { buffer: b } })); // bindings shared by both scene pipelines
-  ce.push({ binding: 8, resource: smv }, { binding: 9, resource: cmp }, { binding: 10, resource: dt.createView() }, { binding: 11, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 12, resource: ot.createView() });
-  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [...ce, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] });
-  const ibuf = sb(dec.inst), gbuf = sb(dec.geo);
-  const bgi = device.createBindGroup({ layout: pi.getBindGroupLayout(0), entries: [...ce, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] });
-  const fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo);
-  const fbg = (pl, ub, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 6, resource: { buffer: fib } }, { binding: 7, resource: { buffer: fgb } }, ...e] });
-  const bgl = fbg(pfl, ub, ...ce.filter((c) => [8, 9, 11, 12].includes(c.binding)));
-  const bgq = device.createBindGroup({ layout: psp.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 8, resource: smv }, { binding: 9, resource: cmp }, ...ce.filter((c) => [10, 11].includes(c.binding)), { binding: 13, resource: { buffer: sb(fl.anch) } }] });
-  const bgk = device.createBindGroup({ layout: pk.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }] });
   const U = new Float32Array(64), lm = lightMatrix();
-  U.set([...MOON, hall.count, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
+  U.set([...MOON, 0, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
   U.set(lm, 36);
-  let z0 = 0; while (z0 < hall.count && hall.prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
-  U[19] = z0;
-  // Bake the moon shadow map once: ortho from the moon, depth only.
+  const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
+  // Per-sector GPU resources: prim buffer, r16f density texture, rgba8 openness texture (r = zenith cone, g = moon cone, b / a = teal / violet fungi glow; OPEN_STEP-metre cells over the same box), the `sg` grid uniform, mesh + decor + flora buffers and their bind groups. The moon shadow map, the sky and the post stack are shared.
+  const S = secs.map(({ sec, hall, mesh, vb, D, dec }) => {
+    let z0 = 0; while (z0 < hall.count && hall.prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
+    const sg = mkBuf(device, 48, GPUBufferUsage.UNIFORM, sgData(sec, z0, hall.count)), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
+    const dt = device.createTexture({ size: sec.dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: sec.dims[0] * 2, rowsPerImage: sec.dims[1] }, sec.dims);
+    const on = sec.dims.map((d) => Math.round(d * VOX / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: ot }, dec.op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
+    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [15, sg]]; // bindings shared by every scene pipeline
+    const ibuf = sb(dec.inst), gbuf = sb(dec.geo), fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo), pick = (...n) => ce.filter((c) => n.includes(c[0]));
+    return {
+      mesh, dec, fl, ot, sg, ib, vb, ibuf, gbuf,
+      bg: bg1(pipe, ...ce, [4, ib], [5, vb]),
+      bgi: bg1(pi, ...ce, [6, ibuf], [7, gbuf]),
+      bgl: bg1(pfl, [0, ub], [6, fib], [7, fgb], ...pick(8, 9, 11, 12, 15)),
+      bgq: bg1(psp, [0, ub], ...pick(8, 9, 10, 11, 15), [13, sb(fl.anch)]),
+      sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, gbuf]),
+    };
+  });
+  const bgk = bg1(pk, [0, ub]);
+  // Bake the moon shadow map once: ortho from the moon, depth only, every sector's mesh and rubble.
   {
-    const S = new Float32Array(U); S.set(lm, 0);
-    device.queue.writeBuffer(ub2, 0, S);
+    const sh = new Float32Array(U); sh.set(lm, 0);
+    device.queue.writeBuffer(ub2, 0, sh);
     const enc = device.createCommandEncoder(), pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: smv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-    pass.setPipeline(ps); pass.setBindGroup(0, device.createBindGroup({ layout: ps.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub2 } }, { binding: 4, resource: { buffer: ib } }, { binding: 5, resource: { buffer: vb } }] }));
-    pass.draw(mesh.idx.length);
-    pass.setPipeline(psi); pass.setBindGroup(0, device.createBindGroup({ layout: psi.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub2 } }, { binding: 6, resource: { buffer: ibuf } }, { binding: 7, resource: { buffer: gbuf } }] }));
-    dr(pass, dec.draws);
+    for (const s of S) { pass.setPipeline(ps); pass.setBindGroup(0, s.sm); pass.draw(s.mesh.idx.length); pass.setPipeline(psi); pass.setBindGroup(0, s.smi); dr(pass, s.dec.draws); }
     pass.end();
     device.queue.submit([enc.finish()]);
   }
   let depth, msaa, hdr, sht, bgp, bgs, shv, bl = [], bgd = [], bgu = [];
-  const clamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' }), t0 = performance.now();
-  const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
+  const clamp = lin, t0 = performance.now();
+  const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14, 15][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
   const draw = (cam) => { // returns number of cull cells drawn
     const W = canvas.width, H = canvas.height;
     if (!depth || depth.width != W || depth.height != H) {
@@ -91,7 +89,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
       sht = mk(W / 2, H / 2); shv = sht.createView();
       bl = [...Array(NB)].map((_, k) => mk(W / 2 ** (k + 1), H / 2 ** (k + 1)));
       const bv = bl.map((b) => b.createView());
-      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp, null, null, ot.createView());
+      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp, null, null, S[0].ot.createView(), S[0].sg); // shafts / fog glow read the hall's openness texture (sector 0)
       bgd = bv.map((_, k) => bgf(pbd, k ? bv[k - 1] : hv, null, null, clamp));
       bgu = bv.map((_, k) => k < NB - 1 && bgf(pbu, bv[k + 1], null, null, clamp));
       bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0]);
@@ -113,16 +111,19 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
       colorAttachments: [{ view: msaa.createView(), resolveTarget: hdr.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'discard' }],
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
-    pass.setPipeline(pipe); pass.setBindGroup(0, bg);
     let k = 0;
-    for (const c of mesh.cells)
-      if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
-    pass.setPipeline(pi); pass.setBindGroup(0, bgi); // instanced blocks: one draw per shape
-    dr(pass, dec.draws);
-    pass.setPipeline(pfl); pass.setBindGroup(0, bgl); // foliage: one draw per plant kind
-    dr(pass, fl.draws);
+    pass.setPipeline(pipe);
+    for (const { bg, mesh } of S) {
+      pass.setBindGroup(0, bg);
+      for (const c of mesh.cells)
+        if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
+    }
+    pass.setPipeline(pi); // instanced blocks: one draw per shape
+    for (const s of S) { pass.setBindGroup(0, s.bgi); dr(pass, s.dec.draws); }
+    pass.setPipeline(pfl); // foliage: one draw per plant kind
+    for (const s of S) { pass.setBindGroup(0, s.bgl); dr(pass, s.fl.draws); }
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
-    pass.setPipeline(psp); pass.setBindGroup(0, bgq); pass.draw(6, NFF + q.nmt); // fireflies, then motes (over the sky too; depth-tested, not depth-written)
+    pass.setPipeline(psp); pass.setBindGroup(0, S[0].bgq); pass.draw(6, NFF + q.nmt); // fireflies, then motes (hall sector only; over the sky too; depth-tested, not depth-written)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

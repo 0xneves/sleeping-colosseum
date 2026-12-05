@@ -1,5 +1,6 @@
 import { DENS_WGSL } from './shaders.js';
 import { STRIDE } from './layout.js';
+import { mkBuf } from './gpu.js';
 // CPU mirror of DENS_WGSL (f32 sign: negative = air). Matches the GPU to ~1e-4 m; hash is bit-exact.
 const f = Math.fround, mx = (a, b, t) => a * (1 - t) + b * t;
 const hs = (x, y, z) => {
@@ -138,21 +139,16 @@ export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
     D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox);
   return D;
 }
-// GPU path (browser only). One dispatch; 320x64x320 f32 = 26 MB fits default buffer limits.
-async function mkPipe(device, entryPoint) {
+// GPU path (browser only). One dispatch per sector; 320x64x320 f32 = 26 MB fits default buffer limits. The shader module and both pipelines are built ONCE (fieldPipes) and shared by every sector; each call's buffers are destroyed on return, so peak GPU memory = the largest sector.
+export async function fieldPipes(device) {
   const module = device.createShaderModule({ code: DENS_WGSL });
   const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (errs.length) throw new Error('density WGSL: ' + errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
-  return device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+  const [main, proj] = await Promise.all(['main', 'proj'].map((entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } })));
+  return { main, proj };
 }
-export async function computeField(device, P, count, dims, origin, vox) {
-  const pipe = await mkPipe(device, 'main');
-  const bytes = dims[0] * dims[1] * dims[2] * 4;
-  const mk = (size, usage, data) => {
-    const b = device.createBuffer({ size, usage });
-    if (data) device.queue.writeBuffer(b, 0, data);
-    return b;
-  };
+export async function computeField(device, { main: pipe }, P, count, dims, origin, vox) {
+  const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a);
   const ub = mk(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const ud = new ArrayBuffer(32);
   new Uint32Array(ud, 0, 4).set([...dims, count]);
@@ -175,13 +171,8 @@ export async function computeField(device, P, count, dims, origin, vox) {
 }
 // Project mesh vertices (16 B each, pos f32x3 + spare) onto the zero set of the SAME field and write gradient normals + prim id (byte 15).
 // Returns a GPU vertex buffer (VERTEX|STORAGE|COPY_SRC); the CPU mesh vbuf is only the starting point.
-export async function projectMesh(device, P, count, vbuf, nv) {
-  const pipe = await mkPipe(device, 'proj');
-  const mk = (size, usage, data) => {
-    const b = device.createBuffer({ size, usage });
-    if (data) device.queue.writeBuffer(b, 0, data);
-    return b;
-  };
+export async function projectMesh(device, { proj: pipe }, P, count, vbuf, nv) {
+  const mk = (...a) => mkBuf(device, ...a);
   const ub = mk(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, new Uint32Array([nv, 0, 0, count, 0, 0, 0, 0]));
   const pb = mk(Math.max(P.byteLength, 16), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, P);
   const vb = mk(vbuf.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, vbuf);

@@ -227,5 +227,6 @@ await (await import('./walk.test.mjs')).default(t);
 await (await import('./hall.test.mjs')).default(t);
 await (await import('./menu.test.mjs')).default(t);
 await (await import('./sector.test.mjs')).default(t);
+await (await import('./gpu.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

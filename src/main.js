@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, getFlag, setFlag, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP, SECTORS } from './quality.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, OPEN_STEP, SECTORS } from './quality.js';
 import { world, sectorPrims } from './layout.js';
-import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
+import { fieldPipes, computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 import { getPose, POSES } from './poses.js';
 import { makeDecor, gridDens } from './decor.js';
@@ -18,47 +18,49 @@ async function main() {
   const canvas = $('c');
   const g = await initGPU(canvas);
   if (!g) return;
-  const t0 = DEV && performance.now(); // gen timing is dev-only (not in the release bytes)
-  const hall = sectorPrims(world(1), SECTORS[0]);
-  const D = await computeField(g.device, hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-  const mesh = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX);
-  const vb = await projectMesh(g.device, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
-  const ms = DEV && Math.round(performance.now() - t0), tris = mesh.idx.length / 3;
-  DEV && console.log(`gen ${ms} ms, ${mesh.vcount} v, ${tris} t`);
-  const dbg = DEV && (window.__dbg = { device: g.device, tier: getTier(), frames: 0, ms, tris, cells: 0 });
+  // Load: one pass per sector of the table (local prims -> GPU density -> surface nets -> projection -> bakes -> decor / flora). Staging buffers die with each GPU call, so peak GPU memory is the largest sector.
+  const G = world(1), fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], secs = [], dbg = DEV && (window.__dbg = { device: g.device, tier, frames: 0, ms: 0, v: 0, tris: 0, cc: 0, cells: 0 }), dv = DEV && { md: 0, pd: 0, idm: 0, idn: 0, n: 0 };
+  for (const [i, sec] of SECTORS.entries()) {
+    const t0 = DEV && performance.now(), hall = sectorPrims(G, sec), { dims, origin, vox } = sec; // gen timing is dev-only (not in the release bytes)
+    const D = await computeField(g.device, fp, hall.prims, hall.count, dims, origin, vox);
+    const mesh = surfaceNets(D, dims, origin, vox, 8, sec.core);
+    const vb = await projectMesh(g.device, fp, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
+    if (DEV) {
+      dbg.ms += Math.round(performance.now() - t0); dbg.v += mesh.vcount; dbg.cc += mesh.cells.length; dbg.tris += mesh.idx.length / 3;
+      console.log(`sector ${i}: gen ${dbg.ms} ms, ${mesh.vcount} v, ${mesh.idx.length / 3} t`);
+      // GPU vs CPU density on a deterministic sample (every 89th cell).
+      const [nx, ny] = dims;
+      for (let c = 0; c < D.length; c += 89, dv.n++) {
+        const x = c % nx, y = ((c / nx) | 0) % ny, z = (c / (nx * ny)) | 0;
+        dv.md = Math.max(dv.md, Math.abs(D[c] - evalDensityCPU(hall.prims, hall.count, origin[0] + x * vox, origin[1] + y * vox, origin[2] + z * vox)));
+      }
+      // GPU-projected vertices vs the CPU twin (every 5000th vertex).
+      const rb = g.device.createBuffer({ size: mesh.vbuf.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const ce = g.device.createCommandEncoder(); ce.copyBufferToBuffer(vb, 0, rb, 0, rb.size); g.device.queue.submit([ce.finish()]);
+      await rb.mapAsync(GPUMapMode.READ);
+      const pv = new Float32Array(rb.getMappedRange().slice(0)), r0 = new Float32Array(mesh.vbuf), pb8 = new Uint8Array(pv.buffer);
+      for (let v = 0; v < mesh.vcount; v += 5000) {
+        const c = projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]);
+        dv.pd = Math.max(dv.pd, Math.hypot(...c.p.map((x, i) => x - pv[v * 4 + i])));
+        dv.idn++; if (c.id !== pb8[v * 16 + 15]) dv.idm++; // ids can differ where two prims are equidistant
+      }
+    }
+    const dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox);
+    const op = bakeOpen(dn, origin, size, OPEN_STEP), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
+    bakeGlow(op, dn, origin, size, OPEN_STEP, fl.fg);
+    secs.push({ sec, hall, mesh, vb, D, dec: { ...dec, op, fl } });
+  }
   if (DEV) {
-    // GPU vs CPU density on a deterministic sample (every 89th cell).
-    const [nx, ny] = S1_DIMS;
-    let md = 0, n = 0;
-    for (let c = 0; c < D.length; c += 89, n++) {
-      const x = c % nx, y = ((c / nx) | 0) % ny, z = (c / (nx * ny)) | 0;
-      md = Math.max(md, Math.abs(D[c] - evalDensityCPU(hall.prims, hall.count, S1_ORIGIN[0] + x * VOX, S1_ORIGIN[1] + y * VOX, S1_ORIGIN[2] + z * VOX)));
-    }
-    // GPU-projected vertices vs the CPU twin (every 5000th vertex).
-    const rb = g.device.createBuffer({ size: mesh.vbuf.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const ce = g.device.createCommandEncoder(); ce.copyBufferToBuffer(vb, 0, rb, 0, rb.size); g.device.queue.submit([ce.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const pv = new Float32Array(rb.getMappedRange().slice(0)), r0 = new Float32Array(mesh.vbuf);
-    let pd = 0, idm = 0, idn = 0;
-    const pb8 = new Uint8Array(pv.buffer);
-    for (let v = 0; v < mesh.vcount; v += 5000) {
-      const c = projectCPU(hall.prims, hall.count, [r0[v * 4], r0[v * 4 + 1], r0[v * 4 + 2]]);
-      pd = Math.max(pd, Math.hypot(...c.p.map((x, i) => x - pv[v * 4 + i])));
-      idn++; if (c.id !== pb8[v * 16 + 15]) idm++; // ids can differ where two prims are equidistant
-    }
-    const ok = md <= 1e-3 && pd <= 5e-3 && idm <= idn * 0.05;
+    const { md, pd, idm, idn, n } = dv, ok = md <= 1e-3 && pd <= 5e-3 && idm <= idn * 0.05;
     Object.assign(dbg, { maxdiff: md, projdiff: pd, idmiss: idm, samples: n, pass: ok });
-    const s = `gpu ok | gen ${ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} id ${idm}/${idn} | ${ok ? 'PASS' : 'FAIL'} | tris ${tris}`;
+    const s = `gpu ok | gen ${dbg.ms} ms | maxdiff ${md.toExponential(2)} proj ${pd.toExponential(2)} id ${idm}/${idn} | ${ok ? 'PASS' : 'FAIL'} | tris ${dbg.tris}`;
     console.log(s);
     document.body.append(Object.assign(document.createElement('pre'), { id: 'dbg', textContent: s, style: 'position:fixed;top:0;left:4px;margin:0;color:#8fb0c8;font:12px monospace' }));
     document.title = s;
   }
-  const dn = gridDens(D, S1_DIMS, S1_ORIGIN, VOX), dec = makeDecor(hall.prims, hall.count, dn), op = bakeOpen(dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP);
-  const tier = getTier(), q = Q[tier], fl = makeFlora(dn, op, dec.inst, 11, q.flora);
-  bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
-  const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D, q);
-  // Collision: the walker gets its own copy of D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
-  collide(SECTORS[0], D, dec);
+  const draw = await makeRenderer(g, canvas, secs, q);
+  // Collision: the walker gets its own copy of every D (seams repaired, larger rubble blocks added as fitted boxes); the renderer's D is never written.
+  secs.forEach(({ sec, D, dec }, i) => collide(sec, D, dec, i));
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qs = new URLSearchParams(location.search), qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
