@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, TITLE, fpsTick } from '../src/ui.js';
+import { next, evt, TITLE, fpsTick } from '../src/ui.js';
 import { makeFlora, CAP } from '../src/flora.js';
 import { testHall } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
@@ -69,6 +69,42 @@ export default async (t) => {
     assert.equal(next(2, 'unlock'), 2);
     for (const s of [0, 1, 2]) assert.equal(next(s, 'err'), s);
     assert.equal(next(2, 'err'), 2, 'refused resume: menu stays, a second click can retry');
+  });
+  await t('menu.entry: click, Enter and Space all enter from the start screen; other keys do nothing; Esc pauses, resumes and never leaves the start screen', () => {
+    for (const c of ['Enter', 'Space']) { assert.equal(evt(0, c), 'lock', c); assert.equal(next(0, evt(0, c)), 1, c); }
+    assert.equal(next(0, 'lock'), 1, 'click / pointer lock');
+    for (const c of ['KeyW', 'ShiftLeft', 'Tab', 'KeyF', 'ArrowDown']) assert.equal(evt(0, c), '', c);
+    for (const s of [1, 2]) for (const c of ['Enter', 'Space']) assert.equal(evt(s, c), '', 'native button handles ' + c + ' in state ' + s);
+    assert.equal(next(1, evt(1, 'Escape')), 2, 'Esc while playing pauses');
+    assert.equal(evt(2, 'Escape'), 'lock', 'Esc in the pause menu asks for the lock back');
+    assert.equal(next(2, evt(2, 'Escape')), 1);
+    assert.equal(next(0, evt(0, 'Escape')), 0);
+  });
+  await t('menu.toggles: both segments of view bob and fps persist through storage and read back (the keys the menu uses)', () => {
+    const s = mem({}), F = { b: getFlag('b', 1, s), f: getFlag('f', 0, s) };
+    assert.deepEqual([F.b, F.f], [1, 0]);
+    for (const [n, v] of [['b', 0], ['f', 1], ['b', 1], ['f', 0]]) { setFlag(n, (F[n] = v), s); assert.equal(getFlag(n, 1 - v, s), v, n + v); }
+    assert.deepEqual(Object.keys(s.d).sort(), ['97.b', '97.f']);
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(src, /\['Off', 'On'\]/, 'two fixed segments, labels never change');
+    assert.match(src, /setFlag\(n, \(F\[n\] = v\)\)/);
+  });
+  await t('menu.motion: every animation is scoped to the start screen, the transition to #o, backdrop-filter to the pause state; reduced motion switches all of it off', () => {
+    const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
+    const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
+    assert.deepEqual(anim, ['.g', 'body:has(.a0) canvas'].sort());
+    assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['.a2']);
+    assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}#o\{transition:none\}\}/);
+    assert.match(css, /#o\{transition:\.8s;/);
+    assert.ok(!/animation:[^;}]*(infinite)[^;}]*alternate/.test(css), 'no endless drift left running');
+  });
+  await t('menu.structure: data-driven rows and legend, native buttons, no tooltips or copy handlers, start camera is the nave pose', () => {
+    const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
+    assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.map\(/);
+    assert.match(main, /getPose\('nave'\)/);
+    assert.match(main, /'W A S D:Move'/); assert.match(main, /'Esc:Pause'/);
+    assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
   });
   await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
     const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);

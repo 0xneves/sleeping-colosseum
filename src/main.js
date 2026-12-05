@@ -9,7 +9,7 @@ import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collide } from './sdf.js';
-import { next, initUI, fpsTick } from './ui.js';
+import { next, evt, initUI, fpsTick } from './ui.js';
 import { P, step, spawn, lp, bobT, bob } from './player.js';
 
 /* global DEV */
@@ -68,21 +68,20 @@ async function main() {
   if (dbgc) {
     place(getPose(qs.get('pose')));
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  } else look(spawn[3], 0);
+  } else { const v = getPose('nave'); cam.p = [...v.position]; cam.yaw = v.yaw; cam.pitch = v.pitch; look(spawn[3], 0); } // start screen: the nave vista (CSS sways the canvas); the first walking frame takes the camera over
   const clr = () => (keys = {});
   // The single user-gesture entry (enter / resume): AUDIO HOOK, unlock or create the AudioContext here. A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
-  // view bob / fps toggles do not reload: the action stores the flag and returns the new label.
-  const o = $('o'), fe = $('f'), fs = [0, 0], lab = ['off', 'on'], flip = (n) => () => (setFlag(n, (F[n] = +!F[n])), fe.hidden = !F.f, (fs[0] = 0), (fs[1] = performance.now()), lab[F[n]]);
+  // view bob / fps are two-segment controls (Off | On): the action stores the flag; nothing changes width.
+  const o = $('o'), fe = $('f'), fs = [0, 0], tog = (n, l) => [l, ['Off', 'On'], F[n], (v) => (setFlag(n, (F[n] = v)), (fe.hidden = !F.f), (fs[0] = 0), (fs[1] = performance.now()))];
   fe.hidden = !F.f;
   const ui = initUI(o, lock, [
-    ['wasd move · mouse look · shift sprint · space jump · f fps · esc pause', []],
-    ['quality', TIERS.map((t) => [t, () => (setTier(t), location.reload()), t == tier])],
-    ['view bob', [[lab[F.b], flip('b'), F.b]]],
-    ['fps', [[lab[F.f], flip('f'), F.f]]],
-  ]), fb = o.lastChild.lastChild; // F clicks the fps button
+    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())],
+    tog('b', 'View bob'),
+    tog('f', 'FPS'),
+  ], ['W A S D:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause']), fb = [...o.querySelectorAll('.q')].pop().children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
@@ -93,8 +92,9 @@ async function main() {
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
     if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
-    if (e.code == 'Escape') go('unlock');
-    if (e.code == 'KeyF' && !e.repeat) fb.click();
+    const v = evt(st, e.code);
+    if (v) v == 'lock' ? lock() : go(v);
+    if (e.code == 'KeyF' && !e.repeat) fb[1 - F.f].click();
     if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
