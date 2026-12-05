@@ -13,17 +13,18 @@ import { next, initUI, fpsTick } from './ui.js';
 import { P, step, spawn, lp, bobT, bob } from './player.js';
 
 /* global DEV */
+const $ = (i) => document.getElementById(i);
 async function main() {
-  const canvas = document.getElementById('c');
+  const canvas = $('c');
   const g = await initGPU(canvas);
   if (!g) return;
-  const t0 = performance.now();
+  const t0 = DEV && performance.now(); // gen timing is dev-only (not in the release bytes)
   const hall = testHall(1);
   const D = await computeField(g.device, hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
   const mesh = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX);
   const vb = await projectMesh(g.device, hall.prims, hall.count, mesh.vbuf, mesh.vcount);
-  const ms = Math.round(performance.now() - t0), tris = mesh.idx.length / 3;
-  console.log(`gen ${ms} ms, ${mesh.vcount} v, ${tris} t`);
+  const ms = DEV && Math.round(performance.now() - t0), tris = mesh.idx.length / 3;
+  DEV && console.log(`gen ${ms} ms, ${mesh.vcount} v, ${tris} t`);
   const dbg = DEV && (window.__dbg = { device: g.device, tier: getTier(), frames: 0, ms, tris, cells: 0 });
   if (DEV) {
     // GPU vs CPU density on a deterministic sample (every 89th cell).
@@ -74,7 +75,7 @@ async function main() {
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
   // view bob / fps toggles do not reload: the action stores the flag and returns the new label.
-  const o = document.getElementById('o'), fe = document.getElementById('f'), fs = [0, 0], lab = ['off', 'on'], flip = (n) => () => (setFlag(n, (F[n] = +!F[n])), fe.hidden = !F.f, (fs[0] = 0), (fs[1] = performance.now()), lab[F[n]]);
+  const o = $('o'), fe = $('f'), fs = [0, 0], lab = ['off', 'on'], flip = (n) => () => (setFlag(n, (F[n] = +!F[n])), fe.hidden = !F.f, (fs[0] = 0), (fs[1] = performance.now()), lab[F[n]]);
   fe.hidden = !F.f;
   const ui = initUI(o, lock, [
     ['wasd move · mouse look · shift sprint · space jump · f fps · esc pause', []],
@@ -151,4 +152,4 @@ async function main() {
   ui(st);
   requestAnimationFrame(frame);
 }
-main().catch((e) => { const m = document.getElementById('m'); m.textContent = 'Error: ' + e.message; m.style.display = 'flex'; });
+main().catch((e) => { const m = $('m'); m.textContent = 'Error: ' + e.message; m.style.display = 'flex'; });

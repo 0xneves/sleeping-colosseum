@@ -7,9 +7,9 @@ const sx = BREACH[0] - 35; // the nave end, looking down the hall at the breach
 export const spawn = [sx, 0.05, BREACH[1], Math.atan2(0, BREACH[0] - sx)]; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z)
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
-export const respawn = () => { P.fill(0); P[0] = spawn[0]; P[1] = spawn[1]; P[2] = spawn[2]; P[11] = P[1] + EYE; };
+export const respawn = () => { P.fill(0); [P[0], P[1], P[2]] = spawn; P[11] = P[1] + EYE; };
 respawn();
-const cp = (a, b) => { for (let i = 0; i < 6; i++) P[a + i] = P[b + i]; }; // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
+const cp = (a, b) => P.copyWithin(a, b, b + 6); // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)
 // push the capsule out of rock and slide the velocity along what it touched; walkable normals set gc
 const res = () => {

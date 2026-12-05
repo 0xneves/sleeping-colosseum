@@ -1,6 +1,6 @@
 // Quality tiers: one table, every knob monotonic Low < Medium < High; High is the unmodified look. All knobs apply at load (a tier change reloads the page once).
 export const TIERS = ['Low', 'Medium', 'High'];
-const KEY = 'hypogeum.q';
+const KEY = '97.q';
 const PX = KEY.slice(0, -1); // flag keys share the tier key's prefix: PX + 'b' (view bob), PX + 'f' (fps)
 const ls = () => { try { return localStorage; } catch { return null; } };
 // Stored tier if valid, else a device guess (Chrome caps deviceMemory at 8, so desktops get High; unknown memory gets Medium). `s` = storage (injectable for tests).

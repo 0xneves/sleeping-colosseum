@@ -9,7 +9,7 @@ import { POSES } from '../src/poses.js';
 
 const root = new URL('.', import.meta.url).pathname;
 const mark = `quiet${process.pid}x${Date.now().toString(36)}-`, label = 'quiet-test';
-const marker = `--user-data-dir=${join(tmpdir(), 'hypogeum-chrome-' + mark)}`;
+const marker = `--user-data-dir=${join(tmpdir(), '97kb-' + mark)}`;
 const extra = process.argv.slice(2), hardMs = +(process.env.SHOTS_TIMEOUT_MS || 300000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,7 +30,7 @@ for (const sg of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sg, async () => { /
   await Promise.race([new Promise((r) => child.on('exit', r)), sleep(8000)]);
   try { child.kill('SIGKILL'); } catch {}
   for (const p of chromeTree(psRows(), marker).tree) { try { process.kill(p, 'SIGKILL'); } catch {} }
-  rmSync(join(tmpdir(), 'hypogeum-chrome-' + mark), { recursive: true, force: true });
+  rmSync(join(tmpdir(), '97kb-' + mark), { recursive: true, force: true });
   console.error(`quiet-test: ${sg}, cleaned up`); process.exit(130);
 });
 let out = ''; child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (out += d));

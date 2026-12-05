@@ -1,4 +1,4 @@
-export const TITLE = 'Hypogeum'; // the one place to rename (template.html <title> is only the pre-script fallback; a test keeps it equal)
+export const TITLE = 'Sleeping Colosseum'; // provisional working title: the ONE place to rename (start screen and tab title derive from it)
 // Menu state: 0 start, 1 playing, 2 paused. e: 'lock' (pointer lock taken), 'unlock' (lock lost, blur, Esc), 'err' (lock refused: nothing changes, the menu stays).
 export const next = (s, e) => (e == 'lock' ? 1 : e == 'unlock' && s == 1 ? 2 : s);
 const el = (t, x) => Object.assign(document.createElement(t), x);

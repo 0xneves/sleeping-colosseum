@@ -37,7 +37,7 @@ if (flag('--server')) {
 const out = resolve(root, 'shots', label);
 mkdirSync(out, { recursive: true });
 const HARD_MS = +(process.env.SHOTS_TIMEOUT_MS || 300000);
-const profile = mkdtempSync(join(tmpdir(), `hypogeum-chrome-${process.env.SHOTS_MARK || ''}`));
+const profile = mkdtempSync(join(tmpdir(), `97kb-${process.env.SHOTS_MARK || ''}`));
 const marker = `--user-data-dir=${profile}`;
 const win = { width: W, height: H };
 const args = [
