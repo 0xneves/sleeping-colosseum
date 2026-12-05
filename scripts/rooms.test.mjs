@@ -215,7 +215,7 @@ const run = async (t) => {
     return { N, sp, key };
   };
   const reached = (B, x, z, tol = 0.6) => { const i = Math.round((x - B.sp[0]) / ST), j = Math.round((z - B.sp[2]) / ST), r = Math.ceil(tol / ST); for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if (B.N.get(B.key(i + a, j + b)) != null && Math.hypot(B.sp[0] + (i + a) * ST - x, B.sp[2] + (j + b) * ST - z) <= tol) return true; return false; };
-  await t(`rooms: WALK, ${N_WALK} seeds: density BFS at .5 m with the walker's clearance (3 spheres R .3, step <= .4) from the spawn pose reaches every room, every door and the END sigil ring (+ sealed-door negative control)`, () => {
+  await t(`rooms: WALK, ${N_WALK} seeds: density BFS at .4 m (hops a <= .4 m riser) with the walker's clearance (3 spheres R .3, step <= .4) from the spawn pose reaches every room, every door and the END sigil ring (+ sealed-door negative control)`, () => {
     let nodes = 0, nr = 0;
     T('walk', () => {
       for (let i = 0; i < N_WALK; i++) {
