@@ -10,7 +10,7 @@ export async function initGPU(canvas) {
   if (!ad) return say('This needs a WebGPU browser (Chrome/Edge)');
   const i = ad.info || {};
   window.__gpu = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join('/') + (ad.isFallbackAdapter ? ' (fallback)' : '');
-  const device = await ad.requestDevice({ requiredFeatures: ['timestamp-query'].filter((f) => ad.features.has(f)) }), ts = device.features.size; // only that one feature can be enabled
+  const device = await ad.requestDevice({ requiredFeatures: ['timestamp-query'].filter((f) => ad.features.has(f)) }), ts = device.features.has('timestamp-query'); // never count features: Chrome adds implicit ones
   device.lost.then((i) => say('GPU device lost: ' + (i.message || i.reason)));
   const ctx = canvas.getContext('webgpu');
   const format = gpu.getPreferredCanvasFormat();
