@@ -45,9 +45,9 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
 }), sec([368, 17, -104], [190, 40, 162], { // arena A: 95 x 20 x 81 m at 0.5 m (x 61.87 .. 156.87); rs = respawn inside it, at the vomitorium mouth; own growth (wild: moonlit tiers are planted too; the hall keeps its lit floor bare) from its own 0.3 share over the whole bowl; os = its light bake at 1 m (a quarter of the cells of the hall's 0.5 m grid would be 8x the work); y = scan start above the top tier. Listed BEFORE U: where they overlap (the ramp, x 61.87 .. 63.62) the walker reads A, whose coarse samples are all repaired; U's last sample column is only half shared with A, and a boundary column is never repaired
   vox: 0.5, os: 1, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3], wild: 1, share: 0.3, sz: 0.42, y: [16.5, 2.5], c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32],
   poses: [
-    { name: 'rampmouth', position: [71.5, 7.2, -6.3], yaw: 0.18, pitch: 0.3, fov: 0.65 },
+    { name: 'rampmouth', position: [69.3, 7.2, -6.3], yaw: 0.15, pitch: 0.22, fov: 0.65 },
     { name: 'arenafloor', position: [100, 7.5, -2], yaw: 0.115, pitch: 0.22, fov: 0.6 },
-    { name: 'toptier', position: [66.4, 12.4, 5.7], yaw: -0.02, pitch: 0.06, fov: 0.65 },
+    { name: 'toptier', position: [66.4, 12.4, 5.7], yaw: 0.06, pitch: 0.12, fov: 0.65 },
   ],
 }), sec([229, 10, 8], [146, 34, 96], { // undercroft U: 36.5 x 8.5 x 24 m at 0.25 m, its first 3 sample columns are the hall's last 3 (x 27.12 .. 27.62); its core runs one coarse cell (0.5 m) past the cut at x 62.37 so the mixed-resolution seam in the ramp is covered twice; lift .45 = ambient floor under the vaults (below .5: the corridor's masonry scale stays off); own sparse damp growth (0.1 share) around the barrels
   core: [[2, 0, 0], [143, 34, 96]], lift: 0.45, share: 0.1, sz: 0.55, y: [3.2, 1.5], c: [45, 0], d: [18, 8], ds: [17, 7.5], f: [19, 8], fs: [18.5, 7.5],
