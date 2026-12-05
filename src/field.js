@@ -191,28 +191,23 @@ export async function projectMesh(device, { proj: pipe }, P, count, vbuf, nv) {
   ub.destroy(); pb.destroy();
   return vb;
 }
-// Streaming twins of computeField / projectMesh: generators for tools/ and the streamer (src/stream.js `pump`). Each submits ONE slice of GPU work per step (so a frame never waits on a whole room), then yields; the last yield is a Promise
-// (readback / queue drain). fieldG returns the density grid (Float32Array); projG returns the GPU vertex buffer. A z slab of 24 samples writes its own sub-range of the buffer (offsets stay 256-aligned while nx * ny is a multiple of 8).
+// Streaming twins of computeField / projectMesh: generators for the streamer (src/stream.js `pump`). Each submits its GPU work, yields a Promise (readback / queue drain) and returns the result: fieldG the density grid (Float32Array),
+// projG the GPU vertex buffer. A room grid is small (42 x 30 x 42 samples, END 74 x 30 x 74: 0.2 - 0.7 MB), so the density is ONE dispatch (no slabs: buffer offsets would have to be 256-aligned); the projection is chunked per 32k vertices.
 export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
-  const [nx, ny, nz] = dims, bytes = nx * ny * nz * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
-  const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST), tmp = [pb, db, rb];
-  for (let z = 0; z < nz; z += 24) {
-    const n = Math.min(24, nz - z), ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
-    new Uint32Array(ud, 0, 4).set([nx, ny, n, count]);
-    new Float32Array(ud, 16, 4).set([origin[0], origin[1], origin[2] + z * vox, vox]);
-    device.queue.writeBuffer(ub, 0, ud); tmp.push(ub);
-    const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 2, resource: { buffer: db, offset: z * nx * ny * 4, size: n * nx * ny * 4 } }] });
-    const e = device.createCommandEncoder(), p = e.beginComputePass();
-    p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(n / 4)); p.end();
-    device.queue.submit([e.finish()]);
-    yield;
-  }
-  const e = device.createCommandEncoder();
+  const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
+  const ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
+  new Uint32Array(ud, 0, 4).set([...dims, count]);
+  new Float32Array(ud, 16, 4).set([...origin, vox]);
+  device.queue.writeBuffer(ub, 0, ud);
+  const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+  const e = device.createCommandEncoder(), p = e.beginComputePass();
+  p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(dims[0] / 4), Math.ceil(dims[1] / 4), Math.ceil(dims[2] / 4)); p.end();
   e.copyBufferToBuffer(db, 0, rb, 0, bytes);
   device.queue.submit([e.finish()]);
   yield rb.mapAsync(GPUMapMode.READ);
   const out = new Float32Array(rb.getMappedRange().slice(0));
-  rb.unmap(); tmp.forEach((b) => b.destroy());
+  rb.unmap(); [ub, pb, db, rb].forEach((b) => b.destroy());
   return out;
 }
 export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {

@@ -47,7 +47,7 @@ export const stamp = (cx, cy, cz, hx, hy, hz, r, q) => GR.forEach(({ D, n: N, o,
 // The layout's abutting carve boxes leave seams where D reads ~0.1 m of clearance in open air: a wall to a 0.3 m capsule. Re-solve the clearance of air cells by fast sweeping the eikonal equation from the true surface cells; only a value more than 0.15 m too small is raised.
 function* eikG(c, [nx, ny, nz], V) { // generator: yields once per z slab (the streamer time-slices it)
   const m = nx * ny, N = c.length, u = new F32(N).fill(1e9), g = (o, a, n) => (o ? n - 2 - a : 1 + a);
-  for (let n = m; n < N - m; n++) if (c[n] <= 0 && [1, nx, m].some((d) => c[n - d] > 0 || c[n + d] > 0)) u[n] = -c[n];
+  for (let z = 1; z < nz - 1; z++, yield) for (let n = z * m; n < (z + 1) * m; n++) if (c[n] <= 0 && [1, nx, m].some((d) => c[n - d] > 0 || c[n + d] > 0)) u[n] = -c[n];
   for (let o = 0; o < 8; o++) for (let a = 0; a < nz - 2; a++, yield) for (let b = 0; b < ny - 2; b++) for (let e = 0; e < nx - 2; e++) {
     const n = g(o & 1, e, nx) + nx * (g(o & 2, b, ny) + ny * g(o & 4, a, nz));
     if (c[n] > 0) continue;
@@ -56,7 +56,7 @@ function* eikG(c, [nx, ny, nz], V) { // generator: yields once per z slab (the s
     if (r > x) { r = (l + x + Math.sqrt(mmax(2 * V * V - (l - x) ** 2, 0))) / 2; if (r > h) { const s = l + x + h; r = (s + Math.sqrt(mmax(s * s - 3 * (l * l + x * x + h * h - V * V), 0))) / 3; } }
     u[n] = mmin(u[n], r);
   }
-  for (let n = 0; n < N; n++) if (c[n] <= 0 && u[n] < 1e8 && u[n] + c[n] > 0.15) c[n] = -u[n];
+  for (let z = 0; z < nz; z++, yield) for (let n = z * m; n < (z + 1) * m; n++) if (c[n] <= 0 && u[n] < 1e8 && u[n] + c[n] > 0.15) c[n] = -u[n];
 }
 const eik = (...a) => { for (const _ of eikG(...a)); };
 // Grids a and b (b the newer) share the samples where they overlap on the lattice (a coarse grid's samples are every r-th sample of a fine one; a sample of b that falls between a's is not shared). Each repair sweep skips its grid's outermost layer, so a shared sample takes the value of the grid it is interior to (a's when both are) and is written to both: the lookup then reads one field on either side of the seam.
