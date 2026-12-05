@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gen, hash, ARCHS, MASK, rotMask, CELL, DX, DZ } from '../src/gen.js';
 
 const SEEDS = 1000, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const GOLD = [[1, 3435245392], [12345, 3104020311], [0xdeadbeef, 4201463172]];
+const GOLD = [[1, 248851888], [12345, 3522356519], [0xdeadbeef, 522279010]];
 
 // every invariant; returns a list of failure strings (empty = valid)
 export const check = (m) => {
@@ -76,6 +76,9 @@ const run = async (t) => {
   const dt = performance.now() - t0, mm = (a) => `${Math.min(...a)}/${(a.reduce((x, y) => x + y) / a.length).toFixed(1)}/${Math.max(...a)}`;
   await t(`gen: ${SEEDS} seeds satisfy every invariant (connected, door-matched, no overlap, arch/rot, path, loops, dead ends, no identical neighbours, unique seeds, deterministic)`, () => {
     assert.deepEqual(bad.slice(0, 5), []);
+  });
+  await t('gen: a few loops per maze (min >= 2, average >= 2.5 over the sweep)', () => {
+    assert.ok(Math.min(...st.loops) >= 2 && st.loops.reduce((a, b) => a + b) / SEEDS >= 2.5, st.loops.slice(0, 9).join());
   });
   await t('gen: golden hashes for fixed seeds (cross-machine drift guard)', () => {
     for (const [s, h] of GOLD) assert.equal(hash(gen(s)), h, `seed ${s}`);

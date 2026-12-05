@@ -80,13 +80,14 @@ const attempt = (seed, S, W, H) => {
     const d = r(4), a = rooms[q].x + DX[d], b = rooms[q].z + DZ[d];
     if (inG(a, b) && cell[b * W + a] < 0) { link(rooms[q].z * W + rooms[q].x, b * W + a); add(rooms.length, a, b, 1, 1, -1); last = rooms.length - 1; } else if (r(3) == 0) last = -1;
   }
-  // loops: open 10-20% of the closed shared edges between branch / mid-path rooms (not spawn, not END)
+  // loops: open 2-4 (at least) or 20-35% of the closed shared edges between branch / mid-path rooms (not spawn, not END)
   const el = [];
   for (let c = 0; c < N; c++) for (let d = 1; d < 3; d++) {
     const a = c % W + DX[d], b = ((c / W) | 0) + DZ[d], n = b * W + a, u = cell[c], v = inG(a, b) ? cell[n] : -1;
     if (u > 0 && v > 0 && u != E && v != E && !open.has(key(c, n))) el.push([c, n]);
   }
-  for (let k = Math.max(1, (el.length * (10 + r(11)) / 100) | 0); k-- > 0 && el.length;) link(...el.splice(r(el.length), 1)[0]);
+  if (el.length < 2) return 0;
+  for (let k = Math.max(2 + r(3), (el.length * (20 + r(16)) / 100) | 0); k-- > 0 && el.length;) link(...el.splice(r(el.length), 1)[0]);
   // doors, dead ends
   for (const o of rooms) {
     for (let i = 0; i < o.w * o.d; i++) {
