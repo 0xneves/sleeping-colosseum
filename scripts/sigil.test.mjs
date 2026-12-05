@@ -8,7 +8,7 @@ import { SOLID_WGSL } from '../src/shaders.js';
 import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
-const SG = W.match(/const SGP=array<vec4<f32>,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
+const SG = W.match(/const SGP=array<V4,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
 const nums = SG && [...SG[2].matchAll(/vec4\(([^)]*)\)/g)].map((m) => m[1].split(',').map(Number));
 const places = nums && Array.from({ length: nums.length / 2 }, (_, i) => ({ pos: nums[2 * i].slice(0, 3), size: nums[2 * i][3], face: nums[2 * i + 1].slice(0, 3), seed: nums[2 * i + 1][3] }));
 

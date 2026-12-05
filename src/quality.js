@@ -43,7 +43,7 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'sigil', position: [-57.5, 0.5, 0.9], yaw: -2.06, pitch: -0.15, fov: 0.3 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
 }), sec([368, 17, -104], [190, 40, 162], { // arena A: 95 x 20 x 81 m at 0.5 m (x 61.87 .. 156.87); rs = respawn inside it, at the vomitorium mouth; own growth (wild: moonlit tiers are planted too; the hall keeps its lit floor bare) from its own 0.3 share over the whole bowl; os = its light bake at 1 m (a quarter of the cells of the hall's 0.5 m grid would be 8x the work); y = scan start above the top tier. Listed BEFORE U: where they overlap (the ramp, x 61.87 .. 63.62) the walker reads A, whose coarse samples are all repaired; U's last sample column is only half shared with A, and a boundary column is never repaired
-  vox: 0.5, os: 1, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3], wild: 1, share: 0.3, sz: 0.55, y: [16.5, 2.5], c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32],
+  vox: 0.5, os: 1, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3], wild: 1, share: 0.3, sz: 0.42, y: [16.5, 2.5], c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32],
   poses: [
     { name: 'rampmouth', position: [71.5, 7.2, -6.3], yaw: 0.18, pitch: 0.3, fov: 0.65 },
     { name: 'arenafloor', position: [100, 7.5, -2], yaw: 0.115, pitch: 0.22, fov: 0.6 },

@@ -100,7 +100,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
   const pose = (x, z, d) => PS.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
   const put = (k, x, z, s, tint) => {
     if (out[k].length >= lim[k] || M.abs(x - Cx) > Fx || M.abs(z - Cz) > Fz) return 0;
-    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
+    if (pose(x, z, 2.5 + s * 0.4 + 3 * (K.wild | 0)) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z, Y), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && !K.wild && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
     out[k].push([x, g, z, r(), s *= K.sz || 1, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
