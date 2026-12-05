@@ -8,9 +8,9 @@ import { CAP } from './stream.js';
 import { TOP, placeSigil } from './rooms.js';
 import { norm, cross, dot } from './util.js';
 
-const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
-const AMB = [0.11, 0.19, 0.29, 0]; // night-sky ambient (linear), scaled by openness in the shader
-const BOUNCE = 0.4; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
+const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
+const AMB = [0.077, 0.133, 0.203, 0]; // night-sky ambient (linear), scaled by openness in the shader
+const BOUNCE = 0.1; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
 const RPS = 32; // floats per room in the room-params buffer RP (8 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
 const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)

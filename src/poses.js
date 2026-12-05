@@ -15,16 +15,19 @@ export const VIEWS = ['spawn', 'lit', 'door', 'end'];
 const OUT = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // outward direction of door side s (x, z)
 export const views = (m, dens) => {
   const air = (x, y, z) => !dens || dens(x, y, z) < -0.3, E = 1.6;
-  const look = (name, room, p, t, fov) => { const d = Math.hypot(t[0] - p[0], t[2] - p[2]); return { name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], d), fov }; };
+  const look = (name, room, p, t, fov) => { const d = Math.hypot(t[0] - p[0], t[2] - p[2]); return { name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], d), fov, target: t }; };
   const clear = (p, t) => [0, 0.2, 0.4, 0.6, 0.8].every((k) => air(p[0] + (t[0] - p[0]) * k, p[1] + (t[1] - p[1]) * k, p[2] + (t[2] - p[2]) * k)) && air(p[0], p[1] - E + 0.4, p[2]);
   const [a, b, c] = m.path, I = (id) => roomInfo(m, id), sp = I(m.spawn).spawn, V = { spawn: { name: 'spawn', room: m.spawn, position: [sp.pos[0], sp.pos[1] + E, sp.pos[2]], yaw: sp.yaw, pitch: 0.04, fov: 0.75 } };
-  const behind = (id, d, from, ht) => { // stand d metres inside room id's door (from = index of the door), look out through it
+  const behind = (id, d, from, ht, nm = 'door') => { // stand d metres inside room id's door (from = index of the door), look out through it
     const D = I(id).doors[from], [ox, oz] = OUT[D.side];
-    for (const k of [3.5, 3, 2.5, 2]) { const p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k], t = [D.p[0] + ox * d, D.p[1] + D.h * ht, D.p[2] + oz * d]; if (clear(p, t)) return look('door', id, p, t, 0.8); }
-    return look('door', id, [D.p[0] - ox * 3, D.p[1] + E, D.p[2] - oz * 3], [D.p[0] + ox * d, D.p[1] + D.h * ht, D.p[2] + oz * d], 0.8);
+    for (const k of [3.5, 3, 2.5, 2]) { const p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k], t = [D.p[0] + ox * d, D.p[1] + D.h * ht, D.p[2] + oz * d]; if (clear(p, t)) return look(nm, id, p, t, 0.8); }
+    return look(nm, id, [D.p[0] - ox * 3, D.p[1] + E, D.p[2] - oz * 3], [D.p[0] + ox * d, D.p[1] + D.h * ht, D.p[2] + oz * d], 0.8);
   };
   const r1 = m.path.length > 1 ? b : a, nx = m.path.length > 2 ? c : b;
   V.door = behind(r1, 6, Math.max(0, I(r1).doors.findIndex((d) => d.to == nx)), 0.45);
+  V.door1 = { ...V.door, name: 'door1' };
+  const r2 = [nx, ...m.path.slice(3), ...m.rooms.map((r) => r.id)].find((id) => id != null && id != r1 && id != m.end && I(id).doors.length > 1) ?? r1, n2 = m.path[m.path.indexOf(r2) + 1]; // door2: a second room, another doorway
+  V.door2 = behind(r2, 6, Math.max(0, I(r2).doors.findIndex((d) => d.to == n2)), 0.45, 'door2');
   let lr, L, tg, best;
   for (const id of [b, c, ...m.path.slice(3), ...m.rooms.map((r) => r.id)]) { // first room (path order, then any) with a standing spot that sees its patch
     if (id == null || id == m.end || !I(id).lit) continue;

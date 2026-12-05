@@ -10,6 +10,8 @@ import { MOON, BOUNDS } from '../src/light.js';
 import { S1_ORIGIN, VOX as QVOX } from '../src/quality.js';
 import { collide } from '../src/sdf.js';
 import * as pl from '../src/player.js';
+import { views } from '../src/poses.js';
+import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
@@ -295,6 +297,24 @@ const run = async (t) => {
   console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}`);
   console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
+  await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {
+    for (const seed of [1, 42]) {
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...views(m, d), ...archViews(m, d) }, seen = new Set();
+      for (const n of ['straight', 'bend', 'tee', 'chamber', 'door1', 'door2', 'end']) {
+        const v = V[n], f = c.info[v.room], [x0, z0, x1, z1] = f.cell, [x, y, z] = v.position;
+        assert.equal(v.name, n);
+        assert.ok(x > x0 && x < x1 && z > z0 && z < z1, `${seed} ${n}: eye inside room ${v.room}'s cell`);
+        assert.ok(d(x, y, z) < -0.3 && d(x, f.fy + 0.4, z) < -0.3 && Math.abs(y - f.fy - 1.6) < 1e-9, `${seed} ${n}: eye in free air at 1.6 m`);
+        const hd = Math.hypot(v.target[0] - x, v.target[2] - z);
+        assert.ok(Math.abs(Math.atan2(v.target[2] - z, v.target[0] - x) - v.yaw) < 1e-9 && Math.abs(Math.atan2(v.target[1] - y, hd) - v.pitch) < 1e-9, `${seed} ${n}: it looks at its target`);
+        if (['straight', 'bend', 'tee', 'chamber'].includes(n)) assert.ok(Math.hypot(v.target[0] - f.lit[0], v.target[2] - f.lit[2]) < 3 && v.target[1] >= f.fy && v.target[1] < f.fy + 2.4, `${seed} ${n}: target is the patch and its beam`);
+        else if (n == 'end') assert.ok(Math.hypot(v.target[0] - f.sigil.ring[0][0] + 3, v.target[2] - f.sigil.ring[0][2]) < 1e-6, `${seed} ${n}: target is the ring centre`);
+        else assert.ok(f.doors.some((D) => Math.abs(Math.hypot(v.target[0] - D.p[0], v.target[2] - D.p[2]) - 6) < 0.05), `${seed} ${n}: target lies 6 m beyond a doorway of its room`);
+        seen.add(n.startsWith('door') ? v.position.join() : n);
+      }
+      assert.equal(seen.size, 7, 'door1 and door2 are two different places');
+    }
+  });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('rooms.test.mjs')) {

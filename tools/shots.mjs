@@ -23,7 +23,7 @@ import { gen } from '../src/gen.js';
 import { roomsOf } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { pngStats } from './pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg } from './viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
@@ -141,7 +141,7 @@ try {
   };
   // Room views: per seed ONE page load at the spawn view, then window.__tp teleports to each other view and waits for the page's own __ready (walker room + ring 1 drawable) before the shot. Views are computed in Node from gen / rooms (with the CPU density twin, so none stands in rock).
   const shootViews = async (seed) => {
-    const m = gen(seed), c = roomsOf(m), V = roomViews(m, (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z)), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
+    const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
     await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });

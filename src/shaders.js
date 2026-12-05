@@ -131,7 +131,7 @@ fn gp(p:V3)->V3{return (p-sg.o.xyz)/sg.s.xyz;}
 const FG = `
 const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
 fn ss(a:f32,b:f32,x:f32)->f32{return smoothstep(a,b,x);} // scalar alias (saves bytes)
-fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return .03*select(1.,.25,false)*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
+fn ftau(y0:f32,ey:f32,t:f32)->f32{let k=FB*ey*t;return .022*select(1.,.25,false)*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
 `;
 export const SOLID_WGSL = SDF + UD + FG + `
 // moon = dir, mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
@@ -466,7 +466,7 @@ var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch
 for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if u32(RP[B+2u].w)==0u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*ss(.96,.995,md))*(1.-.4*ss(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
-return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.0185*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.012,d);}
+return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.014*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.007,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
 fn tp(uv:V2,o:f32)->V3{let r=o/V2(textureDimensions(H));
 return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
@@ -484,9 +484,9 @@ let fs=V2(textureDimensions(H));let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px
 if h.a>100.{t=70.;if e.y>.01{t=clamp((RP[0].x+1.-y0)/e.y,0.,t);}}
 let tr=exp(-ftau(y0,e.y,t)*(1.-.3*ss(.3,.8,e.y)*step(100.,h.a)));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.022,.05,.08),vec3(.09,.15,.24),m*.3);
-let sh=shf(px,h.a);return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.05*(1.-.7*step(100.,h.a)),vec3(.0035,.009,.012),step(100.,h.a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
+let sh=shf(px,h.a);return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.06*(1.-.7*step(100.,h.a)),vec3(.0035,.009,.012),step(100.,h.a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
 @fragment fn pf(@builtin(position) p:V4)->@location(0) V4{
-let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*1.95;
+let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*1.9;
 let l=dot(c,vec3(.3,.5,.2));c=c*mix(vec3(.84,1.03,1.1),vec3(1.),ss(0.,.5,l));c=mix(c,vec3(l),ss(.8,3.,l)*.35);
 let v=p.xy/V2(textureDimensions(H))*2.-1.;c=c*(1.-.34*dot(v,v)*.5);
 c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3(0.),vec3(1.));

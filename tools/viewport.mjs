@@ -1,4 +1,6 @@
 // Pure helpers for the shots harness options: viewport, menu state list, camera list, shot plan, probe limits (no browser, no fs).
+import { roomInfo } from '../src/rooms.js';
+import { MOON } from '../src/light.js';
 export const DEFAULT_VIEWPORT = [1600, 900];
 // "1600x900,390x844" -> [[1600,900],[390,844]]; throws on anything else (sizes 1..8192, duplicates dropped).
 export function parseViewports(s) {
@@ -66,7 +68,32 @@ export function govArg(A) {
   return out;
 }
 // --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
-export const VIEW_NAMES = ['spawn', 'lit', 'door', 'end'];
+export const ARCH_VIEWS = ['straight', 'bend', 'tee', 'chamber'];
+export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS];
+// Archetype views (Node only, for the capture harness): per archetype present in the maze, one composed view from eye height 1.6 m inside a room (spawn / END excluded, a room used once), looking at the middle of the moon beam (patch up to 2.4 m on the moon ray, the points that lie in air)
+// so the light well, the beam and the patch share the frame; the standing spot is picked from a 0.5 m grid with the CPU density twin dens (air at the eye, knees and along the lines to the beam points; 2.6..7.5 m from the target; prefers a spot
+// not in line with the moon azimuth and near a doorway). tee falls back to a cross room. -> { name: { name, room, position, yaw, pitch, fov, target } }, absent archetypes have no entry.
+export function archViews(m, dens) {
+  const air = (x, y, z) => !dens || dens(x, y, z) < -0.3, E = 1.6, I = (id) => roomInfo(m, id), V = {}, skip = new Set([m.spawn, m.end]), my = MOON[1];
+  const clear = (p, t) => { const n = Math.ceil(Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2]) / 0.3); for (let k = 0; k <= n; k++) if (!air(...[0, 1, 2].map((a) => p[a] + (t[a] - p[a]) * 0.75 * k / n))) return false; return true; }; // the first 75% of the line (the patch itself lies on the floor)
+  const pick = (name, arch) => {
+    let best = null;
+    for (const id of m.rooms.map((r) => r.id).filter((id) => I(id).arch == arch && !skip.has(id)).slice(0, 4)) {
+      const f = I(id), [x0, z0, x1, z1] = f.cell, K = [0.05, 0.8, 1.6, 2.4].map((h) => [f.lit[0] + MOON[0] * h / my, f.fy + h, f.lit[2] + MOON[2] * h / my]).filter((k, i) => !i || air(...k)), T = [0, 1, 2].map((a) => K.reduce((t, k) => t + k[a], 0) / K.length); // the patch and the beam points that lie in air
+      for (let x = x0 + 0.8; x <= x1 - 0.8; x += 0.5) for (let z = z0 + 0.8; z <= z1 - 0.8; z += 0.5) {
+        const p = [x, f.fy + E, z], dT = Math.hypot(T[0] - x, T[2] - z);
+        if (dT < 2.6 || dT > 7.5 || !air(x, p[1], z) || !air(x, f.fy + 0.4, z) || !K.every((k) => clear(p, k))) continue;
+        const c = ((T[0] - x) * MOON[0] + (T[2] - z) * MOON[2]) / dT / Math.hypot(MOON[0], MOON[2]), dd = Math.min(...f.doors.map((d) => Math.hypot(d.p[0] - x, d.p[2] - z))), sc = (1 - Math.abs(c)) + (dd < 3.2 ? 0.7 : 0) + dT / 10;
+        if (!best || sc > best.sc) best = { sc, id, p, T };
+      }
+    }
+    if (best) V[name] = { name, room: best.id, position: best.p, yaw: Math.atan2(best.T[2] - best.p[2], best.T[0] - best.p[0]), pitch: Math.atan2(best.T[1] - best.p[1], Math.hypot(best.T[0] - best.p[0], best.T[2] - best.p[2])), fov: 0.8, target: best.T };
+    if (best) skip.add(best.id);
+  };
+  for (const a of ARCH_VIEWS) pick(a, a);
+  if (!V.tee) pick('tee', 'cross');
+  return V;
+}
 export function seedArg(A) {
   const v = optArg(A, '--seed');
   if (v === undefined) return undefined;
