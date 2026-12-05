@@ -1,14 +1,14 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL } from './gen.js';
-import { roomSector, roomInfo, roomsOf, TOP } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
+import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
 import { gridDens, rubbleG } from './decor.js';
 import { growG, growKinds } from './flora.js';
-import { bakeOpen, bakeGlow } from './light.js';
+import { bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick } from './ui.js';
@@ -44,10 +44,11 @@ async function main() {
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
-    const dens = gridDens(D, dims, origin, vox), op = bakeOpen(dens, origin, dims.map((d) => d * vox), OPEN_STEP, TOP); yield; mark('open');
+    const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, TOP); mark('open');
     const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
+    placeSigil(info, dens); yield; mark('sigil'); // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
     if (!SS.live.includes(id)) { vb.destroy(); dt.destroy(); have.delete(id); return; } // evicted while it was building
     collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); rooms.set(id, DEV ? { grid, cpu: { collision: grid.byteLength, meshVertices: mesh.vbuf.byteLength, meshIndices: mesh.idx.byteLength, instances: dec.inst.byteLength + fl.inst.byteLength } } : { grid }); have.add(id); refresh(); mark('commit');
     if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });

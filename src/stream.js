@@ -3,6 +3,7 @@
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ } from './gen.js';
+import { bakeOpen } from './light.js';
 export const CAP = 12, PRE = 6, SHADOW_Y = [-1.5, 6.5];
 // Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
 export const roomAt = (m, x, z) => {
@@ -61,4 +62,10 @@ export function pump(j, ms, now = () => performance.now()) {
     if (r.value && r.value.then) { j.wait = 1; r.value.then(() => (j.wait = 0), (e) => ((j.err = e), (j.done = 1))); return; }
     if (now() - t >= ms) return;
   }
+}
+// bakeOpen in z slabs of `sl` cells (a generator, one slab per step, result identical to one bakeOpen call: the z axis is the slowest in the texel order, so a slab is a contiguous sub-box of the same lattice).
+export function* bakeOpenG(dens, origin, size, step, top, sl = 2) {
+  const n = size.map((v) => Math.round(v / step)), row = 4 * n[0] * n[1], out = new Uint8Array(row * n[2]);
+  for (let k = 0; k < n[2]; k += sl) { const c = Math.min(sl, n[2] - k); out.set(bakeOpen(dens, [origin[0], origin[1], origin[2] + k * step], [size[0], size[1], c * step], step, top), k * row); yield; }
+  return out;
 }

@@ -2,10 +2,17 @@
 import assert from 'node:assert/strict';
 import { gen, CELL, DX, DZ } from '../src/gen.js';
 import { roomSector, roomsOf } from '../src/rooms.js';
-import { evalDensityCPU } from '../src/field.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump } from '../src/stream.js';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from '../src/stream.js';
+import { readFileSync } from 'node:fs';
+import { surfaceNetsG } from '../src/mesh.js';
+import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
+import { growG, growKinds, plantGeo } from '../src/flora.js';
+import { bakeOpen, bakeGlow } from '../src/light.js';
+import { OPEN_STEP } from '../src/quality.js';
+import { roomInfo as rInfo, TOP, placeSigil } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
 import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
 import { evalGridCPU } from '../src/field.js';
@@ -228,6 +235,40 @@ const run = async (t) => {
         assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
       }
     }
+  });
+  await t('stream: every CPU stage of the build job is resumable (main.js yields to each stage); bakeOpenG equals bakeOpen', () => {
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    for (const f of ['surfaceNetsG', 'bakeOpenG', 'growG', 'rubbleG', 'collideG', 'fieldG', 'projG']) assert.ok(new RegExp('yield\\* ' + f + '\\(').test(src), `main.js build: ${f} must run under yield*`);
+    assert.ok(!/[^A-Za-z]bakeOpen\(/.test(src.replace(/\/\/.*$/gm, '')), 'main.js must not call the monolithic bakeOpen');
+    assert.ok(/placeSigil\(info, dens\); yield/.test(src), 'the sigil search is its own step, not part of the commit');
+    const m = gen(7), sc = roomSector(m, m.path[2]), D = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), dens = gridDens(D, sc.dims, sc.origin, sc.vox), size = sc.dims.map((d) => d * sc.vox);
+    const g = bakeOpenG(dens, sc.origin, size, OPEN_STEP, TOP); let r, y = 0; while (!(r = g.next()).done) y++;
+    assert.deepEqual(r.value, bakeOpen(dens, sc.origin, size, OPEN_STEP, TOP), 'slabbed openness bake is byte-identical');
+    assert.ok(y >= Math.ceil(size[2] / OPEN_STEP / 2), 'one yield per 2-cell z slab, got ' + y);
+  });
+  await t('stream: CPU build stages (seeds 7, 1, 42, main path incl. END): yield per bounded unit, max single-step ms per stage (report), soft bound 12 ms', () => {
+    const DG = decorGeo(), PG = plantGeo(), T = {}, Y = {}, ends = [];
+    const drain = (k, g, min) => { let r, y = 0, mx = 0; for (;;) { const t0 = performance.now(); r = g.next(); mx = Math.max(mx, performance.now() - t0); if (r.done) break; y++; } T[k] = Math.max(T[k] || 0, mx); (Y[k] ||= []).push([y, min]); return r.value; };
+    const once = (k, f) => { const t0 = performance.now(), v = f(); T[k] = Math.max(T[k] || 0, performance.now() - t0); return v; };
+    let rooms = 0;
+    for (const seed of [7, 1, 42]) {
+      const m = gen(seed), kinds = growKinds(roomsOf(m).info), live = [];
+      for (const id of m.path) {
+        const sc = roomSector(m, id), { dims, origin, vox, prims, n } = sc, o = m.rooms[id], sec = { ...sc, os: OPEN_STEP }, core = coreOf(sc, o), D = evalGridCPU(prims, n, dims, origin, vox);
+        const mesh = drain('mesh', surfaceNetsG(D, dims, origin, vox, 8, core), core[1][2] - core[0][2]), dens = gridDens(D, dims, origin, vox), size = dims.map((d) => d * vox);
+        const op = drain('open', bakeOpenG(dens, origin, size, OPEN_STEP, TOP), Math.ceil(size[2] / OPEN_STEP / 2) - 1), info = rInfo(m, id);
+        const fl = drain('grow', growG(info, kinds[id], dens, 1, PG.v), 0), dec = drain('rubble', rubbleG(info, dens, DG, 1, (x, y, z) => evalDensityCPU(prims, n, x, y, z)), 20);
+        for (const c of fl.fg) once('glow (one cluster)', () => bakeGlow(op, dens, origin, size, OPEN_STEP, [c]));
+        const grid = drain('collide', collideG(sec, D), dims[2] - 2);
+        once('sigil', () => placeSigil(info, dens)); once('commit: collideAdd + seams', () => collideAdd(sec, grid, 1)); live.push(grid); if (live.length > 4) sdfDel(live.shift());
+        if (o.end) ends.push(seed); rooms++;
+        assert.ok(mesh.vcount > 0 && dec.inst.length >= 0);
+      }
+    }
+    assert.equal(ends.length, 3, 'the END court is on every main path measured');
+    for (const [k, l] of Object.entries(Y)) for (const [y, min] of l) assert.ok(y >= min, `${k}: ${y} yields < ${min} (a stage that runs in fewer steps than it has units of work)`);
+    console.log(`     max single step over ${rooms} rooms (ms, Node, this machine): ` + Object.entries(T).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' | '));
+    for (const [k, v] of Object.entries(T)) assert.ok(v < 12, `${k}: a single step took ${v.toFixed(1)} ms (soft bound 12 ms)`);
   });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;
