@@ -11,7 +11,7 @@ import { growG, growKinds } from './flora.js';
 import { bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
-import { next, menuKey, initUI, fpsTick } from './ui.js';
+import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, lp, bobT, bob } from './player.js';
 import { trackDevice, stats, rnd, MB } from './measure.js'; // DEV only (dead code in the release)
 
@@ -74,7 +74,7 @@ async function main() {
   const ui = initUI(o, lock, [
     tog('b', 'View bob'),
     tog('f', 'FPS'),
-    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), location.reload())], // last: the note under the list belongs to it
+    ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), (location.href = seedUrl(location, seed)))], // last: the note under the list belongs to it
   ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause'], seed), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {

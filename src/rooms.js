@@ -1,5 +1,6 @@
 // Room modules (pure: no DOM/GPU, no imports but gen.js, Node-importable). Turns a generated maze (gen.js) into geometry
-// (the engine's 12-float primitive records) plus a per-room descriptor. Nothing here is streamed or drawn yet.
+// (the engine's 12-float primitive records) plus a per-room descriptor. The page streams these (stream.js / main.js build each room as a mini-sector
+// from roomSector, render.js draws it); light.js, flora.js and decor.js read the descriptor. Exports: records (roomsOf / roomRecs), roomSector, roomInfo, placeSigil.
 //
 // API (all metres, world space; x east, z south, y up; cell (cx,cz) has its min corner at (cx*8, *, cz*8)):
 //   roomsOf(maze)        -> { recs: Float32Array (EVERY record of the maze in the one global order below), n, own: [Float32Array per room],
@@ -17,11 +18,11 @@
 //                           doors:[{ to, side, type, w, h, p:[x,fy,z] edge centre on the floor }],
 //                           lit:[x,fy,z] centre of the moonlit floor patch, litBox:[x0,z0,x1,z1] (area = its w*d >= 1.5 m2; test points = the centre
 //                           and the centre +- a quarter of each side), open:[x,TOP,z] centre of the roof opening (on the moon ray above lit),
-//                           sigil:{ pos, n (unit normal), seed } over the first door's lintel (END: pos = first of ring, ring:[[x,y,z,seed] x 8] on the
-//                           dais), rubble:[[x,y,z,r]], growth:{ seed, kind 0..4, density, anchors:[3 floor points] }, flies:[anchors] (few rooms,
+//                           sigil:{ pos, n (unit normal), seed } first set beside the first door, then moved onto a real jamb / wall face by placeSigil (END: a court of a ring of
+//                           eight standing stones on a flush floor, ring:[[x,y,z,seed] x 8], pos = first of ring), rubble:[[x,y,z,r]], growth:{ seed, kind 0..4, density, anchors:[3 floor points] }, flies:[anchors] (few rooms,
 //                           END has 3), spawn?:{ pos:[x,y,z], yaw } (spawn room only; yaw 0 looks +x, +yaw toward +z, faces its door) }
 // GLOBAL ORDER of records: phase 0 (every room's carves: sky, hall, arms, doors, niches, collapse), then phase 1 (adds: door frames, pilasters,
-//   columns, rubble, dais), then phase 2 (moon light wells, which carve through everything); inside a phase by room id, then creation order.
+//   columns, rubble, the END ring stones), then phase 2 (moon light wells, which carve through everything); inside a phase by room id, then creation order.
 // WORLD Y: floor fy 0 or .25 (per room: <= .25 apart at a door, step rule .4), ceilings <= 3.5, rock top TOP = 4.75 (a uniform plane; a sky carve
 //   above it reaches 1.5 m west/north, 3 m south, 12 m east of each room so the moon ray leaves into air). Doors: type 1 = 2.4 x 3 m, type 2 = 4 x 3.25 m;
 //   each room carves its own half from the cell centre to the edge + .5 m (halves overlap: abutting carves would leave a zero-thickness membrane),

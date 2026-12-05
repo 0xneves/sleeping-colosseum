@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, evt, menuKey, TITLE, fpsTick, initUI } from '../src/ui.js';
+import { next, evt, menuKey, TITLE, fpsTick, initUI, seedUrl } from '../src/ui.js';
 import { growG, roomCap } from '../src/flora.js';
 import { collideG } from '../src/sdf.js';
 import { createHash } from 'node:crypto';
@@ -193,5 +193,13 @@ export default async (t) => {
     for (const f of ['releases/README.md', 'releases/sleeping-colosseum-v1.html']) assert.ok(readFileSync(f, 'utf8').includes(TITLE), f + ' carries the title');
     if (existsSync('dist/index.html')) assert.ok(!old.test(readFileSync('dist/index.html', 'utf8')));
     assert.ok(!/<title/i.test(readFileSync('template.html', 'utf8')));
+  });
+  await t('menu.seedUrl: the quality-change reload replays the current seed, keeps other params, replaces an old seed, works on file://', () => {
+    const u = (href, s) => new URL(seedUrl({ href }, s));
+    assert.equal(u('http://h/a/index.html', 7).search, '?seed=7');
+    assert.equal(u('http://h/i.html?pose=lit&x=1', 4000000000).search, '?pose=lit&x=1&seed=4000000000');
+    assert.equal(u('http://h/i.html?seed=3&pose=lit#v', 9).href, 'http://h/i.html?seed=9&pose=lit');
+    assert.equal(seedUrl({ href: 'file:///C:/d/dist/index.html' }, 0), 'file:///C:/d/dist/index.html?seed=0');
+    assert.match(readFileSync('src/main.js', 'utf8'), /location\.href = seedUrl\(location, seed\)/, 'wired into the Quality row');
   });
 };
