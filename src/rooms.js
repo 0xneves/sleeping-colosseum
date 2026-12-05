@@ -140,8 +140,8 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       mound(hx + (hub ? 0.5 : 0), hz + (hub ? 0.5 : 0), 0.9, 0.5);
     }
   } else {
-    // END court: an open moonlit court. A low paved dais, a ring of 8 standing slabs (1.2-2 m, each different: east ones <= 1.6 m so the moon reaches the ring centre; one slipped, one broken with its chunk beside it), a broken rim of columns on the shadow side, a fallen column, heaps
-    cy(B, 1, [rc[0], fy + 0.125, rc[1]], 3.9, 0.125); // top at fy + .25 = one voxel: a .2 m step tore the dais top into black shard holes
+    // END court: an open moonlit court. A ring of 8 standing slabs (1.2-2 m, each different: east ones <= 1.6 m so the moon reaches the ring centre; one slipped, one broken with its chunk beside it), a broken rim of columns on the shadow side, a fallen column, heaps
+    // no dais: the ring stands on the flush floor (a one-voxel, .25 m step tore the surface-net mesh into black shard holes: scripts/shard.test.mjs audits the court mesh)
     const [ex, ez] = dp(d0);
     SX.forEach(({ c, n }, i) => { // slim megaliths 1.85-2.6 m (the east three <= 2 m: their shadows stop short of the ring centre), 1.1-1.3 m wide, .4 m thick; i 5 leans (stepped cap), i 3 slipped, i 6 broken short with its top fallen forward
       const h = 1.85 + 0.08 * r(10), w = 0.55 + 0.05 * r(3), x = rc[0] + c[0], z = rc[1] + c[1], tx = n[0] ? [0.2, w] : [w, 0.2], top = i == 6 ? 0.9 : i < 2 || i > 6 ? 1.15 + 0.15 * (h - 1.85) : h, st = (y0, y1, dx = 0, dz = 0) => bx(B, 0, x + dx - tx[0], x + dx + tx[0], y0, y1, z + dz - tx[1], z + dz + tx[1], 0.08, 0.1);
@@ -163,7 +163,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   for (const v of u32) hs = M(hs ^ v, 16777619);
   const [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0;
   for (let i = 0; i < 3; i++) an.push(hub || o.end ? [cx + (i & 1 ? 1 : -1) * (hw - 0.5 > 5 ? 5 : hw - 0.5), fy, cz + (i & 2 ? 1 : -1) * (hd - 0.5 > 5 ? 5 : hd - 0.5)] : [ax ? cx + (i - 1) * 2 : cx + (aw0 - 0.3), fy, ax ? cz + (aw0 - 0.3) : cz + (i - 1) * 2]);
-  const ly = o.end ? fy + 0.25 : fy, OT = o.end ? 6.1 : TOP, info = {
+  const ly = fy, OT = o.end ? 6.1 : TOP, info = {
     id: o.id, arch: o.arch, hash: hs >>> 0, fy, ch, ce, lk: k.lk, hw: o.end ? 0 : hub ? hw : 0, hd: o.end ? 0 : hub ? hd : 0, nl: C.length, cell: [X, Z, E, S],
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
@@ -209,7 +209,7 @@ export const roomSector = (m, id) => {
 };
 
 // Puts the room's sigil on a real wall: from the room centre rays go outward at eye height (fy + 1.7) in the four directions, the door wall first, at lateral offsets beside the threshold then the others; the first hit whose 1.2 x 1.2 m box is one flat rock face with air in front wins
-// (dens(x,y,z) < 0 = air, any density of the room: CPU twin or tests). Sets info.sigil.pos / n once (END keeps the ring on the dais) and returns the sigil; null pos entries stay [0,0,0] with n [0,0,0] (nothing drawn) if no wall qualifies.
+// (dens(x,y,z) < 0 = air, any density of the room: CPU twin or tests). Sets info.sigil.pos / n once (END keeps the ring on the court floor) and returns the sigil; null pos entries stay [0,0,0] with n [0,0,0] (nothing drawn) if no wall qualifies.
 export const placeSigil = (i, dens) => {
   const g = i.sigil;
   if (g.ring || g.placed) return g;
