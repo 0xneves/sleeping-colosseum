@@ -7,7 +7,7 @@ export const EYE = 1.7;
 export const spawn = SECTORS[1].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the west end of the entry corridor, looking east along it
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
-export const respawn = () => { P.fill(0); [P[0], P[1], P[2]] = spawn; P[11] = P[1] + EYE; };
+export const respawn = () => { const s = P[0] > 60 ? SECTORS[2].rs : spawn; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
 respawn();
 const cp = (a, b) => P.copyWithin(a, b, b + 6); // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)

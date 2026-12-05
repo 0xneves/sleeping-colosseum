@@ -109,11 +109,25 @@ export default async (t) => {
     assert.deepEqual([n, hx(F.inst), hx(F.geo), hx(F.anch), F.fg.length, JSON.stringify(F.draws)], [3954, '959363a41fad69cb', '56490a127bb3ab50', '9fe2c1e3f5cb9bc1', 34, '[[462,0,2623,0],[1128,462,759,2623],[252,1590,113,3382],[1200,1842,80,3495],[336,3042,379,3575]]']);
     assert.equal(hx(dec.inst), 'a357b587449351d4', 'hall decor');
   });
-  await t('hall: the hall sector prim list, density grid and light bake are bit-identical to b5aa487 (hashes pinned): only flora and the corridor changed', () => {
-    const L = sectorPrims(world(1), SC[0]);
-    assert.equal(L.count, 255);
-    assert.equal(hx(L.prims), 'c81b1e93810eb6d7', 'prim list');
+  await t('hall: the hall-only fixture (testHall(1)) is bit-identical to b5aa487 (hashes pinned): prim list, density grid, light bake', () => {
+    assert.equal(hall.count, 255);
+    assert.equal(hx(hall.prims), 'c81b1e93810eb6d7', 'prim list');
     assert.equal(hx(D), '2b41e8d00b2376e6', 'density grid');
     assert.equal(hx(O), '6bd619bb2c4b62de', 'light bake');
+  });
+  // The hall as the world builds it (sector list of world(1)): the apse recess box and the dais platform run 1.8 m further east (the vault stays) so the undercroft's first vault opens in the apse's back wall (x 28.9). Proven against 830015d by dist scratch comparison: 2 of 255 records differ (46 the recess box, 224 the dais platform), the density grid differs in 18,071 of 2,494,464 samples, all at x >= 18.37, y <= 9.37, |z| <= 8.63; air/rock flips (2,808) only in the three last sample columns (x 27.12 .. 27.62, |z| < 4.4, y 2.1 .. 8.4: the doorway volume); 13,943 changes lie within the 1.5 m surface band, 4,128 deep inside rock or air (the distance field itself); max |dD| 1.80; hall decor (370) and flora (3954) are identical instance for instance (0 moved: the scatter boxes end at x 22.5 / 22.3); the light bake differs in 1 of 1,247,232 bytes.
+  await t('hall: the hall sector of the world differs from the hall-only fixture only at the apse doorway (hashes re-pinned; flora and decor unchanged)', () => {
+    const L = sectorPrims(world(1), SC[0]), DW = globalThis.__hallW ??= evalGridCPU(L.prims, L.count, S1_DIMS, S1_ORIGIN, VOX);
+    assert.equal(L.count, 255);
+    assert.equal(hx(L.prims), '3ea67a07cdc28665', 'prim list');
+    assert.equal(hx(DW), '9b0b6a0240b2a3cf', 'density grid');
+    const dw = gridDens(DW, S1_DIMS, S1_ORIGIN, VOX), OW = bakeOpen(dw, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP);
+    assert.equal(hx(OW), '6b48a0805c976fa1', 'light bake');
+    let n = 0, flips = 0, x0 = 1e9;
+    for (let k = 0, q = 0; k < S1_DIMS[2]; k++) for (let j = 0; j < S1_DIMS[1]; j++) for (let i = 0; i < S1_DIMS[0]; i++, q++) if (!Object.is(D[q], DW[q])) { n++; x0 = Math.min(x0, S1_ORIGIN[0] + i * VOX); flips += (D[q] > 0) !== (DW[q] > 0); }
+    assert.deepEqual([n, flips], [18071, 2808]);
+    assert.ok(x0 > 18.3, 'nothing changes west of x 18.3: ' + x0);
+    const dc = makeDecor(L.prims, L.count, dw), F2 = makeFlora(dw, OW, dc.inst);
+    assert.equal(hx(dc.inst), 'a357b587449351d4'); assert.equal(hx(F2.inst), '959363a41fad69cb');
   });
 };

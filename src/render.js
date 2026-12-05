@@ -3,7 +3,7 @@ import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
 import { MOON, POOL, lightMatrix } from './light.js';
-import { VOX, OPEN_STEP, NFF, sgData } from './quality.js';
+import { OPEN_STEP, NFF, sgData } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
@@ -52,7 +52,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, secs, q) { /
     const sg = mkBuf(device, 48, GPUBufferUsage.UNIFORM, sgData(sec, z0, hall.count)), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(hall.prims.byteLength, 16), GPUBufferUsage.STORAGE, hall.prims);
     const dt = device.createTexture({ size: sec.dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: sec.dims[0] * 2, rowsPerImage: sec.dims[1] }, sec.dims);
-    const on = sec.dims.map((d) => Math.round(d * VOX / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const on = sec.dims.map((d) => Math.round(d * sec.vox / OPEN_STEP)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: ot }, dec.op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
     const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [15, sg]]; // bindings shared by every scene pipeline
     const ibuf = sb(dec.inst), gbuf = sb(dec.geo), fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo), pick = (...n) => ce.filter((c) => n.includes(c[0]));

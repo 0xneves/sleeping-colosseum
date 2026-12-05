@@ -33,10 +33,12 @@ const sd = (P, o, px, py, pz) => {
     const k0 = Math.hypot(x / sx, y / sy, z / sz), k1 = Math.hypot(x / (sx * sx), y / (sy * sy), z / (sz * sz));
     return k0 * (k0 - 1) / Math.max(k1, 1e-6);
   }
-  if (t === 4) {
-    const n = P[o + 11], tr = 2 * sx / n, m0 = Math.min(Math.max(Math.floor((x + sx) / tr), 0), n - 1), m1 = Math.min(m0 + 1, n - 1);
-    const h0 = g * (m0 + 1) * 0.5, h1 = g * (m1 + 1) * 0.5;
-    return Math.min(bx(x - (tr * (m0 + 0.5) - sx), y - h0, z, tr * 0.5, h0, sz, 0), bx(x - (tr * (m1 + 0.5) - sx), y - h1, z, tr * 0.5, h1, sz, 0));
+  if (t === 4 || t === 6) { // STAIR; t 6 = ring stair (twin of the WGSL `jt` + ring block: same constants)
+    const n = P[o + 11], tr = 2 * sx / n; let gg = g, v = 0, i = 0, X = x, Z = z;
+    if (t === 6) { const w = z * sy, h = Math.atan2(w, x) * 0.1592; i = Math.floor(h * 36); v = 1; gg = g * (1 + 0.14 * Math.sin(h * 6.28 + 1.3)); X = Math.hypot(x, w) - a; Z = 0; }
+    const jt = (m) => { if (!v) return 0; const q = hs(m, i, a | 0); return g * (0.1 * (q - 0.5) - 0.6 * (q >= 0.94 ? 1 : 0)); }, m0 = Math.min(Math.max(Math.floor((X + sx) / tr), 0), n - 1), m1 = Math.min(m0 + 1, n - 1);
+    const h0 = (gg * (m0 + 1) + jt(m0)) * 0.5, h1 = (gg * (m1 + 1) + jt(m1)) * 0.5;
+    return Math.min(bx(X - (tr * (m0 + 0.5) - sx), y - h0, Z, tr * 0.5, h0, sz, 0), bx(X - (tr * (m1 + 0.5) - sx), y - h1, Z, tr * 0.5, h1, sz, 0));
   }
   const u = a === 0 ? y : x, v = a === 2 ? y : z, w = a === 0 ? x : a === 1 ? y : z, l = Math.hypot(u, v);
   const e0 = t === 2 ? Math.abs(l - (sx + sy) * 0.5) - (sx - sy) * 0.5 : l - sx, e1 = Math.abs(w) - sz;
@@ -54,6 +56,7 @@ const bounds = (P, count) => {
     const o = i * STRIDE, t = P[o], a = P[o + 3], c = [P[o + 4], P[o + 5], P[o + 6]], s = [P[o + 8], P[o + 9], P[o + 10]];
     let h = s;
     if (t === 1 || t === 2) h = [0, 1, 2].map((q) => (q === a ? s[2] : s[0]));
+    if (t === 6) { const R = P[o + 3] + s[0], Y = P[o + 7] * P[o + 11] * 1.3; B.push([c[0] - R, c[1] - Y, c[2] - R / s[1], c[0] + R, c[1] + Y, c[2] + R / s[1], 1]); continue; }
     if (t === 4) { B.push([c[0] - s[0], c[1], c[2] - s[2], c[0] + s[0], c[1] + P[o + 7] * P[o + 11], c[2] + s[2], 1]); continue; }
     B.push(t === 5 ? null : [c[0] - h[0], c[1] - h[1], c[2] - h[2], c[0] + h[0], c[1] + h[1], c[2] + h[2], t === 3 ? 0.5 : 1]);
   }

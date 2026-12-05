@@ -2,9 +2,15 @@
 const SDF = `
 @group(0)@binding(1) var<storage,read> P:array<f32>;
 fn bx(q:vec3<f32>,h:vec3<f32>,r:f32)->f32{let e=abs(q)-h+r;return length(max(e,vec3(0.)))+min(max(e.x,max(e.y,e.z)),0.)-r;}
+fn hs(a:vec3<i32>)->f32{
+var h=(bitcast<u32>(a.x)*0x9E3779B1u)^(bitcast<u32>(a.y)*0x85EBCA77u)^(bitcast<u32>(a.z)*0xC2B2AE3Du);
+h=h^(h>>15u);h=h*0x2C1B3C6Du;h=h^(h>>12u);h=h*0x297A2D39u;h=h^(h>>15u);
+return f32(h>>8u)/16777216.;}
+// ring stair (t 6): STAIR steps counted along the elliptic radius r = hypot(x, z*e) around the centre (e = size.y, ring centre radius = axis field), 36 angular wedges; each (step, wedge) gets its own height jitter and about 6% are sunk. aux2 = steps.
+fn jt(b:u32,m:f32,i:f32,x:f32)->f32{let v=hs(vec3<i32>(i32(m),i32(i),i32(P[b+3u])));return x*(.1*(v-.5)-.6*step(.94,v));}
 fn sd(b:u32,p:vec3<f32>)->f32{
 let t=u32(P[b]);let c=vec3(P[b+4u],P[b+5u],P[b+6u]);let s=vec3(P[b+8u],P[b+9u],P[b+10u]);
-let q=p-c;let a=u32(P[b+3u]);let x=P[b+7u];var d=0.;
+var q=p-c;let a=u32(P[b+3u]);let x=P[b+7u];var d=0.;
 if t==0u{d=bx(q,s,x);}
 else if t==1u||t==2u{
 var m=q.xyz;if a==0u{m=q.yzx;}else if a==1u{m=q.xzy;}
@@ -15,9 +21,10 @@ d=min(max(e.x,e.y),0.)+length(max(e,vec2(0.)))-rr;
 if x>.5{d=max(d,-q.y);}}
 else if t==3u{let k0=length(q/s);let k1=length(q/(s*s));d=k0*(k0-1.)/max(k1,.000001);}
 else{
-let n=P[b+11u];let tr=2.*s.x/n;
+let n=P[b+11u];let tr=2.*s.x/n;var g=x;var v=0.;var i=0.;
+if t==6u{let w=vec2(q.x,q.z*s.y);let f=atan2(w.y,w.x)*.1592;i=floor(f*36.);v=1.;g=x*(1.+.14*sin(f*6.28+1.3));q=vec3(length(w)-P[b+3u],q.y,0.);}
 let m0=clamp(floor((q.x+s.x)/tr),0.,n-1.);let m1=min(m0+1.,n-1.);
-let h0=x*(m0+1.)*.5;let h1=x*(m1+1.)*.5;
+let h0=(g*(m0+1.)+v*jt(b,m0,i,x))*.5;let h1=(g*(m1+1.)+v*jt(b,m1,i,x))*.5;
 d=min(bx(q-vec3(tr*(m0+.5)-s.x,h0,0.),vec3(tr*.5,h0,s.z),0.),
 bx(q-vec3(tr*(m1+.5)-s.x,h1,0.),vec3(tr*.5,h1,s.z),0.));}
 return d;}
@@ -28,10 +35,6 @@ export const DENS_WGSL = SDF + `
 struct U{d:vec4<u32>,o:vec4<f32>}
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(2) var<storage,read_write> D:array<f32>;
-fn hs(a:vec3<i32>)->f32{
-var h=(bitcast<u32>(a.x)*0x9E3779B1u)^(bitcast<u32>(a.y)*0x85EBCA77u)^(bitcast<u32>(a.z)*0xC2B2AE3Du);
-h=h^(h>>15u);h=h*0x2C1B3C6Du;h=h^(h>>12u);h=h*0x297A2D39u;h=h^(h>>15u);
-return f32(h>>8u)/16777216.;}
 fn vn(p:vec3<f32>)->f32{
 let i=floor(p);let f=p-i;let w=f*f*(3.-2.*f);let b=vec3<i32>(i);
 let a0=mix(mix(hs(b),hs(b+vec3(1,0,0)),w.x),mix(hs(b+vec3(0,1,0)),hs(b+vec3(1,1,0)),w.x),w.y);
@@ -195,7 +198,7 @@ return normalize(n-sl);}
 var<private> PX:vec2<f32>;
 // Baked moon shadow: 8 rotated hardware-PCF taps (soft edge), q = receiver already pushed along its normal.
 fn msh(q:vec3<f32>)->f32{
-let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.2832*fract(52.98*fract(dot(PX,vec2(.0671,.00583))));var s=0.;
+let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(52.98*fract(dot(PX,vec2(.0671,.00583))));var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0013,c.z-.0009);}
 return s/6.;}
 // Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
