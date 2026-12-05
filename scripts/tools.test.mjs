@@ -34,4 +34,12 @@ export default async (t) => {
     const r = chromeTree(rows, '--user-data-dir=/tmp/h-2');
     assert.deepEqual(r.main, [31]); assert.deepEqual(r.tree.sort((a, b) => a - b), [30, 31, 32, 33]);
   });
+  await t('tools.shots giant set: timeline comes from TL (shared with the preview), 25 captures, strip cameras are computed once (fixed), no tremor', async () => {
+    const { readFileSync } = await import('node:fs'), sh = readFileSync(new URL('../tools/shots.mjs', import.meta.url), 'utf8'), pv = readFileSync(new URL('../tools/giant-preview.mjs', import.meta.url), 'utf8');
+    assert.ok(/import \{ TL \} from '\.\/giant-preview\.mjs'/.test(sh) && /export const TL = \{ dormant: 0, rise: 8\.7, stand: 17\.4, stride: 22\.9, hold: 46, rise0: 0\.5, rise1: 15\.8, gait0: 19\.6, gaitLen: 8\.5 \}/.test(pv), 'TL is exported by the preview and imported by the harness');
+    for (const k of ['TL[n]', 'TL.hold', 'TL.rise0', 'TL.rise1', 'TL.gait0', 'TL.gaitLen']) assert.ok(sh.includes(k), k);
+    assert.ok(!/\b(19\.5|6\.67|12\.5|20\.2)\b/.test(sh), 'no timeline numbers of the old design');
+    assert.ok(/rc = aim\(/.test(sh) && /cam: rc \}/.test(sh) && /cam: gc \}/.test(sh) && !/cam: aim\(/.test(sh.slice(sh.indexOf('for (let k = 0; k < 6; k++) { const t = +(TL.rise0'))), 'strips reuse one fixed camera each');
+    assert.ok(/'toptier'/.test(sh) && /still-\$\{n\}-\$\{dn\}/.test(sh) && /hold-eye/.test(sh) && !/tremor/.test(sh), 'stills, hold-eye, no tremor in the harness');
+  });
 };

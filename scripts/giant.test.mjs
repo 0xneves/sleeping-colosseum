@@ -403,6 +403,34 @@ export default async (t) => {
     const a = new Float32Array(16), b = new Float32Array(16); g.seek(40, 86.5, FA, -6.3); gx.fitShadow(a); gx.fitShadow(b); assert.deepEqual(a, b);
     g.step(DT, 86.5, FA, -6.3); const t0 = gx.fitShadow(b), sz = 2 / Math.hypot(a[0], a[4], a[8]), k = (a[12] - b[12]) * sz / 2 / t0; assert.equal(a[0], b[0]); assert.ok(Math.abs(k - Math.round(k)) < 0.02, 'the origin moved by ' + k + ' texels'); g.reset();
   });
+  const rd = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  await t('giantsh: WGSL balanced after the build minifier, no comment survives, every entry the pipelines name exists, dust reads only the giant clock', async () => {
+    const { minifyWGSL } = await import('../build.mjs'), sh = rd('../src/giantsh.js'), body = sh.slice(sh.indexOf('`') + 1, sh.lastIndexOf('`')), m = minifyWGSL(body);
+    assert.ok(!m.includes('//') && !m.includes('/*'), 'a comment survived the minifier');
+    for (const [a, b] of ['{}', '()', '[]']) assert.equal(m.split(a).length, m.split(b).length, 'unbalanced ' + a + b);
+    const all = rd('../src/shaders.js') + body;
+    for (const e of ['vg', 'fg', 'vd', 'fq']) assert.ok(new RegExp(`fn ${e}\\(`).test(all), 'entry ' + e);
+    const vd = body.slice(body.indexOf('@vertex fn vd')); assert.ok(vd.includes('GU.on.y') && !vd.includes('u.amb.w'), 'the dust is a function of the giant clock (GU.on.y), never of the wall clock');
+    assert.ok(/ag>=0\.&&ag<6\./.test(vd), 'a footfall puff is zero before its footfall and after 6 s');
+  });
+  await t('giantgfx: GX layout shared by JS and WGSL (masses, footfall ring, SH), dust instance counts, giant clock slots', () => {
+    const js = rd('../src/giantgfx.js'), sh = rd('../src/giantsh.js'), nx = X.length, ne = EV.length;
+    assert.equal(nx, 119); assert.equal(ne, 40); assert.equal(SH.length, 136);
+    assert.ok(sh.includes(`let e=${nx}u+f*5u`) && sh.includes(`m*8u+${nx + ne}u`) && sh.includes('[119..]') && sh.includes('[159..]'), 'WGSL offsets');
+    assert.ok(js.includes(`writeBuffer(xb, ${nx * 4}, EV)`) && js.includes(`writeBuffer(xb, ${(nx + ne) * 4}, SH)`) && js.includes(`mkBuf(device, ${(nx + ne + SH.length) * 4}, U.STORAGE`), 'JS offsets');
+    assert.ok(js.includes('pass.draw(6, 384)') && sh.includes('j<160u') && sh.includes('(j-160u)/28u') && 160 + 8 * 28 == 384, 'instances: 160 grit + 8 footfalls x 28 puffs');
+    assert.ok(js.includes('GU[17] = ST[0]') && js.includes('GU[18] = t0') && js.includes('15.8') && js.includes('ST[3]') && sh.includes('GU.on.z'), 'clock + wake time reach the shader');
+    g.reset(); assert.ok(EV.every((v) => v == 0), 'no footfall events: every strength 0, so no puff'); g.seek(24, 86.5, FA, -6.3);
+    let n = 0; for (let k = 0; k < 8; k++) if (EV[k * 5 + 4] > 0) { n++; assert.ok(EV[k * 5 + 3] <= ST[0] && EV[k * 5 + 4] <= 1 && EV[k * 5 + 1] >= 5.8 - 1e-3, 'event inside the past, strength <= 1, on the ground'); } assert.ok(n > 0, 'the stride has footfalls'); g.reset();
+  });
+  await t('giantgfx.fitShadow: contains every mass sphere at the capture times (TL: rise, stand, stride, hold) and the strip frames', async () => {
+    const { TL } = await import('../tools/giant-preview.mjs'), m = new Float32Array(16), T = [TL.rise, TL.stand, TL.stride, TL.hold];
+    for (let k = 0; k < 6; k++) T.push(TL.rise0 + (TL.rise1 - TL.rise0) * k / 5, TL.gait0 + TL.gaitLen * k / 6);
+    for (const tt of T) {
+      g.seek(tt, 86.5, FA, -6.3); gx.fitShadow(m);
+      for (let i = 0; i < NM; i++) { const r = Math.hypot(SH[i * 8], SH[i * 8 + 1], SH[i * 8 + 2]); const c = (a) => m[a] * X[i * 7] + m[4 + a] * X[i * 7 + 1] + m[8 + a] * X[i * 7 + 2] + m[12 + a]; const sx = Math.hypot(m[0], m[4], m[8]) * r; assert.ok(Math.abs(c(0)) + sx <= 1.0001 && Math.abs(c(1)) + sx <= 1.0001 && c(2) > -1e-4 && c(2) < 1.0001, `mass ${i} at T=${tt}`); }
+    } g.reset();
+  });
   await t('giantgfx.tremor: exactly zero without footfalls, bounded, decays inside 1.5 s, falls with distance, deterministic, tiny (< 4 cm, < 0.5 deg)', () => {
     const o = new Float64Array(3); g.reset(); gx.tremor(o, 5, 100, 0); assert.deepEqual([...o], [0, 0, 0]);
     g.seek(40, 86.5, FA, -6.3); assert.ok(ST[I.EVN] >= 4, 'footfalls ' + ST[I.EVN]);

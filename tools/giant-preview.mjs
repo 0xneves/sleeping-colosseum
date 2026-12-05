@@ -8,7 +8,7 @@
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as G from '../src/giant.js';
 import { genMesh } from '../src/giantgfx.js';
 import { MOON } from '../src/light.js';
@@ -192,4 +192,4 @@ if (cmd == 'still') {
   sheet('sheet-rise.png', Array.from({ length: 6 }, (_, k) => { const T = TL.rise0 + (TL.rise1 - TL.rise0) * k / 5; return { T, cam: camera('riseq', T, WKP) }; }), 3, W, H, WKP);
   sheet('sheet-gait.png', Array.from({ length: 6 }, (_, k) => { const T = TL.gait0 + TL.gaitLen * k / 6; return { T, cam: camera('3q', T, WKP) }; }), 3, W, H, WKP);
   sheet('sheet-states.png', ['dormant', 'rise', 'stand', 'stride', 'hold'].map((s) => ({ T: TL[s], camName: 'west', label: s[0] + ' ' + TL[s] + 's' })), 3, W, H, WKP);
-} else console.log('usage: node tools/giant-preview.mjs still|sheet|all (see the header of this file)');
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log('usage: node tools/giant-preview.mjs still|sheet|all (see the header of this file)'); // silent when imported (tools/shots.mjs shares TL)

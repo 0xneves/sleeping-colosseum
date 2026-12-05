@@ -1,7 +1,8 @@
+/* global DEV */
 // GIANT> THE STONE GIANT, GPU side. Pure part (Node-importable): genMesh (weathered megalithic masonry from SH), fitShadow, tremor, giantSpawn. GPU part: makeGiantGfx (own pipelines, shadow map, per-frame upload).
 // The mesh is built ONCE at load in mass-LOCAL space (a mass = one box of SH, local y along the bones / the stele axis, local +z forward when standing); every frame only X (position + quaternion per mass) is uploaded.
 // Vertex = 11 floats: local position (3), local normal (3), key (mass * 64 + piece), joint distance ey (m to the piece's end ring, 9 = none), dormant-up weight mu, kind (2 stele, 1 drum, 0 other), cavity occlusion ao.
-import { X, SH, EV, RM, reset, seek } from './giant.js';
+import { X, SH, EV, RM, ST, reset, seek } from './giant.js';
 import { MOON } from './light.js';
 import { SECTORS } from './quality.js';
 import { mkBuf } from './gpu.js';
@@ -123,31 +124,42 @@ export function tremor(out, T, x, z) {
 // ?giant=1: the arena mouth (SECTORS[2].rs, on the flat floor just outside the wake zone) facing the sleeping giant. [x, y, z, yaw]
 export const giantSpawn = () => { const s = SECTORS[2].rs; return [s[0], s[1], s[2], Math.atan2(-s[2], 119.5 - s[0])]; };
 
-// ---- GPU. Own pipelines in the scene's WGSL module (entries vg / fg, giantsh.js), own 2048^2 shadow map re-rendered only on frames where a mass moved, premade bind groups.
+// ---- GPU. Own pipelines in the scene's WGSL module (entries vg / fg / vd, giantsh.js), own 2048^2 shadow map re-rendered only on frames where a mass moved, premade bind groups.
+// GX (storage, binding 19): [0, 119) the masses (X), [119, 159) the footfall ring (EV), [159, 295) SH (dust: the half extents), uploaded once.
 export function makeGiantGfx(device, mod, HDR) {
-  const U = GPUBufferUsage, m = genMesh(), GU = new Float32Array(20), SU = new Float32Array(64), XC = new Float32Array(X.length); // GU: giant light matrix + on flag (binding 16); SU: the shadow pass's own scene uniform (only vp is read)
-  const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 256, U.UNIFORM | U.COPY_DST), vb = mkBuf(device, m.vb.byteLength, U.STORAGE, m.vb), ib = mkBuf(device, m.ib.byteLength, U.INDEX, m.ib), xb = mkBuf(device, X.byteLength, U.STORAGE | U.COPY_DST);
-  const tx = device.createTexture({ size: [SZ, SZ], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView();
-  const pm = device.createRenderPipeline({ layout: 'auto', primitive: { cullMode: 'back' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' }, vertex: { module: mod, entryPoint: 'vg' }, fragment: { module: mod, entryPoint: 'fg', targets: [{ format: HDR }] } });
-  const ps = device.createRenderPipeline({ layout: 'auto', depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 2 }, vertex: { module: mod, entryPoint: 'vg' } });
-  const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bgs = device.createBindGroup({ layout: ps.getBindGroupLayout(0), entries: [e(0, sub), e(18, vb), e(19, xb)] });
-  const pd = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
-  let bgm, on = 0, dirty = 1;
+  const U = GPUBufferUsage, m = genMesh(), GU = new Float32Array(20), XC = new Float32Array(X.length); // GU: giant light matrix + [on, clock T, wake time] (binding 16); sub: the shadow pass's own scene uniform (only vp, the first 16 floats of GU, is read)
+  const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 256, U.UNIFORM | U.COPY_DST), vb = mkBuf(device, m.vb.byteLength, U.STORAGE, m.vb), ib = mkBuf(device, m.ib.byteLength, U.INDEX, m.ib), xb = mkBuf(device, 1180, U.STORAGE | U.COPY_DST);
+  device.queue.writeBuffer(xb, 636, SH);
+  const tx = device.createTexture({ size: [SZ, SZ], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView(), one = { srcFactor: 'one', dstFactor: 'one' };
+  const rp = (v, f, o) => device.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: v }, fragment: f ? { module: mod, entryPoint: f, targets: [{ format: HDR, blend: o.blend }] } : undefined, ...o.p }); // v / f = WGSL entries
+  const pm = rp('vg', 'fg', { p: { primitive: { cullMode: 'back' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } } });
+  const ps = rp('vg', 0, { p: { depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 3 } } });
+  const pd = rp('vd', 'fq', { blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } }, p: { multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' } } }); // dust: the scene's additive sprite fragment
+  const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bg = (p, en) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: en }), bgs = bg(ps, [e(0, sub), e(18, vb), e(19, xb)]);
+  const dp = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
+  let bgm, bgd, on = 0, t0 = 0;
+  const D = DEV && (window.__gx = { x: 0, f: 0, s: 1, d: 1, u: 1 }); // DEV bench toggles: x = giant off, f = force the shadow pass every frame, s / d / u = shadow pass / main draw / dust on
   return {
     res: [[16, gub], [17, tv]], // appended to every scene pipeline's shared bindings (msh reads the giant shadow)
-    bind(ce) { bgm = device.createBindGroup({ layout: pm.getBindGroupLayout(0), entries: [...ce.filter((c) => 0x39F0D >> c[0] & 1).map((c) => e(c[0], c[1])), e(18, vb), e(19, xb)] }); },
-    // before the scene pass: re-render the giant shadow when a mass moved. Nothing at all while the camera is far west of the arena.
+    bind(ce) { bgm = bg(pm, [...ce.filter((c) => 0x39F0D >> c[0] & 1).map((c) => e(c[0], c[1])), e(18, vb), e(19, xb)]); bgd = bg(pd, [e(0, ce[0][1]), e(16, gub), e(19, xb)]); },
+    // before the scene pass: re-render the giant shadow when a mass moved (or the giant just came on); upload clock + footfalls for the dust. Nothing at all while the camera is far west of the arena.
     pre(enc, camX) {
-      const o = camX > 60 ? 1 : 0;
-      if (o != on) { on = o; dirty = 1; GU[16] = o; device.queue.writeBuffer(gub, 0, GU); }
-      if (!on) return;
-      let mv = dirty; for (let i = 0; i < XC.length; i++) if (XC[i] != X[i]) { mv = 1; XC[i] = X[i]; }
-      if (!mv) return;
-      dirty = 0; fitShadow(GU); for (let i = 0; i < 16; i++) SU[i] = GU[i];
-      device.queue.writeBuffer(xb, 0, X); device.queue.writeBuffer(gub, 0, GU); device.queue.writeBuffer(sub, 0, SU);
-      const p = enc.beginRenderPass(pd); p.setPipeline(ps); p.setBindGroup(0, bgs); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(m.ib.length); p.end();
+      const o = +(camX > 60 && !(DEV && D.x)), mv = o != on; let mx = mv || DEV && D.f;
+      if (ST[1] == 1) t0 = ST[0] - ST[3] * 15.8; else if (!ST[1]) t0 = 1e9; // the wake time (the rise lasts 15.8 s); asleep: no grit
+      on = o; GU[16] = o; GU[17] = ST[0]; GU[18] = t0;
+      if (o) {
+        for (let i = 0; i < XC.length; i++) if (XC[i] != X[i]) { mx = 1; XC[i] = X[i]; }
+        if (mx) {
+          fitShadow(GU);
+          device.queue.writeBuffer(xb, 0, X); device.queue.writeBuffer(sub, 0, GU, 0, 16);
+          if (!DEV || D.s) { const p = enc.beginRenderPass(dp); p.setPipeline(ps); p.setBindGroup(0, bgs); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(m.ib.length); p.end(); }
+        }
+        device.queue.writeBuffer(xb, 476, EV);
+      }
+      device.queue.writeBuffer(gub, 0, GU);
     },
-    draw(pass) { if (on) { pass.setPipeline(pm); pass.setBindGroup(0, bgm); pass.setIndexBuffer(ib, 'uint32'); pass.drawIndexed(m.ib.length); } },
+    draw(pass) { if (on && (!DEV || D.d)) { pass.setPipeline(pm); pass.setBindGroup(0, bgm); pass.setIndexBuffer(ib, 'uint32'); pass.drawIndexed(m.ib.length); } },
+    dust(pass) { if (on && (!DEV || D.u)) { pass.setPipeline(pd); pass.setBindGroup(0, bgd); pass.draw(6, 384); } }, // after the sky: 160 grit + 8 x 28 puffs
   };
 }
 // <GIANT

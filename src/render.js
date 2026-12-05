@@ -18,6 +18,7 @@ const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c
 
 export async function makeRenderer({ device, ctx, format }, canvas, secs, q) { // secs = one record per sector {sec, hall, mesh, vb, D, dec}; q = quality tier row (steps, nmt)
   const mod = device.createShaderModule({ code: SOLID_WGSL + GIANT_WGSL }); // GIANT: + giant entries
+  DEV && mod.getCompilationInfo().then((r) => r.messages.forEach((m) => console.error(`WGSL ${m.type} ${m.lineNum}:${m.linePos} ${m.message}`))); // GIANT: dev only, the exact shader error reaches the harness log
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const post = device.createShaderModule({ code: POST_WGSL.replace('STEPS=24', 'STEPS=' + q.steps) });
@@ -130,6 +131,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, secs, q) { /
     gx.draw(pass); // GIANT: the stone giant (writes depth like the rest)
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.setPipeline(psp); pass.setBindGroup(0, S[0].bgq); pass.draw(6, NFF + q.nmt); // fireflies, then motes (hall sector only; over the sky too; depth-tested, not depth-written)
+    gx.dust(pass); // GIANT: grit + footfall puffs (additive, after the sky)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

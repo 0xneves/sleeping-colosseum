@@ -298,7 +298,8 @@ let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width come
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z);
+let ng=n0;var oc=occ(p,ng);if TQ.w>.5{oc=vec3(1.25*sqrt(ao),.85,1.);} // GIANT: its occlusion is the mesh ao channel, open sky
+let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;

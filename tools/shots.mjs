@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { POSES } from '../src/poses.js';
 import * as G from '../src/giant.js';
+import { TL } from './giant-preview.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
@@ -19,8 +20,9 @@ const label = arg('--label', 'latest'), bench = flag('--bench');
 const [W, H] = bench ? [2560, 1440] : [1600, 900];
 const cam = arg('--cam', '');
 const giant = flag('--giant'); // npm run shots:giant [-- --only a,b --label L]: the stone giant capture set (needs the DEV build for ?t=)
-// The giant set (24 PNGs): cameras are placed relative to where giant.js' own seek() puts the giant at each time T (walker fixed at the wake point).
-const WK = [86.5, 5.8, -6.3], MOUTH = [84.4, -6.3], FOV = { far: 0.55, mid: 0.8, near: 0.9 };
+// The giant set (25 PNGs, 1600x900, label giant-r3): times come from TL (tools/giant-preview.mjs, one timeline for preview and capture); the walker stands fixed at WK, the giant is seek()ed to each T.
+// Stills: 4 states x 3 standpoints (west top tier = pose toptier, arena mouth, floor 10 m from the nearest mass looking up) + the walker's own eye at TL.hold. Strips: ONE fixed three-quarter camera each (never re-aimed, no footfall shake: the clock is frozen by ?t=).
+const WK = [86.5, 5.8, -6.3], MOUTH = [84.4, -6.3], FOV = { far: 0.55, mid: 0.8, near: 0.9 }, TIER = POSES.find((p) => p.name == 'toptier').position;
 const gstate = (t) => { G.seek(t, ...WK); let cx = 0, cy = 0, cz = 0; for (let i = 0; i < 17; i++) { cx += G.X[i * 7] / 17; cy += G.X[i * 7 + 1] / 17; cz += G.X[i * 7 + 2] / 17; } return { cx, cy, cz, top: G.ST[G.I.HTOP] }; };
 const aim = (p, t, fov) => [...p, Math.atan2(t[2] - p[2], t[0] - p[0]), Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov].map((v) => +v.toFixed(4));
 const walkerAt = (t, d) => { // where a walker coming from the arena mouth stands, d metres (horizontal) from the nearest mass, eye 1.7 m above the floor
@@ -28,18 +30,19 @@ const walkerAt = (t, d) => { // where a walker coming from the arena mouth stand
   for (let k = 0; k <= 200; k++) { const x = MOUTH[0] + (g.cx - MOUTH[0]) * k / 200, z = MOUTH[1] + (g.cz - MOUTH[1]) * k / 200; p = [x, z]; if (G.near(x, z) <= d) break; }
   return [p[0], G.arenaGround(p[0], p[1]) + 1.7, p[1]];
 };
-const giantSet = () => {
-  const out = [], SM = [['dormant', 0], ['rise', 6], ['stand', 12.5], ['stride', 20.2]];
-  for (const [n, t] of SM) for (const [dn, d] of [['60m', 0], ['25m', 25], ['10m', 10]]) {
-    const g = gstate(t), tgt = d == 10 ? [g.cx, Math.max(g.cy, g.top * 0.8), g.cz] : [g.cx, Math.max(g.cy, g.top * 0.55), g.cz];
-    out.push({ name: `still-${n}-${dn}`, t, cam: aim(d ? walkerAt(t, d) : [66.4, 12.4, 5.7], tgt, d ? (d == 10 ? FOV.near : FOV.mid) : FOV.far) }); // 60 m = the west top tier (pose toptier): the farthest standpoint with a clear view of the whole floor
+const giantSet = (only = '') => {
+  const out = [];
+  for (const n of ['dormant', 'rise', 'stand', 'stride']) for (const [dn, d] of [['toptier', 0], ['mouth', 1], ['floor', 10]]) {
+    const t = TL[n], g = gstate(t), tgt = d == 10 ? [g.cx, Math.max(g.cy, g.top * 0.8), g.cz] : [g.cx, Math.max(g.cy, g.top * 0.55), g.cz];
+    out.push({ name: `still-${n}-${dn}`, t, cam: aim(d == 10 ? walkerAt(t, 10) : d ? [MOUTH[0], 7.5, MOUTH[1]] : TIER, tgt, d == 10 ? FOV.near : d ? FOV.mid : FOV.far) });
   }
-  for (const t of [1, 3, 5, 7, 9, 11]) out.push({ name: `rise-t${String(t).padStart(2, '0')}`, t, cam: aim([86, 7.5, -9], [118, 13, 0], 0.65) });
-  for (let k = 0; k < 6; k++) { const t = +(19.5 + k * 6.67 / 6).toFixed(3); out.push({ name: `stride-${k}-t${t}`, t, cam: aim([88, 7.5, 10], [112, 11, -1], 0.85) }); }
-  const o = arg('--only', '');
-  return o ? out.filter((s) => o.split(',').some((q) => s.name.includes(q))) : out;
+  gstate(TL.hold); out.push({ name: 'hold-eye', t: TL.hold, cam: aim([WK[0], WK[1] + 1.7, WK[2]], [G.X[28], G.X[29], G.X[30]], FOV.near) }); // the bowed head (mass 4)
+  const fr = gstate(12), fg = gstate(TL.gait0 + TL.gaitLen / 2), rc = aim([fr.cx - 36, 10, fr.cz - 13], [fr.cx - 2, 10.5, fr.cz], 0.75), gc = aim([fg.cx - 25, 9, fg.cz + 17], [fg.cx - 2, 11, fg.cz], 0.75); // rise: ~38 m, stride: ~30 m, both on the stepped terraces above the floor
+  for (let k = 0; k < 6; k++) { const t = +(TL.rise0 + (TL.rise1 - TL.rise0) * k / 5).toFixed(3); out.push({ name: `rise-${k}-t${t}`, t, cam: rc }); }
+  for (let k = 0; k < 6; k++) { const t = +(TL.gait0 + TL.gaitLen * k / 6).toFixed(3); out.push({ name: `stride-${k}-t${t}`, t, cam: gc }); }
+  return only ? out.filter((s) => only.split(',').some((q) => s.name.includes(q))) : out;
 };
-const GS = giant ? giantSet() : [];
+const GS = giant ? giantSet(arg('--only', '')) : [];
 const menu = flag('--menu');
 const names = giant ? GS.map((s) => s.name) : menu ? ['start', 'pause', 'nave'] : cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -152,7 +155,16 @@ try {
     console.log(`${sh.name}: T ${sh.t} body (${st.s.slice(0, 2).map((v) => v.toFixed(1))}) head top ${st.s[2].toFixed(1)} mode ${st.s[3]} cam ${sh.cam.join(',')} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
-  if (giant) for (const [i, sh] of GS.entries()) await gshot(sh, !i);
+  if (giant && bench) { // npm run shots:giant -- --bench: the giant's GPU cost at 2560x1440, vsync off, mid-stride from the arena mouth. Configs are interleaved over 3 rounds; each is 60 GPU-awaited frames after 10 warm-up (window.__bench). x = giant off (no shadow pass, no draw, no dust, no shadow lookups), f = shadow pass forced every frame (what a walking giant costs), s / d / u = shadow pass / main draw / dust.
+    const sh = GS.find((q) => q.name == 'still-stride-mouth'); await gshot(sh, true);
+    const C = { all: { x: 0, f: 1, s: 1, d: 1, u: 1 }, off: { x: 1, f: 1, s: 1, d: 1, u: 1 }, 'no-shadow-pass': { x: 0, f: 1, s: 0, d: 1, u: 1 }, 'no-main-draw': { x: 0, f: 1, s: 1, d: 0, u: 1 }, 'no-dust': { x: 0, f: 1, s: 1, d: 1, u: 0 }, 'static-shadow': { x: 0, f: 0, s: 1, d: 1, u: 1 } }, R = {};
+    for (let rd = 0; rd < 3; rd++) for (const [k, v] of Object.entries(C)) { await page.evaluate((v) => Object.assign(window.__gx, v), v); const b = await page.evaluate(() => window.__bench(60, 10)); (R[k] ||= []).push(b.mean); }
+    const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length, sd = (a) => Math.sqrt(mean(a.map((x) => (x - mean(a)) ** 2)));
+    console.log(`\ngiant GPU cost, ${W}x${H}, still-stride-mouth (T ${sh.t}), ms/frame (mean of 3 rounds x 60 frames; sd between rounds)`);
+    for (const [k, a] of Object.entries(R)) console.log(`${k.padEnd(15)} ${mean(a).toFixed(2).padStart(7)}  sd ${sd(a).toFixed(2)}  rounds ${a.map((x) => x.toFixed(2)).join(' ')}`);
+    const d = (a, b) => (mean(R[a]) - mean(R[b])).toFixed(2);
+    console.log(`giant total (all - off) ${d('all', 'off')} ms | shadow pass (all - no-shadow-pass) ${d('all', 'no-shadow-pass')} ms | main draw (all - no-main-draw) ${d('all', 'no-main-draw')} ms | dust (all - no-dust) ${d('all', 'no-dust')} ms | shadow pass forced vs static (all - static-shadow) ${d('all', 'static-shadow')} ms\nmethod: differences of means of GPU-awaited back-to-back frames (no timestamp queries); resolves ~0.1 ms at best (sd above), 'main draw' also contains the shadow lookups it makes, 'off' also removes the giant shadow lookups of the arena shaders.`);
+  } else if (giant) for (const [i, sh] of GS.entries()) await gshot(sh, !i);
   else for (const n of names) {
     try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n}: ${e.message}`); await shoot(n); } // one bounded retry
   }
