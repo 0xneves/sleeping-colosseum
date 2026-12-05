@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL } from './gen.js';
-import { roomSector, roomInfo, roomsOf } from './rooms.js';
+import { roomSector, roomInfo, roomsOf, TOP } from './rooms.js';
 import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
 import { fieldPipes, fieldG, projG } from './field.js';
 import { surfaceNetsG } from './mesh.js';
