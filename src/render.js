@@ -15,7 +15,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } };
-  const pipe = device.createRenderPipeline({ ...base, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] } });
+  const pipe = device.createRenderPipeline({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] } });
   const pi = device.createRenderPipeline({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format }] } });
   const ib = mkBuf(device, mesh.idx.byteLength, GPUBufferUsage.STORAGE, mesh.idx);
   const ub = mkBuf(device, 144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);

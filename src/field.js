@@ -93,16 +93,17 @@ const zoneW = (P, count, p) => {
   for (let i = 0; i < count; i++) { const o = i * STRIDE; if (P[o] === 5) z = Math.max(z, 1 - Math.hypot((p[0] - P[o + 4]) / P[o + 8], (p[1] - P[o + 5]) / P[o + 9], (p[2] - P[o + 6]) / P[o + 10])); }
   return z >= 0.02;
 };
-// Dual-contouring feature point: QEF over 8 Newton-projected corner samples (+ 0.08 pull toward their mean), displacement capped at 0.2 m. Twin of the `proj` block.
+// Dual-contouring feature point: QEF over 8 Newton-projected corner samples (+ 0.3 pull toward the vertex: noisy near-parallel planes otherwise slide it and fold drum walls), displacement capped at 0.2 m. Twin of the `proj` block.
 const featureCPU = (ev, gr, p) => {
-  const A = [0, 0, 0, 0, 0, 0, 0, 0, 0].map((_, i) => (i % 4 ? 0 : 0.08)), rb = [0, 0, 0], mp = [0, 0, 0];
+  const A = [0, 0, 0, 0, 0, 0, 0, 0, 0].map(() => 0), rb = [0, 0, 0];
   for (let k = 0; k < 8; k++) {
     let q = [p[0] + ((k & 1) * 2 - 1) * 0.14, p[1] + (((k >> 1) & 1) * 2 - 1) * 0.14, p[2] + ((k >> 2) * 2 - 1) * 0.14];
     for (let j = 0; j < 2; j++) { const g = gr(...q, 0.03), d = Math.min(Math.max(ev(...q), -0.3), 0.3); q = [q[0] - g[0] * d, q[1] - g[1] * d, q[2] - g[2] * d]; }
     const n = gr(...q, 0.03), nq = n[0] * q[0] + n[1] * q[1] + n[2] * q[2];
-    for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) A[a * 3 + b] += n[a] * n[b]; rb[a] += n[a] * nq; mp[a] += q[a] / 8; }
+    for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) A[a * 3 + b] += n[a] * n[b]; rb[a] += n[a] * nq; }
   }
-  const r = [0, 1, 2].map((a) => rb[a] + mp[a] * 0.08), [a, b, c, d, e, f, g, h, i] = A;
+  for (let a = 0; a < 3; a++) A[a * 4] += 0.3;
+  const r = [0, 1, 2].map((a) => rb[a] + p[a] * 0.3), [a, b, c, d, e, f, g, h, i] = A;
   const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
   const x = [(r[0] * (e * i - f * h) - b * (r[1] * i - f * r[2]) + c * (r[1] * h - e * r[2])) / det,
     (a * (r[1] * i - f * r[2]) - r[0] * (d * i - f * g) + c * (d * r[2] - r[1] * g)) / det,

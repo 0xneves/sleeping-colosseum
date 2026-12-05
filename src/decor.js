@@ -2,14 +2,14 @@
 import { rng, norm, dot, sub } from './util.js';
 import { POSES } from './poses.js';
 
-const SPEC = [[0.5, 0.42, 0.5], [0.55, 0.17, 0.45], [0.55, 0.28, 0.22]]; // block, slab, shard: half extents
+const SPEC = [[0.5, 0.42, 0.5], [0.55, 0.17, 0.45], [0.55, 0.28, 0.22], [0.35, 0.3, 0.7], [0.62, 0.34, 0.36]]; // block, slab, shard, long chunk, wedge: half extents
 const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 // Faceted chunk: jittered box corners, every face split into 4 triangles around a pushed/pulled centre = flat chipped facets with crisp edges. 4 f32 per vertex (xyz, pad); winding fixed outward.
 export function shapeGeo(r, h) {
-  const C = [...Array(8)].map((_, i) => [0, 1, 2].map((a) => ((i >> a) & 1 ? 1 : -1) * h[a] * (0.45 + 0.6 * r()))), v = [];
+  const C = [...Array(8)].map((_, i) => [0, 1, 2].map((a) => ((i >> a) & 1 ? 1 : -1) * h[a] * (0.3 + 0.85 * r()))), v = [];
   for (let a = 0; a < 3; a++) for (let s = 0; s < 2; s++) {
-    const q = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => ((i >> a) & 1) === s), f = [q[0], q[1], q[3], q[2]].map((i) => C[i]), k = (0.75 + 0.5 * r()) / 2;
+    const q = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => ((i >> a) & 1) === s), f = [q[0], q[1], q[3], q[2]].map((i) => C[i]), k = (0.55 + 0.9 * r()) / 2;
     const m = f[0].map((c, e) => (c + f[2][e]) * k); // centre = diagonal midpoint, pushed/pulled
     for (let i = 0; i < 4; i++) {
       let [p, q2, w] = [f[i], f[(i + 1) % 4], m];
@@ -44,7 +44,7 @@ export function makeDecor(P, count, dens, seed = 7) {
     if (Math.abs(x) > 22.5 || Math.abs(z) > 11.3 || (s > 0.3 && Math.abs(z) < 1.1 && x < 18.5) || POSES.some((p) => Math.hypot(x - p.position[0], z - p.position[2]) < 2.5 + s)) return 0; // pose clearings; nave lane = pebbles only
     const g = ground(x, z);
     if (!(g === g)) return 0;
-    const k = r() * 3 | 0, sc = [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], t = o.t ?? (s > 1 ? 0.3 : 0.15), h = U(0, 3.14), a = norm([U(-t, t), 1, U(-t, t)]);
+    const k = r() * SPEC.length | 0, sc = [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], t = o.t ?? (s > 1 ? 0.3 : 0.15), h = U(0, 3.14), a = norm([U(-t, t), 1, U(-t, t)]);
     const q = [...a.map((c) => c * Math.sin(h)), Math.cos(h)]; // yaw about a slightly tilted axis
     const [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)]; // y row of the rotation matrix
     let low = 9;

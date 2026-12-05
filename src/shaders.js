@@ -73,12 +73,13 @@ if dl>.3{p=p0+dv/dl*.3;}
 // intersection of their tangent planes puts arrises and corners on the true edge line. Skipped in weathering ZONEs (random normals).
 var zw=0.;for(var i=0u;i<u.d.w;i=i+1u){let b=i*12u;if P[b]>4.5{zw=max(zw,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));}}
 if zw<.02{
-var M=mat3x3<f32>(vec3(.08,0.,0.),vec3(0.,.08,0.),vec3(0.,0.,.08));var rb=vec3(0.);var mp=vec3(0.);
+var M=mat3x3<f32>(vec3(0.),vec3(0.),vec3(0.));var rb=vec3(0.);
 for(var k=0u;k<8u;k=k+1u){
 var q=p+(vec3(f32(k&1u),f32((k>>1u)&1u),f32(k>>2u))*2.-1.)*.14;
 for(var j=0;j<2;j=j+1){q=q-gr(q,.03)*clamp(dens(q),-.3,.3);}
-let n=gr(q,.03);M=M+mat3x3<f32>(n*n.x,n*n.y,n*n.z);rb=rb+n*dot(n,q);mp=mp+q*.125;}
-let r=rb+mp*.08;let c0=M[0];let c1=M[1];let c2=M[2];let dt=dot(c0,cross(c1,c2));
+let n=gr(q,.03);M=M+mat3x3<f32>(n*n.x,n*n.y,n*n.z);rb=rb+n*dot(n,q);}
+M=M+mat3x3<f32>(vec3(.3,0.,0.),vec3(0.,.3,0.),vec3(0.,0.,.3));
+let r=rb+p*.3;let c0=M[0];let c1=M[1];let c2=M[2];let dt=dot(c0,cross(c1,c2));
 let x=vec3(dot(r,cross(c1,c2)),dot(r,cross(c2,c0)),dot(r,cross(c0,c1)))/dt;
 let dd=x-p;let dn=length(dd);p=p+dd*min(1.,.2/max(dn,1e-6));}
 V[o]=bitcast<u32>(p.x);V[o+1u]=bitcast<u32>(p.y);V[o+2u]=bitcast<u32>(p.z);
@@ -159,8 +160,8 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:vec2<f32>,o:f32,j:f32)->f32{
 let top=smoothstep(.5,.95,n.y);let fl=top*(1.-smoothstep(.1,.4,p.y));let vt=1.-top;
-let g=.6*d+.26*smoothstep(-.3,.9,-n.z)*vt+.45*(1.-smoothstep(0.,1.1,p.y))*vt+.25*(top-fl)+.3*j*(1.-.5*fl);
-return smoothstep(0.,.3,g+(nz.x-.5)*1.7+(nz.y-.5)*.6-.62)*o;}
+let h=1.-smoothstep(0.,2.,p.y);let g=.5*d+.22*smoothstep(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl);
+return smoothstep(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:vec3<f32>,n:vec3<f32>,d:f32,nz:f32)->vec2<f32>{
 let fl=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
@@ -173,7 +174,7 @@ let l=length(sl);if l>1.4{sl=sl*1.4/l;}
 return normalize(n-sl);}
 @fragment fn fs(i:V)->@location(0) vec4<f32>{
 let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
-let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fx*fy)*64.+1e-6);
+let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
 // per-pixel prim: of the triangle's 3 vertex prims, the highest index (latest record wins) within 2 mm of the nearest surface (stable on coincident faces)
 var sc=vec3(0.);var bi=0u;
 for(var s=0u;s<3u;s=s+1u){sc[s]=abs(sd(((i.m>>(s*8u))&255u)*12u,p));}
@@ -206,37 +207,38 @@ if t==2u{q=vec2(ang*rm,m.z);L=vec2(1.1,1e4);}
 else if an2>.7{q=m.xy;}
 else if sz.x<1.5{q=vec2(ang*sz.x,m.z);ee=sz.z-abs(m.z);}
 else{q=vec2(ang*sz.x,m.z);L=vec2(2.4,1.5);}}
-else if t==3u{let v=vor(p/1.6);ee=v.x*1.6;sk=v.y*97.;rub=1.;}
+else if t==3u{let v=vor(p/.7);ee=v.x*.7+.012;sk=v.y*97.;rub=1.;n=normalize(n+(vec3(hr(sk,1.,1.),hr(sk,2.,1.),hr(sk,3.,1.))-.5)*.6*smoothstep(0.,.1,ee));}
 let seam=fwidth(pk*64.+sk+fr)>0.; // masonry frame (prim, box face, cylinder cap/side, rubble cell) changes inside this 2x2 quad
 var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
 else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
-return shade(p,n,d,fw,bd,one,seam,dm,1.);}
+return shade(p,n,d,fw,bd,one,seam,dm,1.,select(1.,.5,t==3u));}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
-fn shade(p:vec3<f32>,n0:vec3<f32>,d:vec3<f32>,fw:f32,bd:vec4<f32>,one:f32,seam:bool,dm:f32,ao:f32)->vec4<f32>{
+fn shade(p:vec3<f32>,n0:vec3<f32>,d:vec3<f32>,fw:f32,bd:vec4<f32>,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->vec4<f32>{
 var n=n0;let dist=length(d);
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
 let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
 let sB=tx(pw,.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);
-let e2=max(bd.x+((sB.g-.5)*.07+(sC.g-.5)*.04),0.);
-let gd=1.-smoothstep(.004,.022+fw,e2);
-let ch=(1.-smoothstep(.02,.12,e2))*smoothstep(.35,.7,sB.a)*select(1.,0.,seam);
-var hf=-.022*(1.-smoothstep(0.,.06,e2))*amp;
 let aC=1.-smoothstep(.004,.015,fw);let aD=1.-smoothstep(.0015,.006,fw);
-var hc=(sB.r-.5)*.05*amp+(sC.r-.5)*.02*amp*aC+(sD.r-.5)*.003*amp*aD;
+let flr=smoothstep(.86,.96,n.y)*(1.-smoothstep(.15,.35,p.y));
+let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
+let gd=1.-smoothstep(.006+.02*flr,.03+.03*flr+fw,e2);
+let ch=(1.-smoothstep(.02,.12,e2))*smoothstep(.35,.7,sB.a)*select(1.,0.,seam);
+var hf=-.04*(1.-smoothstep(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
+var hc=(sB.r-.5)*.025*amp+(sC.r-.5)*.03*amp*aC+(sD.r-.5)*.007*amp*aD;
 hf=hf+dot(vec2(hr(bd.y,1.,7.)-.5,hr(bd.y,2.,7.)-.5)*.05,bd.zw)*smoothstep(.01,.1,e2); // block tilt fades into the joint: no height step across it
 // pits and cracks (rare, patchy)
-let pit=smoothstep(.72,.84,sC.g*.65+sB.g*.35)*smoothstep(.4,.6,sA.r)*amp*aC;hc=hc-pit*.012;
-let ck=abs(sB.b-.5);let cw=max(max(.008,fwidth(sB.b)*1.2),fw*.9);
-let crack=(1.-smoothstep(0.,cw,ck))*(.008/cw)*smoothstep(.55,.72,sA.g+sB.a*.3)*smoothstep(.5,.7,sC.g)*step(.3,hr(bd.y,4.,8.))*(1.-smoothstep(.004,.012,fw));
-hc=hc-crack*.01*amp;
+let pit=smoothstep(.72,.84,sC.g*.65+sB.g*.35)*smoothstep(.4,.6,sA.r)*amp*aC;hc=hc-pit*.025;
+let ck=abs(sB.b-.5);let cw=max(max(.013,fwidth(sB.b)*1.2),fw*.9);
+let crack=(1.-smoothstep(0.,cw,ck))*(.013/cw)*smoothstep(.55,.72,sA.g+sB.a*.3)*smoothstep(.5,.7,sC.g)*step(.3,hr(bd.y,4.,8.))*(1.-smoothstep(.004,.012,fw));
+hc=hc-crack*.025*amp;
 // weather layers
 let jn=clamp(gd*.6+(1.-smoothstep(0.,.1,e2))*.4+crack*3.,0.,1.);
 let rg=mix(.5,sC.a,aC)*.6+mix(.5,sD.a,aD)*.4;
-var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),1.,jn);
+var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jn);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
 let wt=wetM(p,n,dm,sA.b);
 mo=mo*(1.-wt.x);
 let lit=smoothstep(-.2,.6,dot(n,u.moon.xyz));
@@ -245,32 +247,32 @@ let lich=smoothstep(.73,.8,lv+(rg-.5)*.1)*(1.-mo)*(.35+.65*lit)*(1.-gd);
 let wall=1.-smoothstep(.3,.8,n.y);
 let ledge=smoothstep(8.8,11.2,p.y)*(1.-smoothstep(11.2,11.5,p.y));
 let st=smoothstep(.55,.78,sE.g)*wall*smoothstep(.3,.6,sA.b)*(.15+.8*dm+.6*ledge)*(1.-mo);
-hf=hf+mo*(.012*(.5+sC.b)+(sD.b-.5)*.004*aD)*amp-lich*.002;
+hf=hf+mo*(.03*(.3+sC.b)+(sD.b-.5)*.014*aD)*amp-lich*.002;
 // hc is continuous across prim seams; hf (frame groove/tilt, moss, lichen) is not, so its slope is dropped on the quads that straddle a seam
 let wk=1.-wt.x*.85;
 n=bump(n,p,vec2(dpdx(hc*wk)+select(dpdx(hf*wk),0.,seam),dpdy(hc*wk)+select(dpdy(hf*wk),0.,seam)));
 // ---- albedo: one cold quarry (grey with a little blue/green/warm drift), small per-block value change
-let hh=hr(bd.y,7.,1.)*.4+sA.b*.6;
-let vv=(.88+.24*hr(bd.y,6.,1.))*(1.-.1*(1.-one));
-var al=vec3(.125,.133,.142)*mix(vec3(1.07,1.,.9),vec3(.9,1.,1.1),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
-al=al*ao*(.8+.4*sA.a)*mix(.72,1.,smoothstep(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r);
-al=mix(al,vec3(.42,.43,.44),smoothstep(.55,.95,n.y)*(.1+.25*sA.r)*(1.-mo));
+let hh=hr(bd.y,7.,1.)*.7+sA.b*.3;
+let vv=(.78+.44*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.5);
+var al=vec3(.125,.133,.142)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
+al=al*ao*(.8+.4*sA.a)*mix(.72,1.,smoothstep(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
+al=mix(al,vec3(.42,.43,.44),smoothstep(.55,.95,n.y)*(.07+.2*sA.r)*(1.-mo));
 al=al*(1.+.45*ch*(1.-gd));
 al=al*mix(vec3(1.),vec3(.55,.57,.6),st);
 al=mix(al,vec3(.55,.57,.52),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.5,.48,.34),lich*.4*select(1.,0.,sD.b>.35));
-al=al*(1.-.65*crack*amp)*mix(1.,.2,gd*amp);
+al=al*(1.-.85*crack*amp)*mix(1.,.1,gd*amp);al=al*(1.+flr*gd*.9*smoothstep(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-smoothstep(.15,.75,mo);
-let mc=mix(vec3(.035,.05,.022),vec3(.2,.23,.075),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
-al=mix(al,mc,smoothstep(0.,.35,mo)*.92);
+let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.03,.048,.02),vec3(.07,.085,.03),mh),mix(vec3(.2,.23,.07),vec3(.3,.25,.085),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
+al=mix(al,mc,smoothstep(0.,.6,mo)*.9);
 al=al*(1.-.5*wt.x-.35*wt.y*(1.-wt.x));
 // ---- temporary neutral light
 let l=dot(n,u.moon.xyz);
 let key=u.mc.rgb*(max(l,0.)*.85+max(l*.5+.5,0.)*.15);
 let amb=u.amb.rgb*mix(.55,1.,n.y*.5+.5);
 let v=-d/dist;let fill=vec3(.12,.13,.16)*max(dot(n,v),0.);
-let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(16.,70.,wt.x))*mix(.03,.35,wt.x)*(1.-mo);
+let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(16.,70.,ws))*mix(.03,.35,ws)*(1.-mo);
 var c=al*(key+amb+fill)*1.5+u.mc.rgb*sp*step(0.,l);
 c=pow(1.-exp(-c*1.3),vec3(.4545));
 return vec4(mix(c,u.fog.rgb,1.-exp(-dist*u.amb.w)),1.);}
@@ -285,5 +287,5 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) vec4<f32>{
 let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-return shade(p,n,d,max(length(a),length(b)),vec4(1e4,i.m.x,0.,0.),1.,false,damp(p),mix(.4,1.,smoothstep(0.,.5,p.y-i.m.y)));}
+let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.4,1.,smoothstep(0.,.5,p.y-i.m.y)),.3);}
 `;

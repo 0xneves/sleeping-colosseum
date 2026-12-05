@@ -21,9 +21,9 @@ export default async (t) => {
     assert.deepEqual(Array.from(again.geo), Array.from(D.geo));
     assert.notDeepEqual(Array.from(makeDecor(hall.prims, hall.count, dens, 8).inst), Array.from(D.inst));
   });
-  await t('decor: a few hundred instances, 3 shapes, size skewed to small, some large blocks', () => {
+  await t('decor: a few hundred instances, 5 shapes, size skewed to small, some large blocks', () => {
     assert.ok(n >= 150 && n <= 450, 'count ' + n);
-    assert.equal(D.draws.length, 3);
+    assert.equal(D.draws.length, 5);
     assert.equal(D.draws.reduce((a, d) => a + d[2], 0), n);
     const s = Array.from({ length: n }, (_, i) => D.inst[i * 12 + 4]);
     assert.ok(s.filter((x) => x < 0.5).length > n * 0.5, 'many small');
