@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
 import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg } from '../tools/viewport.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { harnessHash, harnessFiles, makeStamp, checkStamp, gate, REMEDY, MAX_AGE_MS } from '../tools/stamp.mjs';
 import { parsePs, chromeTree, parseFrontPid } from '../tools/procs.mjs';
 
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -67,5 +70,25 @@ export default async (t) => {
     for (const bad of ['--dsf=0', '--dsf=4', '--dsf=x', '--dsf=22']) assert.throws(() => dsfArg([bad]), /bad --dsf/);
     assert.equal(tierArg([]), undefined); assert.equal(tierArg(['--tier=High']), 'High'); assert.throws(() => tierArg(['--tier=high']), /bad --tier/);
     assert.deepEqual(govArg([]), ['off', 'on']); assert.deepEqual(govArg(['--gov=on']), ['on']); assert.deepEqual(govArg(['--gov', 'on,off,on']), ['on', 'off']); assert.throws(() => govArg(['--gov=auto']), /bad --gov/);
+  });
+  await t('tools.stamp: accept fresh match; refuse missing/old/changed/malformed/future; hash stable; remedy named', () => {
+    mkdirSync('dist', { recursive: true });
+    const root = mkdtempSync(join('dist', 'stamptest-')), dir = join(root, 'tools'); mkdirSync(dir);
+    writeFileSync(join(dir, 'a.mjs'), 'one'); writeFileSync(join(dir, 'b.mjs'), 'two');
+    const now = 1e12, h = harnessHash(dir);
+    assert.equal(harnessHash(dir), h); assert.deepEqual(harnessFiles(dir), ['a.mjs', 'b.mjs']);
+    const st = (o = {}) => JSON.stringify({ ...makeStamp(dir, now), ...o });
+    assert.ok(checkStamp(st(), dir, now + 1000).ok);
+    assert.ok(checkStamp(st(), dir, now + MAX_AGE_MS).ok);
+    const bad = (txt, why, n = now + 1000) => { const r = checkStamp(txt, dir, n); assert.ok(!r.ok); assert.equal(r.reason, why); assert.ok(r.message.includes(REMEDY)); };
+    bad(null, 'missing'); bad('{not json', 'malformed'); bad('{}', 'malformed'); bad('null', 'malformed');
+    bad(st(), 'expired', now + MAX_AGE_MS + 1); bad(st({ epochMs: now + 3600e3 }), 'future');
+    writeFileSync(join(dir, 'b.mjs'), 'two!'); assert.notEqual(harnessHash(dir), h); bad(st({ hash: h }), 'changed');
+    writeFileSync(join(dir, 'b.mjs'), 'two'); writeFileSync(join(dir, 'c.mjs'), 'x'); assert.notEqual(harnessHash(dir), h);
+    // gate: no stamp file -> refused; internal child token only with matching quiet SHOTS_MARK
+    assert.equal(gate(root, {}, now).reason, 'missing'); assert.equal(gate(root, { SHOTS_QUIET_CHILD: 'quietx' }, now).reason, 'missing');
+    assert.equal(gate(root, { SHOTS_MARK: 'zz', SHOTS_QUIET_CHILD: 'zz' }, now).reason, 'missing');
+    assert.ok(gate(root, { SHOTS_MARK: 'quietx', SHOTS_QUIET_CHILD: 'quietx' }, now).ok);
+    assert.ok(!readFileSync('.gitignore', 'utf8').includes('stamptest')); // scratch lives in ignored dist/
   });
 };

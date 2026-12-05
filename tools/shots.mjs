@@ -10,6 +10,7 @@
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
 // Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
+// GATE (first thing, before build/launch): needs a fresh `npm run shots:quiet-test` pass stamp (shots/.quiet-stamp.json, <= 12 h, hash of tools/ must match); otherwise prints why + the remedy and exits 3 (distinct code). Only quiet-test.mjs's own child skips it (internal env token, see stamp.mjs).
 import puppeteer from 'puppeteer-core';
 import { spawnSync, spawn } from 'node:child_process';
 import { chromeTree, psRows, frontPid } from './procs.mjs';
@@ -23,9 +24,11 @@ import { gen } from '../src/gen.js';
 import { roomsOf } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { pngStats } from './pngstats.mjs';
+import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
+{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves
