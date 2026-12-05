@@ -7,7 +7,9 @@ import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump } from '../src/stream.js';
 import { roomInfo } from '../src/rooms.js';
-import { sdfInit, sdfDel, sdfPlugs, sdf } from '../src/sdf.js';
+import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
+import { evalGridCPU } from '../src/field.js';
+import * as pl from '../src/player.js';
 
 const SEEDS = 60, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
@@ -163,6 +165,50 @@ const run = async (t) => {
     assert.ok(at(0.45, 2.9) < 0 && at(0.45, 1) < at(-1.5, 1), 'full door height');
     sdfPlugs([]); assert.ok(at(0.45, 1) > 0, 'the plug is gone with its box');
     sdfDel(D); assert.ok(sdf(0, 0, 0) < 0, 'no grid at all = solid');
+  });
+  await t('stream: WALK, 3 seeds: rooms built on demand (CPU twin, one per 10 frames, cap 4 so rooms are evicted and rebuilt), door plugs on unbuilt doorways, player.step along the main path at walk speed never snags or leaves the path', () => {
+    let ev = 0, plugged = 0, frames = 0;
+    for (let i = 0; i < 3; i++) {
+      const m = gen(seedOf(i + 40)), c = roomsOf(m), path = m.path.slice(0, 4), info = (id) => c.info[id], SS = mk(), have = new Set(), rooms = new Map(), cache = new Map();
+      const build = (id) => { // the page's build, minus the GPU: density grid -> eikonal repair -> register
+        const sec = roomSector(m, id);
+        if (!cache.has(id)) { const g = collideG(sec, evalGridCPU(sec.prims, sec.n, sec.dims, sec.origin, sec.vox)); let r; while (!(r = g.next()).done); cache.set(id, r.value); }
+        const grid = new Float32Array(cache.get(id)); collideAdd(sec, grid, 1); rooms.set(id, grid); have.add(id);
+      };
+      const refresh = () => sdfPlugs(plugsOf(m, info, rooms.keys(), rooms).boxes);
+      const sp = info(m.spawn).spawn, mid = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, info(id).fy, (info(id).cell[1] + info(id).cell[3]) / 2], door = (a, b) => info(a).doors.find((d) => d.to == b).p;
+      const way = []; for (let k = 0; k < path.length - 1; k++) way.push(door(path[k], path[k + 1]), mid(path[k + 1]));
+      pl.setWorld([[-2, -3, -2], [m.W * 8 + 2, 9, m.H * 8 + 2]], [...sp.pos, sp.yaw]);
+      const seen = [];
+      let f = 0, ok = 1;
+      const tick = () => {
+        f++;
+        const r = update(SS, m, pl.P[0], pl.P[2], have, 4);
+        for (const id of r.evict) { if (rooms.has(id)) sdfDel(rooms.get(id)), rooms.delete(id), ev++; have.delete(id); }
+        if (f % 10 == 0 && r.queue.length) build(r.queue[0]);
+        refresh();
+        const here = roomAt(m, pl.P[0], pl.P[2]);
+        if (here != seen.at(-1)) seen.push(here);
+        return rooms.has(r.cur);
+      };
+      while (!tick()) assert.ok(f < 500, 'spawn room never built');
+      for (let w = 0; w < way.length && ok; w++) {
+        let best = 1e9, stall = 0, n = 0;
+        for (; n < 60 * 30; n++) {
+          const dx = way[w][0] - pl.P[0], dz = way[w][2] - pl.P[2], d = Math.hypot(dx, dz);
+          if (d < 0.45) break;
+          tick(); pl.step(1, 0, Math.atan2(dz, dx), 0, 0, 1 / 60); frames++;
+          assert.ok(Math.abs(pl.P[1] - info(roomAt(m, pl.P[0], pl.P[2])).fy) < 0.6 && pl.P[1] > -0.5, `seed ${i}: fell / climbed to y ${pl.P[1]}`);
+          if (d < best - 0.01) { best = d; stall = 0; } else if (++stall > 180) assert.fail(`seed ${i}: snagged ${d.toFixed(2)} m from waypoint ${w}: ${way[w]} room ${roomAt(m, pl.P[0], pl.P[2])} have ${[...rooms.keys()]}`);
+        }
+        assert.ok(n < 60 * 30, `seed ${i}: did not reach waypoint ${w}`);
+      }
+      assert.deepEqual(seen.slice(0, path.length), path, 'rooms visited in main-path order');
+      plugged += f;
+      sdfPlugs([]); rooms.forEach((g) => sdfDel(g));
+    }
+    assert.ok(ev > 0, 'cap 4 never evicted: vacuous');
+    console.log(`     stream walk (CPU twin): ${frames} walking frames over 3 seeds, ${ev} evictions`);
   });
   await t('stream: pump runs a job in time slices, waits on a promise without spinning, reports errors', async () => {
     let clock = 0;
