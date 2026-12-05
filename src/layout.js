@@ -159,9 +159,11 @@ export function area(seed) {
   P(RING, ADD, 0.1, 44.1, [CX, FA, 0], 12, [0.9, E, 9], 1); // the outer wall: r 43.2 .. 45
   for (let i = 0; i < 24; i++) B([55.75 + i * 0.5, FU + 1.35 + 0.1792 * (i + 1), ZS], [0.3, 1.35, 1.3]); // the ramp, x 55.5 .. 67.5
   B([76.4, FA + 1.35, ZS], [8.9, 1.35, 1.3]); // the vomitorium passage under the bank, open to the sky once the bank is lower than its roof
+  B([78.9, 11, ZS], [8.1, 2.6, 1.3]); // the roof ends square at x 70.8 (it thinned to a 0.5 m sliver at x 74: ragged moss, a floating triangle)
+  for (const [x, y, o, i, t] of [[70.5, 7.2, 2, 0.95, 0.32], [68.5, 7.15, 1.9, 1, 0.25], [66.5, 7.05, 1.9, 1.02, 0.22]]) P(ARCH, ADD, 0.1, 0, [x, y, ZS], 1, [o, i, t], 0.12); // three voussoir rings: the mouth and two ribs inside, unequal, each narrowing the 2.6 m passage to a round-headed opening
   for (let i = 0; i < 36; i++) {
-    const t = 0.1745 * (i + 0.5) + J(0.04), y = FA + 9.3 + J(0.35), q = U(0.8, 1.1), X = CX + 44.1 * mcos(t), Z = 44.1 * msin(t) / E;
-    if (r() > 0.15) { P(CYL, CARVE, 0.1, 1, [X, y, Z], 1, [q, 0, 1]); O([X, y + 1, Z], [q, U(1, 1.5), q]); } // arcade: a tall round-headed opening (shaft + dome), some bays missing
+    const t = 0.1745 * (i + 0.5) + J(0.04), y = FA + 7.9 + J(0.3), q = U(1.2, 1.5), X = CX + 44.1 * mcos(t), Z = 44.1 * msin(t) / E;
+    if (r() > 0.15) { P(CYL, CARVE, 0.1, 1, [X, y, Z], 1, [q, 0, 1.6]); O([X, y + 1.6, Z], [q, U(1.1, 1.5), q]); } // arcade: a tall round-headed opening (shaft + dome), some bays missing
   }
   for (const [x, y, z, a, b, c] of [[152.6, 14.3, 4, 4.2, 5.5, 4.6], [150.3, 11.8, 2.2, 3.4, 4, 3.4], [153.6, 16.8, 6.8, 3, 4, 3.2], [149.5, 15.3, 6, 2.6, 3.2, 2.6]]) O([x + J(0.2), y, z + J(0.2)], [a, b, c], 1); // the great collapse
   O([147, 11.2, 3], [2.2, 1.2, 2], 0.8, ADD);
