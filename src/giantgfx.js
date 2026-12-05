@@ -20,7 +20,7 @@ const ss = (a, b, x) => sm(clamp((x - a) / (b - a), 0, 1));
 // DD the standing world up per mass (overhangs); V, F outputs. piece(pc index, h half extents, [sa, sb] size at the near / far end, r chamfer, f flags 1 drum 2 joint distance 4 hood hollow, A erosion, N lattice, c centre, tl tilt (x, z rad), b broken corners, bl bite).
 let V, F, DU, M, KD, SEED, DD;
 function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6], c, tl, b = 0, bl = 1.5) {
-  c = c || [0, 0, 0]; tl = tl || [0, 0];
+  c = c || [0, 0, 0];
   const [nx, ny, nz] = N, cy = f & 1, seed = SEED, id = new Int32Array((nx + 1) * (ny + 1) * (nz + 1)).fill(-1), p = [];
   const L = N.map((n) => Array.from({ length: n + 1 }, (_, i) => cl(2 * i / n - 1))); // lattice coordinates per axis, finer toward the edges (chamfers, broken arrises)
   const vt = (a, j, e) => {
@@ -40,12 +40,12 @@ function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6],
       if (w > lim) { const m = (w - lim) / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); P = P.map((v, i) => v - n[i] * m); bt = 1; g = n; }
     }
     let ao = 1, ey = 9;
+    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 1.4; ao -= 0.7 * q; } // the hood's dark hollow in front
     let d = fb(P[0] + c[0] + seed * 3.1, P[1] + c[1], P[2] + c[2] - seed, seed) - 0.55;
     d *= A * (d > 0 ? 0.35 : 1) * (bt ? 0.3 : 1); // mostly inward: the arrises and faces wear away, little grows outward (the collider box + 0.45 m holds)
     ao -= min(0.5, max(0, -d) * 1.2); P = P.map((v, i) => v + g[i] * d); const gl = hypot(...g) || 1;
     if (f & 2) ey = abs(t[1]) == 1 ? (cy ? (1 - rl) * hx : min((1 - abs(t[0])) * hx, (1 - abs(t[2])) * hz)) : (1 - abs(t[1])) * hy; // metres to the piece's end ring (the joint line)
-    const cz = cos(tl[1]), sz = sin(tl[1]), cx = cos(tl[0]), sx = sin(tl[0]), x1 = P[0] * cz - P[1] * sz, y1 = P[0] * sz + P[1] * cz;
-    P = [x1 + c[0], y1 * cx - P[2] * sx + c[1], y1 * sx + P[2] * cx + c[2]];
+    P = P.map((v, i) => v + c[i]);
     id[k] = p.length / 8; p.push(...P, ey, ao, ...g.map((v) => v / gl));
     return id[k];
   };
@@ -78,11 +78,11 @@ export function genMesh() {
       for (let j = 0; j < N; j++) {
         const hj = hs[j] / sum * hmax, y1 = y + hj, t0 = ta(y), t1 = ta(y1), mm = (t0 + t1) / 2, wf = (cy ? 0.86 : 0.8) + 0.14 * r(), ox = (1 - wf) * hx * mm * (r() * 2 - 1), oz = (1 - wf) * hz * mm * (r() * 2 - 1), nxz = cy ? clamp(ceil(PI * hx * mm / 0.8), 6, 11) : res(hx * wf * mm), c = [ox, (y + y1) / 2, oz];
         if (m == 6 && j == 2) piece(j + 1, [hx * 0.5, hj / 2, hz * 0.5], [t0, t1], 0.1, 1, 1, [6, 4, 6], c); // the missing drum: a narrow core
-        else piece(j + 1, [hx * wf, hj / 2, hz * wf], [t0, t1], cy ? (j && j < N - 1 ? 0.13 : 0.26) : 0.3 + 0.12 * r(), cy | 2, cy ? 1.2 : m < 2 ? 0.9 : 1.5, [nxz, clamp(ceil(hj / 0.5), 3, 9), cy ? nxz : res(hz * wf * mm)], c, [(r() - 0.5) * 0.08, (r() - 0.5) * 0.08], (br & (j ? j == N - 1 ? 0xcc : 0 : 0x33)) | 0, m == 1 && !j ? 1.8 : m < 2 ? 1.4 : 1.2);
+        else piece(j + 1, [hx * wf, hj / 2, hz * wf], [t0, t1], cy ? (j && j < N - 1 ? 0.13 : 0.26) : 0.3 + 0.12 * r(), cy | 2, cy ? 1.2 : m < 2 ? 0.9 : 1.5, [nxz, clamp(ceil(hj / 0.5), 3, 9), cy ? nxz : res(hz * wf * mm)], c, 0, (br & (j ? j == N - 1 ? 0xcc : 0 : 0x33)) | 0, m == 1 && !j ? 1.8 : m < 2 ? 1.4 : 1.2);
         y = y1 + gap;
       }
     } else if (m > 4) piece(1, [hx, hy, hz], [1, 1], 0.4, 0, 1.3, [res(hx), 5, res(hz)], 0, 0, br & 0xcc, 1.3); // hand / foot: one broad plinth slab where the column bears
-    else if (kd == 3) piece(0, [hx, hy, hz], [1, ta(hy)], 0.9 * min(hx, hz), 0, 1.8, [12, 14, 12], 0, 0, br); // eroded hooded lump in front of the lintels
+    else if (kd == 3) piece(0, [hx, hy, hz], [1, ta(hy)], 0.9 * min(hx, hz), 4, 1.8, [12, 14, 12], 0, 0, br); // eroded hooded lump in front of the lintels
     else piece(0, [hx, hy, hz], [1, 1], 0.45, 0, 1.5, [res(hx), 5, res(hz)], 0, 0, br); // lintel: a huge slab, one end broken off (the R one slips lower and tilts: giant.js)
   }
   return { vb: new Float32Array(V), ib: new Uint32Array(F), nv: V.length / NV };

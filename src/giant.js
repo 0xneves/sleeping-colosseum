@@ -1,6 +1,7 @@
 // THE STONE GIANT, pure animation core (no DOM, no GPU; Node-importable). All state lives in typed arrays, the per-frame functions allocate nothing.
-// A ruined PORTICO that stands up and walks on its own columns, ~25 m to the top: a broad stele (two megalithic masses) leaning ~60 deg forward, two lintel slabs capping it, a head lump hanging in front
-// of the lintels, two stacked-drum COLUMNS (arms) and two thick piers (legs) ending in big plinth blocks. On four points (hands + feet). DORMANT = a collapsed ruin ridge at the east end of the floor.
+// One colossal creature of ruined masonry, ~26 m tall standing: a broad STELE torso (two megalithic masses) leaning forward, two shoulder slabs (the R one dropped and tilted ~30 deg), a hooded head thrust out in front of the chest,
+// two stacked-drum ARMS hanging from the chest corners (massive at the shoulder, tapering to the wrist, plinth hands) and two thick pier legs on plinth feet. On four points (hands + feet). It HUNCHES while walking (lower, head thrust forward),
+// BOWS toward the walker when it holds. DORMANT = a broken ruin lying against the east end of the floor (toppled drums at different angles, askew slabs, the stele half-buried).
 // API: reset(); step(dt, wx, wy, wz) (walker FEET position, advances state and rewrites X); seek(T, wx, wy, wz) (reset + fixed 1/60 s steps to absolute time T, bit-reproducible);
 //   collide(p, reg) pushes the walker capsule (feet p[0..2], 3 spheres R .3 at +.3/.9/1.5) out of every mass, returns 0 resolved / 1 unresolved (caller freezes the giant);
 //   near(x, z) horizontal distance from a ground point to the nearest mass (also left in ST[I.NEAR]); setGround(f) swaps the (x,z)->y ground; arenaGround is the analytic default.
@@ -13,30 +14,30 @@
 // ST Float64Array: state (slot names in the exported I; modes MODE_* 0 dormant 1 rise 2 aware 3 walk 4 hold). LIMB Float64Array(4 * 12): per limb (0 handL, 1 handR, 2 footL, 3 footR)
 //   x, z, swing start x, z, target x, z, swing progress s, swinging, yaw, yaw0, yaw1, ground y under it. Footfall = EV entry when a swing lands.
 // IKA Float32Array(12): per limb raw (unclamped) joint-to-target distance, interior elbow/knee angle, clamped flag.
-// Masses: 0 stele lower 1 stele upper 2 lintelL 3 lintelR 4 head; limb i: upper 5+3i, lower 6+3i, hand/foot plinth 7+3i (L arm 5-7, R arm 8-10, L leg 11-13, R leg 14-16).
-// RISE (P = 0..1 over TRISE s, driven through the KF knot tables): shudder, the columns draw in and plant one by one, the stele presses up, a catch and slight sink halfway, the feet draw in, the final lift, the lintels settle, the head lifts last.
+// Masses: 0 stele lower 1 stele upper 2 shoulder slab L 3 shoulder slab R 4 head; limb i: upper 5+3i, lower 6+3i, hand/foot plinth 7+3i (L arm 5-7, R arm 8-10, L leg 11-13, R leg 14-16).
+// RISE (P = 0..1 over TRISE s, driven through the KF knot tables): shudder, the columns draw in and plant one by one, the stele presses up, a catch and slight sink halfway, the feet draw in, the final lift, the slabs settle, the head lifts last.
 /* global DEV */
 const DV = typeof DEV > 'u' || DEV; // test-only exports (IKA, JLIM, the full I) exist in Node and dev builds, never in the release bundle
-const NM = 17, NE = 8, DT = 1 / 60, PI = Math.PI, E = 45 / 35, CX = 108, RC = 22, WR = 24, TRISE = 15, SAFE = 1.5, TAU = 2 * PI, mn = Math.min, mx = Math.max, { sqrt: sq, sin, cos, atan2: at2, abs, round: rnd, exp: ex, asin, pow: pw, ceil: cei } = Math;
-const LL = 7.2, LH = 7.1, LA = 10.5, LG = 3.85, DMF = 0.985, AMIN = 0.5236, ORD = [2, 0, 3, 1], TS = 1.5, LIFT = [1.2, 1.2, 1, 1], SPH = [0.3, 0.9, 1.5], WY = 1.8, PY0 = 2.3, PY1 = 8.8;
-const HN = [5.2, 5.2, 0.2, 0.2], HM = [8.4, 8.4, 2.9, 2.9], SLOT = 1.9, RATE = 6 * PI / 180, DN = [-7, -7, -8, -8]; // HN/HM standing homes (forward, left) per limb, DN dormant forward offset from the body origin
+const NM = 17, NE = 8, DT = 1 / 60, PI = Math.PI, E = 45 / 35, CX = 108, RC = 22, WR = 24, TRISE = 15.8, SAFE = 1.5, TAU = 2 * PI, mn = Math.min, mx = Math.max, { sqrt: sq, sin, cos, atan2: at2, abs, round: rnd, exp: ex, asin, pow: pw, ceil: cei } = Math;
+const LL = 7.2, LH = 7.1, LA = 8, LG = 4.4, DMF = 0.985, AMIN = 0.5236, ORD = [2, 0, 3, 1], TS = 2, LIFT = [2.6, 2.4, 2.2, 2.2], SPH = [0.3, 0.9, 1.5], WY = 1.8, PY0 = 2.1, PY1 = 9.4;
+const HN = [9.5, 9.5, -2.6, -2.6], HM = [5.2, 5.4, 4.8, 4.8], SLOT = 2.1, RATE = 6 * PI / 180, DF = [-1, 4, -9, -8], DL = [11.5, -11.5, 4.8, -4.8]; // HN/HM standing homes (forward, left) per limb; DF/DL dormant forward, left offsets from the body origin (the toppled column sections lie at different angles)
 // rise knots (P, value) per channel: 0 torso pitch, 1 pelvis height, 2 pelvis forward, 3 lintel settle, 4 head, 5 shudder; flattened into KT at load. RS: limb, P window start, end
-const KF = [[0, 0, .2, 0, .5, .5, .58, .46, .74, .8, .92, 1], [0, 0, .25, 0, .5, .62, .57, .57, .72, .64, .96, 1], [0, 0, .7, 0, .92, 1], [0, 0, .86, 0, .98, 1], [0, 0, .02, 1, .1, .2, .15, 0]];
-const RS = [[1, .05, .27], [0, .27, .49], [3, .5, .62], [2, .63, .75]];
+const KF = [[0, 0, .04, 0, .22, .4, .5, .5, .58, .46, .74, .8, .92, 1], [0, 0, .12, 0, .3, .4, .5, .62, .57, .57, .72, .64, .96, 1], [0, 0, .7, 0, .92, 1], [0, 0, .86, 0, .98, 1], [0, 0, .02, 1, .1, .2, .15, 0]];
+const RS = [[1, .05, .29], [0, .29, .5], [3, .5, .74], [2, .74, .97]];
 const KT = new Float64Array(64), KO = new Int32Array(8);
 { let o = 0; KF.forEach((k, c) => { KO[c] = o; KT[o++] = k.length / 2; KT.set(k, o); o += k.length; }); }
-// ST slot numbers (byte squeeze: literals, not named constants): 0 T, 1 M, 2 TR, 3 P, 4 OX, 5 OZ, 6 H, 7 VX, 8 VZ, 9 GA, 10 SGY, 11 SGV, 12 HY, 13 HP, 14 HYV, 15 HPV, 16 SHM, 17 SHN, 18 SMV, 19 SNV, 20 LX, 21 LZ, 22 HLX, 23 HLZ, 24 WX, 25 WZ, 26 SWL, 27 AW, 28 FRZ, 29 EVN, 30 NEAR, 31 ORD, 32 SLOT, 34 NEED, 35 PY, 36 HT, 37 HX, 38 HZ, 39 HDY, 40 CX, 41 CY, 42 CZ, 43 WY, 44 ERR, 45 PD, 52 53 lean velocities, 54 time the walk has been wanted. S = ST, CT = LIMB.
+// ST slot numbers (byte squeeze: literals, not named constants): 0 T, 1 M, 2 TR, 3 P, 4 OX, 5 OZ, 6 H, 7 VX, 8 VZ, 9 GA, 10 SGY, 11 SGV, 12 HY, 13 HP, 14 HYV, 15 HPV, 16 SHM, 17 SHN, 18 SMV, 19 SNV, 20 LX, 21 LZ, 22 HLX, 23 HLZ, 24 WX, 25 WZ, 26 SWL, 27 AW, 28 FRZ, 29 EVN, 30 NEAR, 31 ORD, 32 SLOT, 34 NEED, 35 PY, 36 HT, 37 HX, 38 HZ, 39 HDY, 40 CX, 41 CY, 42 CZ, 43 WY, 44 ERR, 45 PD, 46 47 drop, 48 hunch, 49 bow, 52 53 lean velocities, 54 time the walk has been wanted. S = ST, CT = LIMB.
 export const JLIM = DV && [AMIN, 2 * asin(DMF)]; // elbow/knee interior angle limits (rad)
 // state slots for the page and the tests (tree-shaken when unused): time, mode, rise progress 0..1, body origin x z, heading, head yaw / pitch relative to the body, swinging limb (-1 none), freeze flag, footfall count, nearest-mass distance, pelvis y, head top y
 export const I = { T: 0, ...DV && { MODE: 1, TR: 2, P: 3, OX: 4, OZ: 5, H: 6, VX: 7, VZ: 8, GA: 9, SGY: 10, HY: 12, HP: 13, WX: 24, WZ: 25, SWL: 26, AW: 27, FRZ: 28, EVN: 29, NEAR: 30, NEED: 34, PY: 35, HTOP: 36, HX: 37, HZ: 38, HDY: 39, WY: 43 } };
 export const ST = new Float64Array(64), LIMB = new Float64Array(48), X = new Float32Array(NM * 7), EV = new Float32Array(NE * 5), IKA = DV && new Float32Array(12), SH = new Float32Array(NM * 8);
 export const RM = new Float64Array(NM * 9); // world frames of the masses (columns x y z), for the mesh generator (up vectors)
 const S = ST, CT = LIMB, W = new Float64Array(16), Q = new Float64Array(NM * 9);
-// static shapes: [hx, hy, hz, taper, kind, broken corners, parent]. Asymmetric: the R column heavier, R lintel lower and cracked, chunks gone from stele, lintels, head, L forearm, L plinth
-const SD = [[5, 3.6, 2.5, 0.94, 2, 0, -1], [5.1, 3.55, 2.6, 0.94, 2, 0x20, 0], [4.6, 1.4, 3.1, 1, 0, 0x82, 1], [4.6, 1.45, 3.1, 1, 0, 0x11, 1], [2.1, 1.9, 2.2, 0.8, 3, 0x42, 1]];
-for (let i = 0; i < 4; i++) { // limbs: upper, lower, plinth
-  const a = i < 2, r = a ? (i ? 2.4 : 2) : 1.8, l = a ? LA : LG, hy = l / 2 + 0.05, p = i < 2 ? 2 + i : 0;
-  SD.push([r, hy, r * (a ? 1 : 1.05), a ? 1.1 : 0.95, a ? 1 : 0, 0, p], [r * (a ? 1.15 : 1.1), hy, r * (a ? 1.15 : 1.2), 1.3, a ? 1 : 0, i == 0 ? 0x40 : 0, 5 + 3 * i], [a ? 2.3 : 1.8, 1, a ? 3.1 : 3.2, 1, 0, i == 0 ? 1 : 0, 6 + 3 * i]);
+// static shapes: [hx, hy, hz, taper, kind, broken corners, parent]. Asymmetric: the R arm heavier, the L half-ruined (narrow core, smaller broken hand), chunks gone from stele, slabs, head, L plinth
+const SD = [[5.6, 3.6, 2.7, 0.94, 2, 0, -1], [5.9, 3.55, 3.4, 0.94, 2, 0x20, 0], [3.6, 1.7, 2.8, 1, 0, 0x82, 1], [3.2, 1.5, 2.6, 1, 0, 0x11, 1], [2.8, 3, 3.2, 0.8, 3, 0x42, 1]];
+for (let i = 0; i < 4; i++) { // limbs: upper (wide at the shoulder / hip), lower (narrower), plinth; arms taper toward the wrist
+  const a = i < 2, r = [3, 3.4, 2.6, 2.7][i], l = a ? LA : LG, hy = l / 2 + 0.05, t = a ? 0.8 : 0.85;
+  SD.push([r, hy, r * (a ? 1 : 1.1), t, a ? 1 : 0, 0, a ? 1 : 0], [r * t, hy, r * t * (a ? 1 : 1.1), a ? 0.78 : 0.9, a ? 1 : 0, i == 0 ? 0x40 : 0, 5 + 3 * i], [[1.9, 3.1, 2.7, 2.8][i], 1, [2.3, 3.4, 3.2, 3.1][i], 1, 0, i == 0 ? 1 : 0, 6 + 3 * i]);
 }
 SD.forEach((d, i) => SH.set([...d.slice(0, 5), i * 7919 + 13, d[5], d[6]], i * 8));
 let G = arenaGround;
@@ -73,31 +74,31 @@ function build() {
 function layout() {
   const h = S[6], fx = cos(h), fz = sin(h), lx = fz, lz = -fx;
   for (let c = 0; c < 5; c++) kf(c);
-  const qT = W[10], qP = W[11], qF = W[12], qS = W[13], sh = W[14] * sin(S[3] * 420), qA = 1 - qS;
-  // the torso set (stele halves, lintels, head) is laid out in BODY coordinates (forward, left, up) and turned into world rows by the loop below
-  const pf = -3.3 * (1 - qF) + S[17], pm = S[16], py = S[9] + PY0 + (PY1 - PY0) * qP + S[10] + 0.15 * sh;
-  const th = (4 + 58 * qT) * PI / 180 + S[10] * 0.01, c = cos(th), ay = sin(th), ro = pm * 0.03 + sh * 0.01, sp = 0.6 * (1 - qT), tf = pf + c * (LL + LH), tl = pm + sp, tu = py + ay * (LL + LH);
-  Q[0] = pf + c * LL / 2; Q[1] = pm; Q[2] = py + ay * LL / 2; Q[9] = pf + c * (LL + LH / 2); Q[10] = tl; Q[11] = py + ay * (LL + LH / 2); // stele lower, upper (it slides sideways while it lies broken)
-  Q[3] = Q[12] = 0; Q[4] = Q[13] = 1; Q[5] = Q[14] = ro; Q[6] = Q[15] = c; Q[7] = Q[16] = 0; Q[8] = Q[17] = ay;
-  for (let k = 0; k < 2; k++) { // lintels: askew plates while lying (yawed and leaning), capping the stele when standing; the R one stays slipped lower and tilted
-    const sd = k ? -1 : 1, q = 18 + 9 * k, dw = 1.2 + S[10] * 0.3 + 0.35 * (k ? qA : 0.5 * qA), dr = (k ? 0 : 0.7) * qA + (k ? 0.5 : 0), yw = (k ? -0.55 : 0.5) * qA + sh * 0.01, lq = (k ? 0.1 : 0.04) * qA + (k ? 0.04 : 0);
-    Q[q] = tf + c * dw; Q[q + 1] = tl + 4.6 * sd; Q[q + 2] = tu + ay * dw - dr * c; Q[q + 3] = 0; Q[q + 4] = 1; Q[q + 5] = sd * lq; Q[q + 6] = c; Q[q + 7] = yw; Q[q + 8] = ay - lq * 0.5;
+  const qT = W[10], qP = W[11], qF = W[12], qS = W[13], sh = W[14] * sin(S[3] * 420), qA = 1 - qS, qL = 1 - qT, hu = S[48], bw = S[49];
+  // the torso set (stele halves, lintels = shoulders, head) is laid out in BODY coordinates (forward, left, up) and turned into world rows by the loop below. hu = hunch while walking, bw = the bow while holding, S[46] = the drop onto the supports
+  const pf = -3.3 * (1 - qF) + S[17], pm = S[16], py = S[9] + PY0 + (PY1 - PY0) * qP + S[10] + 0.15 * sh - 1.2 * hu - 1.5 * bw - S[46];
+  const th = (4 + 58 * qT - 10 * hu - 16 * bw) * PI / 180 + S[10] * 0.01, c = cos(th), ay = sin(th), tw = pm * 0.05, ro = pm * 0.04 + sh * 0.01, tf = pf + c * (LL + LH), tl = pm + 2.2 * qL, tu = py + ay * (LL + LH), ws = 5.2;
+  Q[0] = pf + c * LL / 2; Q[1] = pm; Q[2] = py + ay * LL / 2; Q[9] = pf + c * (LL + LH / 2); Q[10] = tl; Q[11] = py + ay * (LL + LH / 2); // stele lower, upper (it slides sideways and kinks while it lies broken)
+  Q[3] = tw; Q[12] = tw + 0.5 * qL; Q[4] = Q[13] = 1; Q[5] = Q[14] = ro; Q[6] = Q[15] = c; Q[7] = Q[16] = 0; Q[8] = Q[17] = ay;
+  for (let k = 0; k < 2; k++) { // shoulder slabs: askew and overlapping while lying, capping the stele when standing; the R one stays dropped and tilted ~30 deg
+    const sd = k ? -1 : 1, q = 18 + 9 * k, dw = -0.3 + S[10] * 0.3 + 0.5 * qA * (k ? 1 : -0.5) + 2.4 * qL * k, dr = k ? 1.5 * qT * qT : -0.3 * qT, yw = (k ? -0.8 : 0.5) * qA, lq = k ? 0.1 + 0.45 * qT : 0.1;
+    Q[q] = tf + c * dw; Q[q + 1] = tl + ws * sd; Q[q + 2] = tu + ay * dw - dr; Q[q + 3] = 0; Q[q + 4] = 1; Q[q + 5] = -sd * lq * 3.3; Q[q + 6] = c; Q[q + 7] = yw; Q[q + 8] = ay - lq * 0.5;
   }
-  const yh = S[12], cy = cos(yh), cp = cos(S[13]), spp = sin(S[13]), ha = -2.3 + 0.9 * qS + S[10] * 0.3, hz = 0.2 + 2.7 * qS; // head: hangs in front of the lintels, turns and nods
-  Q[36] = tf + c * ha + ay * hz; Q[37] = tl; Q[38] = tu + ay * ha - c * hz; Q[39] = sin(yh); Q[40] = cy; Q[41] = 0; Q[42] = -spp * cy; Q[43] = spp * sin(yh); Q[44] = cp;
+  const yh = S[12], cy = cos(yh), cp = cos(S[13]), spp = sin(S[13]), ha = -3.2 + 5 * qS, hz = 0.5 + 3.4 * qS; // head: a hood thrust out in front of the chest, turns and nods; it lolls aside while lying
+  Q[36] = tf + c * ha + ay * hz + hu * 0.6; Q[37] = pm; Q[38] = tu + ay * ha - c * hz - hu * 0.8; Q[39] = sin(yh); Q[40] = cy; Q[41] = 0; Q[42] = -spp * cy; Q[43] = spp * sin(yh); Q[44] = cp;
   for (let i = 0; i < 15; i++) { const o = i * 3, a = Q[o], b = Q[o + 1], d = Q[o + 2], e = i % 3 ? 0 : 1; Q[o] = a * fx + b * lx + e * S[4]; Q[o + 1] = d; Q[o + 2] = a * fz + b * lz + e * S[5]; }
   S[39] = Q[37]; S[37] = Q[36]; S[38] = Q[38];
   const px = S[4] + fx * pf + lx * pm, pz = S[5] + fz * pf + lz * pm; // the pelvis (hips)
   for (let i = 0; i < 4; i++) {
     const sd = i & 1 ? -1 : 1, o = i * 12, arm = i < 2, l = arm ? LA : LG, yaw = CT[o + 8], gx = CT[o], gz = CT[o + 1], x = CT[o + 6];
-    const gy = CT[o + 11] + (CT[o + 7] ? LIFT[i] * pw(sin(PI * x), 1.5) : 0), wy = gy + WY;
+    const gy = CT[o + 11] + (CT[o + 7] ? LIFT[i] * (S[1] > 1 || arm * 0.2) * pw(sin(PI * pw(x, 1.35)), 1.5) : 0), wy = gy + WY;
     let jx, jy, jz, pxx, pyy, pzz;
     if (arm) { // shoulder joint = under the outer end of its lintel; the elbow bends out (toppled column) when lying, back along the flank while rising, out a little when standing
-      const k = 18 + 9 * (i & 1);
-      jx = Q[k] - Q[k + 6] * 1.5 + lx * 3.8 * sd; jy = Q[k + 1] - Q[k + 7] * 1.5; jz = Q[k + 2] - Q[k + 8] * 1.5 + lz * 3.8 * sd;
-      const bk = sin(PI * qT) * 0.9 + 0.3 * qT; pxx = lx * sd * (0.9 - 0.9 * bk + 0.3 * qT) - fx * (bk + 0.6 * qT); pyy = 0.2 * (1 - qT); pzz = lz * sd * (0.9 - 0.9 * bk + 0.3 * qT) - fz * (bk + 0.6 * qT);
+      const jf = tf - c * 3 + ay * 5.3, ju = tu - ay * 3 - c * 5.3 - i * qT + (5 + 0.5 * i) * qL, jl = pm + sd * (ws - 1.2 - 0.3 * i); // the shoulder joint sits on the chest's front corner, below its slab
+      jx = S[4] + fx * jf + lx * jl; jy = ju; jz = S[5] + fz * jf + lz * jl;
+      const o2 = (i ? 1 : 0.3) * qL + 0.05 * qT; pxx = lx * sd * (0.9 - 0.4 * qT) + fx * o2; pyy = 0.3 * qT; pzz = lz * sd * (0.9 - 0.4 * qT) + fz * o2;
     } else { // knees tuck up when lying, point forward when standing
-      jx = px + lx * 2.9 * sd; jy = py - 0.9; jz = pz + lz * 2.9 * sd;
+      jx = px + lx * 4.6 * sd; jy = py - 0.95; jz = pz + lz * 4.6 * sd;
       pxx = fx * qP; pyy = 0.9 * (1 - qP); pzz = fz * qP;
     }
     // two equal bones joint -> elbow -> wrist, elbow toward the pole; raw distance and angle are logged for the tests
@@ -132,13 +133,13 @@ function bd(i) {
   W[3] = Q[o] + RM[o] * qa + RM[o + 3] * qb + RM[o + 6] * qc; W[4] = Q[o + 1] + RM[o + 1] * qa + RM[o + 4] * qb + RM[o + 7] * qc; W[5] = Q[o + 2] + RM[o + 2] * qa + RM[o + 5] * qb + RM[o + 8] * qc;
   W[6] = RM[o] * ra + RM[o + 3] * rb + RM[o + 6] * rc; W[7] = RM[o + 1] * ra + RM[o + 4] * rb + RM[o + 7] * rc; W[8] = RM[o + 2] * ra + RM[o + 5] * rb + RM[o + 8] * rc; W[9] = d;
 }
-// horizontal distance from the ground point (S[24], S[25]) to the nearest mass (45 sample points per box: the 3 x 5 x 3 lattice of its extents) -> S[30]
+// horizontal distance from the ground point (S[24], S[25]) to the nearest mass (225 sample points per box: the 5 x 9 x 5 lattice of its extents) -> S[30]
 function nr() {
   let m = 1e9;
   for (let i = 0; i < NM; i++) {
     const o = i * 9, h = i * 8;
-    for (let a = -1; a <= 1; a++) for (let b = -2; b <= 2; b++) for (let c = -1; c <= 1; c++) {
-      const u = a * SH[h], v = b * SH[h + 1] / 2, w = c * SH[h + 2], dx = Q[o] + RM[o] * u + RM[o + 3] * v + RM[o + 6] * w - S[24], dz = Q[o + 2] + RM[o + 2] * u + RM[o + 5] * v + RM[o + 8] * w - S[25];
+    for (let a = -2; a <= 2; a++) for (let b = -4; b <= 4; b++) for (let c = -2; c <= 2; c++) {
+      const u = a * SH[h] / 2, v = b * SH[h + 1] / 4, w = c * SH[h + 2] / 2, dx = Q[o] + RM[o] * u + RM[o + 3] * v + RM[o + 6] * w - S[24], dz = Q[o + 2] + RM[o + 2] * u + RM[o + 5] * v + RM[o + 8] * w - S[25];
       m = mn(m, dx * dx + dz * dz);
     }
   }
@@ -149,7 +150,7 @@ function cl() { // any mass closer than SAFE to a walker capsule sphere?
   return 0;
 }
 function plan(i, walk) { // landing spot of limb i: home at the predicted pose (+ stride when walking), kept off the walker and inside the floor; S[45] = step length
-  const hp = S[6], fx = cos(hp), fz = sin(hp), lx = fz, lz = -fx, sd = i & 1 ? -1 : 1, hn = HN[i] + (walk ? 1.9 : 0), hm = sd * HM[i], o = i * 12;
+  const hp = S[6], fx = cos(hp), fz = sin(hp), lx = fz, lz = -fx, sd = i & 1 ? -1 : 1, hn = HN[i] + (walk ? 3.1 : 0), hm = sd * HM[i], o = i * 12;
   let tx = S[4] + S[7] * 0.7 + fx * hn + lx * hm, tz = S[5] + S[8] * 0.7 + fz * hn + lz * hm;
   const rw = S[30] > 9.3 ? 12 : 3.6, dx = tx - S[24], dz = tz - S[25], dd = sq(dx * dx + dz * dz);
   if (dd < rw) { tx = S[24] + (dd ? dx / dd : 1) * rw; tz = S[25] + (dd ? dz / dd : 0) * rw; }
@@ -166,7 +167,7 @@ function plant(i) {
 function lift(i) { const o = i * 12; CT[o + 2] = CT[o]; CT[o + 3] = CT[o + 1]; CT[o + 9] = CT[o + 8]; CT[o + 6] = 0; CT[o + 7] = 1; S[26] = i; }
 // place limb i's contact on its swing curve at progress CT[o + 6] (a half-cosine: the lifted column swings slowly and sets down gently)
 function swing(i) {
-  const o = i * 12, x = CT[o + 6], f = (1 - cos(PI * x)) / 2, yd = CT[o + 10] - CT[o + 9];
+  const o = i * 12, x = CT[o + 6], f = 0.35 * x + 0.325 * (1 - cos(PI * x)), yd = CT[o + 10] - CT[o + 9];
   CT[o] = CT[o + 2] + (CT[o + 4] - CT[o + 2]) * f; CT[o + 1] = CT[o + 3] + (CT[o + 5] - CT[o + 3]) * f; CT[o + 8] = CT[o + 9] + (yd - TAU * rnd(yd / TAU)) * f; CT[o + 11] = G(CT[o], CT[o + 1]);
 }
 // advance the giant by dt seconds with the walker's FEET at (wx, wy, wz); rewrites X. A walker within 1.5 m of any mass freezes the rise, swings, turning and body travel.
@@ -196,7 +197,7 @@ export function step(dt, wx, wy, wz) {
     // head: eased angular speed (yaw <= 22 deg/s, accel <= 30 deg/s^2; pitch slower), limits yaw +-75, pitch -35..+15 deg relative to the body
     const hr = hb - S[6];
     for (let k = 0; k < 2; k++) { const lo = k ? -0.61 : -1.309, hi = k ? 0.26 : 1.309, v = k ? 0.2 : 0.384, ac = k ? 0.3 : 0.52, ta = mn(hi, mx(lo, k ? at2(wy + 1.5 - S[39], dist) : hr - TAU * rnd(hr / TAU))); S[14 + k] += mn(ac * dm, mx(-ac * dm, mn(v, mx(-v, 1.2 * (ta - S[12 + k]))) - S[14 + k])); S[12 + k] = mn(hi, mx(lo, S[12 + k] + S[14 + k] * dm)); }
-    const turn = abs(err) > 0.05, fwd = S[30] > 10.7 && abs(err) < 0.45, aw = S[27] > 2.5, a = S[26];
+    const turn = abs(err) > 0.05, fwd = S[30] > (S[1] == 3 ? 11.0 : 12.8) && abs(err) < 0.45, aw = S[27] > 2.5, a = S[26];
     S[34] = aw && (turn || fwd) ? 1 : 0;
     if (a >= 0) {
       const o = a * 12;
@@ -219,11 +220,12 @@ export function step(dt, wx, wy, wz) {
       if (!CT[o + 7]) { tx += CT[o] - fx * HN[i] - lx * hm; tz += CT[o + 1] - fz * HN[i] - lz * hm; gy += CT[o + 11]; np++; }
     }
     S[9] += (gy / np - S[9]) * (1 - ex(-3 * dt));
-    S[18] += (1.21 * (tx / np - S[4]) - 2.2 * S[18]) * dm; S[4] += S[18] * dm; S[19] += (1.21 * (tz / np - S[5]) - 2.2 * S[19]) * dm; S[5] += S[19] * dm;
+    S[18] += (2.25 * (tx / np - S[4]) - 3 * S[18]) * dm; S[4] += S[18] * dm; S[19] += (2.25 * (tz / np - S[5]) - 3 * S[19]) * dm; S[5] += S[19] * dm;
     S[7] = S[18]; S[8] = S[19];
     // the whole body leans onto the other three before a limb lifts (and while it swings; from mid-swing on, toward the next limb's support): critically damped (w 3.5), idle = a slow sway; 
     const sw = S[26], nx = sw >= 0 && CT[sw * 12 + 6] < 0.55 ? sw : ORD[S[31] & 3], on = S[34] || sw >= 0, sd = nx & 1 ? -1 : 1;
-    S[52] += (12.25 * ((on ? -1.4 * sd : 0.7 * sin(S[0] * 0.45)) - S[16]) - 7 * S[52]) * dt; S[16] += S[52] * dt; S[53] += (12.25 * ((on ? (nx < 2 ? -1.3 : 1.2) : 0) - S[17]) - 7 * S[53]) * dt; S[17] += S[53] * dt;
+    S[52] += (12.25 * ((on ? -2.3 * sd : 1.4 * sin(S[0] * 0.5)) - S[16]) - 7 * S[52]) * dm; S[16] += S[52] * dm; S[47] += (12.25 * ((on ? 1.5 : 0) - S[46]) - 7 * S[47]) * dm; S[46] += S[47] * dm;
+    S[48] += ((S[1] == 3) - S[48]) * (1 - ex(-1 * dm)); S[49] += ((S[1] == 4 && S[48] < 0.15) - S[49]) * (1 - ex(-0.35 * dm)); S[53] += (12.25 * ((on ? (nx < 2 ? -1.3 : 1.2) : 0) - S[17]) - 7 * S[53]) * dm; S[17] += S[53] * dm;
   }
   // vertical sag spring: ~0.5 m dip on each footfall, damped (w 3, zeta .3)
   S[11] += (-9 * S[10] - 1.8 * S[11]) * dt; S[10] += S[11] * dt;
@@ -255,10 +257,10 @@ export function collide(p, reg) {
 export function near(x, z) { S[24] = x; S[25] = z; nr(); return S[30]; }
 export function reset() {
   S.fill(0); CT.fill(0); EV.fill(0); DV && IKA.fill(0);
-  S[4] = 119.8; S[6] = PI; S[9] = G(119.8, 0); S[26] = -1;
+  S[4] = 119.5; S[6] = PI; S[9] = G(S[4], 0); S[26] = -1;
   for (let i = 0; i < 4; i++) { // dormant contacts: the columns lie back along the flanks, the feet behind the pelvis
-    const o = i * 12, hm = (i & 1 ? -1 : 1) * HM[i];
-    CT[o] = S[4] - DN[i]; CT[o + 1] = hm; CT[o + 8] = PI; CT[o + 9] = PI; CT[o + 10] = PI; CT[o + 11] = G(CT[o], CT[o + 1]);
+    const o = i * 12;
+    CT[o] = S[4] - DF[i]; CT[o + 1] = DL[i]; CT[o + 8] = CT[o + 9] = PI + sin(i * 7); CT[o + 10] = PI; CT[o + 11] = G(CT[o], CT[o + 1]);
   }
   layout();
 }
