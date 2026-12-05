@@ -1,36 +1,45 @@
-// Corridor sigil: the placement list in the stone shader (WGSL `SGP`: per placement vec4(position, size) + vec4(facing, seed)), its byte cost, its shading path (carved relief in the normal and occlusion, plus a sheen scaled by the direct moon: no colour of its own), the face-likeness rejection of its glyph, whether the moon reaches it, and the poses that frame it.
+// Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 at radius 3 around the court centre). No colour of its own: carved relief faintly lit where the moon grazes.
 import assert from 'node:assert/strict';
-import { world, sectorPrims } from '../src/layout.js';
+import { gen } from '../src/gen.js';
+import { roomsOf, roomSector, placeSigil } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
-import { SECTORS } from '../src/quality.js';
-import { MOON } from '../src/light.js';
+import { gridDens } from '../src/decor.js';
+import { mkDens } from './rooms.test.mjs';
 import { SOLID_WGSL } from '../src/shaders.js';
 import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
-const SG = W.match(/const SGP=array<V4,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
-const nums = SG && [...SG[2].matchAll(/vec4\(([^)]*)\)/g)].map((m) => m[1].split(',').map(Number));
-const places = nums && Array.from({ length: nums.length / 2 }, (_, i) => ({ pos: nums[2 * i].slice(0, 3), size: nums[2 * i][3], face: nums[2 * i + 1].slice(0, 3), seed: nums[2 * i + 1][3] }));
+const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
+const MZ = [...Array(8).keys()].map((i) => gen(seedOf(i)));
+const places = MZ.flatMap((m) => roomsOf(m).info.slice(0, 3)).map((f) => ({ seed: f.sigil.seed % 65521 })).slice(0, 12); // folded like the RP block (light.js roomBlock)
 
 export default async (t) => {
-  const E = SECTORS[1], L = sectorPrims(world(1), E), d = (x, y, z) => evalDensityCPU(L.prims, L.count, x, y, z);
-  const W1 = world(1), dW = (x, y, z) => evalDensityCPU(W1.prims, W1.count, x, y, z); // both sectors' records: rays that cross the doorway
-  await t('sigil: placement list has one entry on the corridor south wall (facing +z, glyph box inside one flat wall segment, air in front, rock behind), seed not used by another placement', () => {
-    assert.ok(SG, 'SG array missing'); assert.equal(+SG[1], 2 * places.length); assert.equal(places.length, 1);
-    assert.equal(new Set(places.map((p) => p.seed)).size, places.length);
-    for (const { pos: [x, y, z], size, face, seed } of places) {
-      assert.deepEqual(face, [0, 0, 1]); assert.ok(z < -1 && z > -1.5 && x > -62 && x < -33); assert.ok(Number.isFinite(seed));
-      const h = size * 1.2, wall = (px, py) => { let q = -0.5; while (q > -2.5 && d(px, py, q) < 0) q -= 0.01; return q; }, ws = []; // glyph half extent (the shader clips at 1.2 sizes)
-      for (const [a, b] of [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]]) { assert.ok(d(x + a, y + b, z + 0.15) < -0.01, 'air in front'); assert.ok(d(x + a, y + b, z - 0.1) > 0.01, 'rock behind'); ws.push(wall(x + a, y + b)); }
-      assert.ok(Math.max(...ws) - Math.min(...ws) < 0.05, 'the glyph box lies on one flat wall: ' + ws);
+  await t('sigil: every sigil position (placed with the page\'s coarse grid density: nearest in x/z at 0.25 m) sits within ~0.15 m of the true rock face with air on its facing side, the glyph box corners within 0.3 m of the face (the decal band); none is missing; END rings are 8 at radius 3 on the dais', () => {
+    let n = 0, big = 0, worst = 0;
+    for (let i = 0; i < 10; i++) {
+      const m = gen(seedOf(i)), d = mkDens(m);
+      for (const f of roomsOf(m).info) {
+        if (f.sigil.ring) { const g = placeSigil(f, d); assert.equal(g.ring.length, 8); g.ring.forEach(([x, y, z, s], k) => { assert.ok(Math.abs(Math.hypot(x - (g.pos[0] - 3), z - g.pos[2]) - 3) < 1e-9); assert.equal(s, g.seed % 65521 + k); assert.ok(d(x, y + 0.1, z) < 0 && d(x, y - 0.1, z) > 0, 'ring on the dais'); }); continue; }
+        const sec = roomSector(m, f.id), [nx, ny] = sec.dims, C = new Map(), o = sec.origin, v = sec.vox;
+        const D = new Proxy({}, { get: (_, k) => { if (!C.has(k)) { const q = +k; C.set(k, evalDensityCPU(sec.prims, sec.n, o[0] + (q % nx) * v, o[1] + (Math.floor(q / nx) % ny) * v, o[2] + Math.floor(q / nx / ny) * v)); } return C.get(k); } }); // the lattice samples the page reads back from the GPU, computed on demand
+        const g = placeSigil(f, gridDens(D, sec.dims, o, v));
+        n++; big += g.size == 0.5;
+        const [x, y, z] = g.pos, [wx, , wz] = g.n, h = 1.2 * g.size, depth = (px, py, pz) => { let u = -0.3; while (u < 1 && d(px - wx * u, py, pz - wz * u) < 0) u += 0.01; return u; };
+        assert.ok(g.size > 0 && Math.abs(Math.hypot(wx, wz) - 1) < 1e-9, `seed ${i} room ${f.id}: sigil missing`);
+        assert.ok(d(x + wx * 0.15, y, z + wz * 0.15) < 0, 'air in front');
+        assert.ok(depth(x, y, z) <= 0.15, 'centre within 0.15 m of the face: ' + depth(x, y, z));
+        for (const [a, b] of [[h, h], [-h, h], [h, -h], [-h, -h]]) { const u = depth(x - wz * a, y + b, z + wx * a); worst = Math.max(worst, Math.abs(u)); assert.ok(Math.abs(u) <= 0.3, 'corner within 0.3 m of the face: ' + u); }
+      }
     }
+    console.log(`     sigils placed: ${n} rooms, ${big} at full size, worst corner ${worst.toFixed(2)} m from the face`);
+    assert.ok(n > 100 && big > n * 0.4);
   });
-  await t('sigil: WGSL (placements + glyph function + its three call lines) <= 1,050 B minified (build minifier)', () => {
-    const fn = W.match(/\/\/[^]*?(?=const SG)/)?.[0] || '';
-    const parts = [SG && SG[0], W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
+  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 1,300 B minified (build minifier)', () => {
+    const parts = [W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/fn sgr\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
     assert.ok(parts.every(Boolean), 'sigil pieces missing');
-    const n = parts.join('').length + fn.length; console.log(`     sigil WGSL: ${n} B minified`);
-    assert.ok(n <= 1050, 'sigil WGSL ' + n);
+    const n = parts.join('').length; console.log(`     sigil WGSL: ${n} B minified`);
+    assert.ok(n <= 1300, 'sigil WGSL ' + n);
+    assert.ok(!W.includes('SGP'));
   });
   await t('sigil: every module-scope name and every function of the stone WGSL is declared once (a clash kills the whole page at pipeline creation)', () => {
     for (const [nm, w] of [['solid', W]]) {
@@ -122,44 +131,5 @@ export default async (t) => {
       assert.ok(rotIoU(f, 1) > 0.9 && rotIoU(f, 2) > 0.9, 'five-fold rotational symmetry');
       assert.ok(cs.length >= 3 && cs.length <= 8, 'marks ' + cs.length);
     }
-  });
-  // ---- does the moon reach the sigil? A ray is blocked by any rock sample inside a meshed grid (the corridor's, the hall's: the shadow map sees the hall's mass west of the nave, a roof opening east of x -52.9 is never lit)
-  const inGrid = (x, y, z) => SECTORS.some((q) => [x, y, z].every((v, i) => v > q.box[0][i] && v < q.box[1][i]));
-  const lit = (p) => { for (let t = 0.05; t < 60; t += 0.05) { const x = p[0] + MOON[0] * t, y = p[1] + MOON[1] * t, z = p[2] + MOON[2] * t; if (y > 22) return 1; if (inGrid(x, y, z) && dW(x, y, z) > 0) return 0; } return 1; };
-  const sheen = (p, n) => (lit(p) ? Math.max(n[0] * MOON[0] + n[1] * MOON[1] + n[2] * MOON[2], 0) : 0) * 0.06; // JS twin of the shader's sheen strength x the shadow map (CPU: a ray)
-  await t('sigil: the sigil wall faces +z (n.L = the moon z component, a grazing 9 degrees) just beside the west-end moon pool: at least 30% of the glyph box is really lit (honest ray, hall mass included); the sheen there is faint (cap 0.06) and zero in shadow and on a west-facing surface', () => {
-    const { pos: [x, y, z], size } = places[0], n = [0, 0, 1], h = size * 1.2; let nl = 0, tot = 0;
-    for (let a = -h; a <= h + 1e-9; a += h / 4) for (let b = -h; b <= h + 1e-9; b += h / 4) { tot++; nl += lit([x + a, y + b, z + 0.03]); }
-    console.log(`     sigil: n.L on the wall ${MOON[2].toFixed(2)}, ${nl}/${tot} of the glyph box lit, centre sheen ${sheen([x, y, z + 0.03], n).toFixed(3)} (cap 0.06)`);
-    assert.ok(MOON[2] > 0.1 && MOON[2] < 0.25, 'grazing');
-    assert.ok(nl >= 0.3 * tot, 'lit share of the glyph box ' + nl / tot);
-    assert.ok(sheen([x, y, z + 0.03], n) <= 0.06);
-    assert.equal(sheen([-45, 0.5, -1.2], n), 0, 'the same wall further east is in the hall shadow: no sheen');
-    assert.equal(sheen([x, y, z + 0.03], [-1, 0, 0]), 0, 'a west-facing surface never sees the eastern moon');
-  });
-  await t('poses: corridor looks west (down the corridor to the collapse, the shaft and the lit lunette), threshold looks east through the doorway into the hall, doorback looks back at the doorway; the sigil close-up frames the whole glyph box unoccluded; every pose stands in walkable air', () => {
-    const P = Object.fromEntries(SECTORS.flatMap((s) => s.poses).map((p) => [p.name, p]));
-    for (const p of [P.corridor, P.threshold, P.sigil]) {
-      assert.ok(p.position.every((v, i) => v > E.box[0][i] && v < E.box[1][i]));
-      assert.ok(d(...p.position) <= -0.3, p.name + ' field ' + d(...p.position));
-    }
-    assert.ok(dW(...P.doorback.position) <= -0.3, 'doorback stands in the hall');
-    assert.ok(Math.cos(P.corridor.yaw) < -0.9 && Math.cos(P.threshold.yaw) > 0.9 && Math.cos(P.doorback.yaw) < -0.9, 'corridor west, threshold east, doorback west');
-    const ndc = ({ position: c, yaw, pitch, fov }, [x, y, z]) => { // the renderer: half-angle fov vertical (render.js t = 1 / tan fov), 16:9
-      const f = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)], r = [-Math.sin(yaw), 0, Math.cos(yaw)], u = [-Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw)], v = [x - c[0], y - c[1], z - c[2]], q = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], tf = Math.tan(fov);
-      return [(v[0] * r[0] + v[2] * r[2]) / q / tf / (16 / 9), (v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / q / tf, q];
-    };
-    const los = (c, p) => { const v = p.map((q, i) => q - c[i]), n = Math.hypot(...v); for (let t = 0.1; t < n - 0.1; t += 0.1) if (dW(...c.map((q, i) => q + v[i] * t / n)) > 0) return 0; return 1; };
-    const inF = (q, m = 0.95) => q[2] > 0 && Math.abs(q[0]) < m && Math.abs(q[1]) < m;
-    const col = [[-56, 2.3, 0.5], [-62.1, 1.5, -0.3], [-58, 1.9, 0.2]].map((p) => ndc(P.corridor, p));
-    assert.ok(col.every((q) => inF(q)), 'the collapse, the lit end wall and the beam are in the corridor frame ' + JSON.stringify(col));
-    assert.ok(los(P.corridor.position, [-62.1, 1.5, -0.3]), 'the lit end wall is in line of sight from the corridor pose');
-    const hall = ndc(P.threshold, [-10, 3, 0]);
-    assert.ok(inF(hall, 0.5) && los(P.threshold.position, [-10, 3, 0]), 'the hall is down the axis from the threshold ' + hall);
-    const [x, y, z] = places[0].pos, h = places[0].size * 1.2, cb = [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]].map(([a, b]) => ndc(P.sigil, [x + a, y + b, z + 0.03]));
-    assert.ok(cb.every((q) => inF(q)) && los(P.sigil.position, [x, y, z + 0.1]), 'the sigil close-up frames the whole glyph box, unoccluded ' + JSON.stringify(cb));
-    const ang = 2 * Math.atan(h / cb[0][2]) * 57.3, cc = ndc(P.corridor, [x, y, z + 0.03]);
-    console.log(`     sigil close-up: glyph ${ang.toFixed(0)} deg across at ${cb[0][2].toFixed(1)} m; corridor frame: lunette NDC ${col[1][0].toFixed(2)}, ${col[1][1].toFixed(2)}, sigil NDC ${cc[0].toFixed(2)}, ${cc[1].toFixed(2)}`);
-    assert.ok(ang >= 15, 'the close-up glyph is large enough to judge');
   });
 };

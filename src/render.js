@@ -5,7 +5,7 @@ import { STRIDE } from './layout.js';
 import { MOON, lightMatrix, roomBlock } from './light.js';
 import { sgData, NFF } from './quality.js';
 import { CAP } from './stream.js';
-import { TOP } from './rooms.js';
+import { TOP, placeSigil } from './rooms.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
@@ -32,6 +32,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const pk = rp({ ...base, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
   const fp = (e, target = {}) => rp({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : HDR, ...target }] } });
   const one = { srcFactor: 'one', dstFactor: 'one' };
+  const pq = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }); // additive sprites: fireflies and moon-beam motes of every live room (no depth write, alpha = view distance kept)
   const pp = fp('pf'), psf = fp('sf'), pbd = fp('bd'), pbu = fp('bu', { blend: { color: one, alpha: one } }); // final grade, half-res shafts, bloom down / up
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth32float'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
   const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } });
@@ -49,10 +50,11 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
   const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
-  const bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
+  const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
-  const add = (id, { sec, prims, n, mesh, vb, dt, op, info: i, main }) => {
+  const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main }) => {
     const s = slots.shift() ?? 0;
+    placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
     park(s, roomBlock(i, main));
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
@@ -119,6 +121,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     }
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
+    pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR)); // sprites last, depth-tested against the rooms
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

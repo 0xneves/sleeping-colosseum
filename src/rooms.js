@@ -34,7 +34,7 @@ import { CELL, DX, DZ } from './gen.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
-  HW = [0, 1.2, 2], DT = [0, 3, 3.25], AW = [0, 1.5, 2.25], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [[3, 0], [-3, 0], [0, 3], [0, -3], [2.25, 2.25], [-2.25, 2.25], [2.25, -2.25], [-2.25, -2.25]],
+  HW = [0, 1.2, 2], DT = [0, 3, 3.25], AW = [0, 1.5, 2.25], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [3 * Math.cos(i * Math.PI / 4), 3 * Math.sin(i * Math.PI / 4)]), // END sigil ring: 8 at radius 3 (the stone shader rebuilds it from ring[0])
   PD = [[[1, 2], [0.75, 2.25], [0.75, 2]], [[1.25, 1.5], [1, 1.75], [0.75, 2]]],
   rec = (t, op, k, a, c, g, s, g2 = 0) => [t, op, k, a, ...c, g, ...s, g2],
   bx = (L, op, x0, x1, y0, y1, z0, z1, g = 0.05, k = 0.1) => L.push(rec(0, op, k, 0, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], g, [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2])),
@@ -159,9 +159,9 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, fy, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (TOP - fy), TOP, lcz + MZ * (TOP - fy)],
-    sigil: o.end ? { pos: [cx + 3, fy + 0.2, cz], n: [0, 1, 0], seed: sg, ring: SX.map(([a, b], i) => [cx + a, fy + 0.2, cz + b, (sg + M(i + 1, 0x9e3779b1)) >>> 0]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
+    sigil: o.end ? { pos: [cx + 3, fy + 0.2, cz], n: [0, 1, 0], seed: sg, ring: SX.map(([a, b], i) => [cx + a, fy + 0.2, cz + b, sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
     rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
-    flies: o.end ? [[cx, fy + 1.6, cz - 3], [cx + 3, fy + 1.4, cz + 2], [cx - 2, fy + 1.8, cz + 3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
+    flies: o.end ? [[cx, fy + 1.6, cz - 3], [cx + 3, fy + 1.4, cz + 2], [cx - 2, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
   if (o.spawn) info.spawn = { pos: [cx, fy, cz], yaw: YAW[d0.side] };
   return { L: L.map((p) => new F(p.flat())), own, info };
@@ -197,4 +197,32 @@ export const roomSector = (m, id) => {
   }
   const prims = new F(L);
   return c.sec[id] = { origin, dims, vox: VOX, prims, n: prims.length / 12, own: c.own[id].length / 12 };
+};
+
+// Puts the room's sigil on a real wall: from the room centre rays go outward at eye height (fy + 1.7) in the four directions, the door wall first, at lateral offsets beside the threshold then the others; the first hit whose 1.2 x 1.2 m box is one flat rock face with air in front wins
+// (dens(x,y,z) < 0 = air, any density of the room: CPU twin or tests). Sets info.sigil.pos / n once (END keeps the ring on the dais) and returns the sigil; null pos entries stay [0,0,0] with n [0,0,0] (nothing drawn) if no wall qualifies.
+export const placeSigil = (i, dens) => {
+  const g = i.sigil;
+  if (g.ring || g.placed) return g;
+  g.placed = 1;
+  const [X, Z, E, S] = i.cell, cx = (X + E) / 2, cz = (Z + S) / 2, y = i.fy + 1.7, d0 = i.doors[0], s0 = d0.side, w = [0, 1.5, 2.25][d0.type];
+  const ds = [s0, ...i.doors.map((d) => d.side).filter((s) => s != s0)], ray = [];  // [ox, oz, dx, dz]: a ray from (ox, oz) along (dx, dz) to the face it hits (the face looks back at the ray's origin)
+  for (const s of ds) for (const a of [3.4, 2.9, 4.2, 4.8, 2.4, 5.4]) for (const k of [1, -1]) ray.push([cx + DX[s] * a, cz + DZ[s] * a, -DZ[s] * k, DX[s] * k]); // door jambs: the passage walls beside each threshold
+  for (const u of [w + 0.9, -w - 0.9]) ray.push([cx - DZ[s0] * u, cz + DX[s0] * u, DX[s0], DZ[s0]]); // the door wall beside the opening
+  for (const s of [0, 1, 2, 3].filter((s) => s != s0)) for (const u of [0, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3]) ray.push([cx - DZ[s] * u, cz + DX[s] * u, DX[s], DZ[s]]);
+  for (const sz of [0.5, 0.34, 0.24]) for (const [ox, oz, dx, dz] of ray) { // largest glyph first, smaller ones where the wall is curved (vaulted bays)
+    const h = 1.2 * sz, px = -dz, pz = dx;
+    if (dens(ox, y, oz) >= 0) continue;
+    let t = 0; while (t < 7 && dens(ox + dx * t, y, oz + dz * t) < 0) t += 0.05;
+    if (t >= 7) continue;
+    let lo = t - 0.05, hi = t; for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (dens(ox + dx * m, y, oz + dz * m) < 0) lo = m; else hi = m; }
+    const q = [ox + dx * (lo - 0.02), y, oz + dz * (lo - 0.02)]; // 2 cm off the face
+    if (q[0] < X - 0.6 || q[0] > E + 0.6 || q[2] < Z - 0.6 || q[2] > S + 0.6) continue; // never beyond the cell + a jamb (the sector grid's own edge, where a passage leaves it, is not a wall)
+    let ok = dens(q[0] - dx * 0.8, y, q[2] - dz * 0.8) < 0;
+    for (const [a, b] of [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]])
+      ok = ok && dens(q[0] + px * a - dx * 0.12, y + b, q[2] + pz * a - dz * 0.12) < -0.01 && dens(q[0] + px * a + dx * 0.2, y + b, q[2] + pz * a + dz * 0.2) > 0.01;
+    if (ok) { g.pos = q; g.n = [-dx, 0, -dz]; g.size = sz; return g; }
+  }
+  g.pos = [0, 0, 0]; g.n = [0, 0, 0]; g.size = 0;
+  return g;
 };

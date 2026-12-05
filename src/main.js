@@ -41,10 +41,10 @@ async function main() {
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
-    const op = bakeOpen(gridDens(D, dims, origin, vox), origin, dims.map((d) => d * vox), OPEN_STEP); yield; mark('open');
+    const dens = gridDens(D, dims, origin, vox), op = bakeOpen(dens, origin, dims.map((d) => d * vox), OPEN_STEP); yield; mark('open');
     const grid = yield* collideG(sec, D); mark('collide');
     if (!SS.live.includes(id)) { vb.destroy(); dt.destroy(); have.delete(id); return; } // evicted while it was building
-    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, info: roomInfo(maze, id), main: maze.path.includes(id) }); rooms.set(id, { grid }); have.add(id); refresh(); mark('commit');
+    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, info: roomInfo(maze, id), main: maze.path.includes(id) }); rooms.set(id, { grid }); have.add(id); refresh(); mark('commit');
     if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });
   }
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.

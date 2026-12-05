@@ -218,13 +218,16 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
-// ---- sigils: a short placement list (position + size, facing + seed), each a mute carved glyph from its seed: five open spiral arms, five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face).
-const SGP=array<V4,2>(vec4(-58.65,.15,-1.24,.4),vec4(0.,0.,1.,3.));
-fn sgl(p:V3,c:V4,f:V4)->f32{
-let r=p-c.xyz;let q=vec2(dot(r,vec3(-f.z,0.,f.x)),r.y)/c.w;var d=9.;
-if abs(dot(r,f.xyz))<.06&&max(abs(q.x),abs(q.y))<1.2{
+// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed: five open spiral arms, five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
+fn sgl(p:V3,c:V4,f:V4,n:V3)->f32{
+let r=p-c.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f.xyz)))/max(c.w,.001);var d=9.;
+if c.w>0.&&abs(dot(r,f.xyz))<.3&&dot(n,f.xyz)>.85&&max(abs(q.x),abs(q.y))<1.2{
 var g=atan2(q.y,q.x)/1.2566;let k=floor(g);g=g-k;let s=f.w;
 let b=.3+.2*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*.8*g+.07*hr(s,k,1.));}
+return d;}
+fn sgr(p:V3,m:V3)->f32{
+let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);var d=sgl(p,c,vec4(n.xyz,a.w),m);
+if (u32(RP[B+2u].w)&2u)>0u&&abs(p.y-a.y)<.3{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;d=min(d,sgl(p,vec4(a.xyz+3.*vec3(cos(t)-1.,0.,sin(t)),n.w),vec4(n.xyz,a.w+f32(i)),m));}}
 return d;}
 @fragment fn fs(i:V)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
@@ -267,7 +270,7 @@ var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
 else{bd=bond(q,L,sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
-let gs=1.-ss(.07,.13,sgl(p,SGP[0],SGP[1]));
+let gs=1.-ss(.07,.13,sgr(p,n));
 n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.05);
 let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.5*gs,select(1.,.5,t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
