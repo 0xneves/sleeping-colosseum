@@ -4,10 +4,10 @@ import { rng, norm, cross, add, sub, scale, len } from './util.js';
 import { POSES } from './poses.js';
 import { S1_DIMS, S1_ORIGIN, VOX, OPEN_STEP } from './quality.js';
 import { floorY } from './decor.js';
-import { POOL, RUBBLE } from './light.js';
+import { POOL, RUBBLE, AISLE } from './light.js';
 
 export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
-export const CAP = [2600, 750, 260, 110, 420]; // grass, fern, flower, vine, fungi
+export const CAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (the last 300 / 100 grass / ferns are reserved for the aisle patch)
 export const FUNGI = { clusters: 34, glow: 0.27 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
 // [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
 const M = Math, C = M.cos, S = M.sin;
@@ -92,12 +92,12 @@ const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
 // dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
 export function makeFlora(dens, O, rubInst, seed = 11) {
-  const r = rng(seed), U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), geos = plantMeshes(r);
+  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), lim = CAP.map((c, k) => c - [300, 100, 0, 0, 0][k]), geos = plantMeshes(r);
   const rub = [];
   for (let i = 0; i < rubInst.length; i += 12) rub.push([rubInst[i], rubInst[i + 2], 0.85 * M.max(rubInst[i + 4], rubInst[i + 6]) + 0.05]);
   const pose = (x, z, d) => POSES.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
   const put = (k, x, z, s, tint) => {
-    if (out[k].length >= CAP[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
+    if (out[k].length >= lim[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
     if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
@@ -120,12 +120,14 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
     return 1;
   };
   POSES.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
-  for (let i = 0; i < 16000 && (out[0].length < CAP[0] || out[1].length < CAP[1]); i++) {
+  for (let i = 0; i < 16000 && (out[0].length < lim[0] || out[1].length < lim[1]); i++) {
     const x = U(-22, 22), z = U(-10.5, 10.5), g = floorY(dens, x, z);
     if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z)[1] ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
   }
   for (let i = 0; i < 26; i++) { const a = U(0, 6.28), d = U(0.6, 3.4); cluster(RUBBLE[0] + C(a) * d, RUBBLE[1] + S(a) * d); } // dress the rubble cone
   for (let i = 0; i < 12; i++) { const a = U(0, 6.28), d = U(2.4, 4.4); cluster(POOL[0] + C(a) * d, POOL[2] + S(a) * d); } // and the pool rim
+  lim[0] += 300; lim[1] += 100;
+  { const r0 = r; r = rng(seed + 5); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
   // hanging growth: ceiling underside (first rock above air, bisected) near the breach rim and under the arcade arches
   const ceil = (x, z) => {
     for (let y = 2.5, a = 0; y < 21; y += 0.2) {

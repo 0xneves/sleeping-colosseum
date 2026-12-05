@@ -4,7 +4,7 @@ export const POSES = [
   { name: 'column', position: [-9.5, 1.6, 1], yaw: 0.75, pitch: 0.3, fov: 0.8 },
   { name: 'breach', position: [-3, 1.8, -3.6], yaw: 0.42, pitch: 0.6, fov: 0.85 },
   { name: 'arcade', position: [-21, 2, 9.6], yaw: -0.07, pitch: 0.1, fov: 0.7 },
-  { name: 'dais', position: [21.5, 3.9, 4.5], yaw: Math.PI + 0.38, pitch: 0.28, fov: 0.8 },
+  { name: 'dais', position: [21.5, 3.9, -4.2], yaw: Math.PI - 0.22, pitch: 0.3, fov: 0.8 },
 ];
 // By name ('nave'), by 1-based index ('1'..'5' or number); anything else falls back to the first pose.
 export const getPose = (q) => {

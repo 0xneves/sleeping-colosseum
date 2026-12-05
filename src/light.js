@@ -4,6 +4,7 @@ export const EL = 38 * Math.PI / 180, AZ = 12 * Math.PI / 180; // moon elevation
 export const MOON = [Math.cos(AZ) * Math.cos(EL), Math.sin(EL), Math.sin(AZ) * Math.cos(EL)]; // unit vector toward the moon
 export const BREACH = [16, 0.5]; // roof breach centre (x, z); the beam crosses ~22 m of nave before it lands
 export const RUBBLE = [-6, -1]; // where the collapse landed: inside the moon pool
+export const AISLE = [-17.3, 7.2]; // where the aisle crack lands its patch (low in the left of the arcade view)
 export const POOL = [-6.3, 0, -3.6]; // approximate pool centre (fake-bounce anchor)
 export const BOUNDS = [[-30.2, -2.2, -14.2], [27.9, 21.9, 13.9]]; // every casting surface lives inside the field grid
 // Orthographic moon view of a box. m: column-major 4x4, world -> (x,y in [-1,1], z in [0,1] with 0 nearest the moon).

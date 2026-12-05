@@ -37,7 +37,7 @@ export function testHall(seed = 1) {
   P(CYL, CARVE, 0.05, 0, [-25.8, 4.2, 0], 1, [2.1, 0, 2.5]);
   P(BOX, CARVE, 0.05, 0, [25.2, 4.25, 0], 0, [1.9, 4.25, 4.6]); // apse recess (+x)
   P(CYL, CARVE, 0.05, 0, [25.2, 8.5, 0], 1, [4.6, 0, 1.9]);
-  P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [28, 6, 13.2]); // open sky above the roof slab
+  P(BOX, CARVE, 0.05, 0, [-1, TOP + 6, 0], 0, [28, 6, 13.5]); // open sky above the roof slab
   // additions: columns (plinth, step, torus, 4 drums, echinus, abacus), arches, frames, pilasters
   for (const s of S) for (const x of XS) {
     const z = s * CZ;
@@ -67,9 +67,9 @@ export function testHall(seed = 1) {
   B(4.5, 17.5, 1.2, 3.6, 5, 3.6);
   B(1, 18, -4.5, 3, 5, 2.6);
   B(-2, 16, 5, 2.6, 4, 2.4);
-  P(ELL, CARVE, 0.8, 0, [-11 + j(0.3), 14, 9.1 + j(0.3)], 0, [1.7, 6, 1.7]); // small aisle shaft
-  // collapse cracks cut along the moon ray (light travels toward -x,-z, 1.25 m west and .27 m north per metre of fall): a ragged chain over the +z aisle lands a silver patch at (-17.5, 6.4) for the column and arcade views; a short one over the nave lands on the doorway wall
-  for (const [x, y, z, r] of [[-4.5, 10.4, 9.2, 2.6], [-2.5, 12, 9.6, 2.8], [-.5, 13.6, 10, 2.5], [1.5, 15.2, 10.4, 2.4], [3.5, 16.8, 10.9, 2.2], [5.5, 18.4, 11.3, 2.2]]) P(ELL, CARVE, 1.2, 0, [x + j(0.3), y, z + j(0.3)], 0, [r, r * 1.1, r * 0.9]);
+  P(ELL, CARVE, 0.1, 0, [16 + j(0.05), 11.5, 0.1], 0, [4.2, 2.1, 4.2]); // an air blob at the vault springing: it only removes the crumbs of rock the breach carve leaves floating there (one hung against the sky in the dais view)
+  // collapse cracks cut along the moon ray (light travels toward -x,-z, 1.25 m west and .27 m north per metre of fall): a ragged chain over the +z aisle lands a silver patch at (-17.3, 7.2), low in the left of the arcade view, as a silver strip along the aisle (light only reaches z < 7.8 here: the roof grid ends at z 13.9); a short one over the nave lands on the doorway wall
+  for (const [x, y, z, a, b, c] of [[-4.3, 10.4, 10, 3.8, 2.9, 1.9], [-2, 12.2, 10.5, 3.6, 2.8, 1.9], [0.2, 14, 10.9, 3.4, 2.6, 1.8], [2.5, 15.8, 11.2, 3.4, 2.6, 1.8], [4.7, 17.6, 11.2, 3.4, 2.5, 1.8], [6.7, 19.2, 11.2, 3.4, 2.4, 1.8]]) P(ELL, CARVE, 1.2, 0, [x + j(0.3), y, z + j(0.3)], 0, [a, b, c]);
   r(), r(), r(), r(); // keeps the seeded stream of everything after identical to the old two-sphere crack
   // the nave crack: four unequal, offset ellipsoids along the same ray with a tight blend, so the opening reads as a ragged collapse rather than a round oculus
   for (const q of [[-4.6, 18.8, -0.2, 1.8, 2, 1.5], [-5.5, 18.1, 0.2, 1.2, 1.2, 1.7], [-6.35, 17.4, -0.55, 2.1, 2.3, 1.4], [-7.4, 16.6, -1.5, 1.1, 1.2, 1.2]]) P(ELL, CARVE, 0.45, 0, q.slice(0, 3), 0, q.slice(3));
@@ -82,9 +82,9 @@ export function testHall(seed = 1) {
   P(BOX, ADD, 0.1, 0, [rx - 1.4, 1.3, rz + 0.4], 0.15, [0.7, 0.5, 0.8]);
   for (let i = 0; i < 3; i++) P(CYL, ADD, 0.14, 0, [10 + i * 1.5, 0.88, -3.2 + i * 0.25], 0, [0.95 - 0.02 * i, 0, 0.64], 0.1);
   P(ZONE, 0, 0, 0, [bx, 16.5, bz], 0, [13, 8.5, 9.5]);
-  P(ZONE, 0, 0, 0, [-11, 14, 9.1], 0, [3, 6, 3]);
+  P(ZONE, 0, 0, 0, [-1, 12.5, 10.2], 0, [3.5, 5, 3]);
   P(ZONE, 0, 0, 0, [-5.5, 18, -0.4], 0, [4, 3, 4]); // ragged rims on the two cracks
-  P(ZONE, 0, 0, 0, [0.5, 14, 10.3], 0, [6, 5, 3.5]);
+  P(ZONE, 0, 0, 0, [3, 15, 11.3], 0, [6, 5, 3.5]);
   P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
   return { prims: new Float32Array(L.flat()), count: L.length };
 }
