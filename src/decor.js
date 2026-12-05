@@ -37,8 +37,8 @@ export const floorY = (dens, x, z, y = 3.6) => {
 // Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] }. inst = 12 f32 each: pos, hash | scale, floorY | quat.
 export function makeDecor(P, count, dens, seed = 7, S = SECTORS[0]) { // S: the sector whose box, poses and scree extents bound the scatter; its m scales every piece (default 1), y[0] is the floor scan start
   let z0 = 0;
-  while (P[z0 * 12] !== 5) z0++; // third ZONE record = rubble cone centre
-  const { c: [Cx, Cz], d: [Dx, Dz], ds: [Sx, Sz], poses: PS, h: H, m: M = 1, y: [Y] = [3.6] } = S, r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((z0 + 2) * 12 + 4);
+  while (P[z0 * 12] !== 5) z0++; // third ZONE record = rubble cone centre (a sector with fewer: its last one)
+  const { c: [Cx, Cz], d: [Dx, Dz], ds: [Sx, Sz], poses: PS, h: H, m: M = 1, y: [Y] = [3.6] } = S, r = rng(seed), U = (a, b) => a + (b - a) * r(), B = P.subarray((count - z0 > 2 ? z0 + 2 : count - 1) * 12 + 4);
   const sh = SPEC.map((s) => shapeGeo(r, s)), out = sh.map(() => []);
   const ground = (x, z) => floorY(dens, x, z, Y);
   const add = (x, z, s, o = {}) => {

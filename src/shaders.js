@@ -241,7 +241,7 @@ n=normalize(mix(na,n,max(1.-smoothstep(.04,.07,o2),smoothstep(0.,.15,dm))));}
 let b=bi*12u;let t=u32(P[b]);let ax=u32(P[b+3u]);let cc=vec3(P[b+4u],P[b+5u],P[b+6u]);let sz=vec3(P[b+8u],P[b+9u],P[b+10u]);
 let ln=p-cc;let an=abs(n);
 var q=vec2(0.);var L=vec2(1e4);var sk=pk;var fr=0.;var ee=1e4;var rub=0.;
-if t==0u||t==4u{
+if t==0u||t==4u||t==6u{
 var fa=0u;if an.y>an.x&&an.y>an.z{fa=1u;}else if an.z>an.x{fa=2u;}
 var ext=vec2(2.*sz.z,2.*sz.y);q=vec2(p.z,p.y);L=select(vec2(2.7,1.),vec2(1.4,.55),sg.h.w>.5);
 if fa==1u{q=p.xz;ext=2.*sz.xz;L=vec2(3.4,2.6);}else if fa==2u{q=p.xy;ext=2.*sz.xy;}
@@ -443,7 +443,7 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var gf=vec3(0.);
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let l=textureSampleCompareLevel(SM,CS,vec2(c.x*.5+.5,.5-c.y*.5),c.z-.002);
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-63.,w.x)*step(w.x,23.3)*(1.+1.3*step(w.x,-30.))*dt;
+s=s+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*step(-63.,w.x)*(1.+.8*step(w.x,-30.)-.78*step(64.,w.x))*dt;
 let g=textureSampleLevel(OP,S,clamp(gp(w),vec3(0.),vec3(1.)),0.);gf=gf+(vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a)*exp(-.03*t)*dt;}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*smoothstep(.96,.995,md))*(1.-.4*smoothstep(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.0185*ph+gf*.04,d);}

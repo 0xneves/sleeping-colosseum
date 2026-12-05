@@ -18,11 +18,11 @@ export const S1_DIMS = [232, 96, 112]; // 58 x 24 x 28 m hall grid (2.5 M sample
 export const S1_ORIGIN = [-30.13, -2.13, -14.13]; // off-lattice: flat layout faces never lie on a sample plane
 // The arena's seating, locked by scripts/arena.test.mjs (M2 spike): 0.5 m voxels with 0.40 m risers x 1.00 m treads (10 tiers) climb and descend reliably; 0.25 m voxels would stall from a 0.40 m riser, 0.5 m risers stall with 0.75 m treads. aisle = width of a stair aisle through tall seat blocks, ramp = vomitory slope in degrees (any of 15-25 passes).
 export const ARENA = { vox: 0.5, rise: 0.4, tread: 1, aisle: 1.2, ramp: 20 };
+export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (hall: 116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow); a sector may bake coarser (its `os`)
 export const WORLD_DIMS = [320, 64, 320]; // full world (S3+), 160 x 32 x 160 m
 // Sector table: every area is one grid on the shared lattice (origin = S1_ORIGIN + whole cells * VOX, so neighbours' overlapping samples are bit-identical). sec(cell offset, dims, content): box = [lo, hi] of the grid (unrounded).
 // Content: spawn [x,y,z,yaw]; poses (cameras, also the flora/decor clearings); clear = [x0,x1,z0,z1] boxes with no collision boulders (doorway, dais approach, portal overlaps); share = fraction of the flora cap; core = [[i0,j0,k0],[i1,j1,k1]] half-open sample-edge range this sector meshes (default all; neighbours that overlap on the lattice declare complementary ranges, mesh.js); c = scatter centre [x,z], d/ds = decor reject/scree half extents, f/fs = flora reject/scatter half extents.
-export const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX), v = p.vox || VOX; return { origin, dims, vox: v, box: [origin, origin.map((o, a) => o + dims[a] * v)], ...p }; }; // p.vox: this sector's own voxel size (a whole multiple of VOX keeps its samples on the shared lattice; k stays in cells of VOX)
-const Z2 = [0, 0], NO = { c: Z2, d: Z2, ds: Z2, f: Z2, fs: Z2, share: 0, poses: [] }; // areas with no scatter yet
+export const sec = (k, dims, p) => { const origin = S1_ORIGIN.map((v, a) => v + k[a] * VOX), v = p.vox || VOX; return { origin, dims, vox: v, os: OPEN_STEP, box: [origin, origin.map((o, a) => o + dims[a] * v)], ...p }; }; // p.vox: this sector's own voxel size (a whole multiple of VOX keeps its samples on the shared lattice; k stays in cells of VOX)
 export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
   h: 1, core: [[1, 0, 0], S1_DIMS], share: 1, c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5],
   clear: [[11.5, 1e9, -5.5, 5.5], [-1e9, -20, -3, 3]],
@@ -42,11 +42,19 @@ export const SECTORS = [sec([0, 0, 0], S1_DIMS, {
     { name: 'doorback', position: [-17.5, 1.7, 0.3], yaw: 2.94, pitch: 0.06, fov: 0.6 },
     { name: 'sigil', position: [-57.5, 0.5, 0.9], yaw: -2.06, pitch: -0.15, fov: 0.3 }, // stands in the hall: listed here so the hall's own flora and decor clearings (and their random streams) stay exactly as they were
   ],
-}), sec([368, 17, -104], [190, 40, 162], { ...NO, vox: 0.5, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3] }), // arena A: 95 x 20 x 81 m at 0.5 m (x 61.87 .. 156.87); rs = respawn inside it, at the vomitorium mouth. Listed BEFORE U: where they overlap (the ramp, x 61.87 .. 63.62) the walker reads A, whose coarse samples are all repaired; U's last sample column is only half shared with A, and a boundary column is never repaired
-  sec([229, 10, 8], [146, 34, 96], { ...NO, core: [[2, 0, 0], [143, 34, 96]] })]; // undercroft U: 36.5 x 8.5 x 24 m at 0.25 m, its first 3 sample columns are the hall's last 3 (x 27.12 .. 27.62); its core runs one coarse cell (0.5 m) past the cut at x 62.37 so the mixed-resolution seam in the ramp is covered twice
+}), sec([368, 17, -104], [190, 40, 162], { // arena A: 95 x 20 x 81 m at 0.5 m (x 61.87 .. 156.87); rs = respawn inside it, at the vomitorium mouth; own growth (wild: moonlit tiers are planted too; the hall keeps its lit floor bare) from its own 0.3 share over the whole bowl; os = its light bake at 1 m (a quarter of the cells of the hall's 0.5 m grid would be 8x the work); y = scan start above the top tier. Listed BEFORE U: where they overlap (the ramp, x 61.87 .. 63.62) the walker reads A, whose coarse samples are all repaired; U's last sample column is only half shared with A, and a boundary column is never repaired
+  vox: 0.5, os: 1, core: [[1, 0, 0], [190, 40, 162]], rs: [84.4, 5.8, -6.3], wild: 1, share: 0.3, y: [16.5, 2.5], c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32],
+  poses: [
+    { name: 'rampmouth', position: [84, 7.5, -6.3], yaw: 0.25, pitch: 0.12, fov: 0.6 },
+    { name: 'arenafloor', position: [100, 7.5, -2], yaw: 0.115, pitch: 0.22, fov: 0.6 },
+    { name: 'toptier', position: [66.6, 13.4, 5.7], yaw: -0.02, pitch: -0.1, fov: 0.6 },
+  ],
+}), sec([229, 10, 8], [146, 34, 96], { // undercroft U: 36.5 x 8.5 x 24 m at 0.25 m, its first 3 sample columns are the hall's last 3 (x 27.12 .. 27.62); its core runs one coarse cell (0.5 m) past the cut at x 62.37 so the mixed-resolution seam in the ramp is covered twice; lift .45 = ambient floor under the vaults (below .5: the corridor's masonry scale stays off); own sparse damp growth (0.1 share) around the barrels
+  core: [[2, 0, 0], [143, 34, 96]], lift: 0.45, share: 0.1, y: [3.2, 1.5], c: [45, 0], d: [18, 8], ds: [17, 7.5], f: [19, 8], fs: [18.5, 7.5],
+  poses: [{ name: 'undercroft', position: [31, 3.4, 0.3], yaw: 0.02, pitch: 0.18, fov: 0.65 }],
+})];
 // Per-sector shader uniform (the `sg` struct of shaders.js, 12 f32): grid origin + first ZONE record, box size in metres + record count, half a density texel in uv units, the sector's ambient lift.
 export const sgData = ({ origin, dims, vox, lift = 0 }, z0, n) => new F32([...origin, z0, ...dims.map((d) => d * vox), n, ...dims.map((d) => 0.5 / d), lift]);
-export const OPEN_STEP = 0.5; // metres per cell of the baked light texture (116 x 48 x 56 rgba8: zenith cone, moon cone, teal glow, violet glow)
 export const NFF = 260, NMT = 3600; // fireflies, dust motes (the WGSL `vq` shader mirrors NFF as 260u)
 // scale: canvas backing-store scale; steps: moon-shaft march steps; nmt: dust motes drawn; flora: plant instance cap factor.
 export const Q = { Low: { scale: 0.5, steps: 12, nmt: 1200, flora: 0.4 }, Medium: { scale: 0.75, steps: 16, nmt: 2400, flora: 0.7 }, High: { scale: 1, steps: 24, nmt: NMT, flora: 1 } };

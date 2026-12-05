@@ -143,7 +143,7 @@ export function area(seed) {
   O([41.7, FU, 5.2], [1, 0.6, 1], 0.5, ADD);
   B([45.25, 7.5, 0], [11.75, 1.7, 9.5]); // the light court: open air over the slab, x 33.5 .. 57 (the ramp's roof reaches the slab at x 60)
   B([111.25, 14.4, 0], [46.25, 8.6, 41]); // open air over the arena floor and the plain around the wall, out to the sector's edge (no rim to shade it); the west wall is built into the rock (x < 65)
-  P(RING, ADD, 0.1, 34.1, [CX, FA, 0], 0.38, [9.1, E, 9], 18); // the tiers: r 25 .. 43.2
+  P(RING, ADD, 0.1, 34.1, [CX, FA, 0], 0.33, [9.1, E, 9], 18); // the tiers: r 25 .. 43.2; rise 0.33 x swell 1.14 + jitter 0.033 = 0.41 m at most (the walker climbs 0.42 reliably, spike: 0.40)
   P(RING, ADD, 0.1, 44.1, [CX, FA, 0], 12, [0.9, E, 9], 1); // the outer wall: r 43.2 .. 45
   for (let i = 0; i < 24; i++) B([55.75 + i * 0.5, FU + 1.35 + 0.1792 * (i + 1), ZS], [0.3, 1.35, 1.3]); // the ramp, x 55.5 .. 67.5
   B([76.4, FA + 1.35, ZS], [8.9, 1.35, 1.3]); // the vomitorium passage under the bank, open to the sky once the bank is lower than its roof

@@ -10,10 +10,10 @@ export const CAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fun
 export const FUNGI = { clusters: 34, glow: 0.27 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
 // [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
 const M = Math, C = M.cos, S = M.sin;
-export const litAt = (O, { origin, dims, vox } = SECTORS[0]) => {
-  const n = dims.map((d) => M.round(d * vox / OPEN_STEP));
+export const litAt = (O, { origin, dims, vox, os = OPEN_STEP } = SECTORS[0]) => {
+  const n = dims.map((d) => M.round(d * vox / os));
   return (x, y, z) => {
-    const c = [x, y, z].map((v, i) => M.floor((v - origin[i]) / OPEN_STEP)), q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2])); // callers stay inside the sector's grid
+    const c = [x, y, z].map((v, i) => M.floor((v - origin[i]) / os)), q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2])); // callers stay inside the sector's grid
     return [O[q] / 255, O[q + 1] / 255];
   };
 };
@@ -102,7 +102,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
     if (out[k].length >= lim[k] || M.abs(x - Cx) > Fx || M.abs(z - Cz) > Fz) return 0;
     if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
     const g = floorY(dens, x, z, Y), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
-    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
+    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && !K.wild && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
     out[k].push([x, g, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
@@ -195,7 +195,7 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
   const an = sites(gp, 54, 2.2).map(([x, z, y]) => [x, y, z]);
   for (let i = 0; i < 10; i++) { const x = POOL[0] + C(i * 0.63) * 2.6, z = POOL[2] + S(i * 0.63) * 2.6, y = floorY(dens, x, z); if (y === y) an.push([x, y, z]); }
   const anch = new F32(256);
-  for (let i = 0; i < 64; i++) anch.set([...an[i % an.length], 0], i * 4);
+  for (let i = 0; i < 64 && an.length; i++) anch.set([...an[i % an.length], 0], i * 4);
   const geo = new F32(geos.reduce((a, g) => a + g.length, 0)), draws = [], inst = [];
   let v = 0;
   geos.forEach((g, k) => { geo.set(g, v); draws.push([g.length / 8, v / 8, out[k].length, inst.length / 12]); v += g.length; out[k].forEach((o) => inst.push(...o)); });

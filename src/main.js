@@ -1,5 +1,5 @@
 import { initGPU } from './gpu.js';
-import { getTier, setTier, getFlag, setFlag, TIERS, Q, OPEN_STEP, SECTORS, mabs, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
+import { getTier, setTier, getFlag, setFlag, TIERS, Q, SECTORS, mabs, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
 import { world, sectorPrims } from './layout.js';
 import { fieldPipes, computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
@@ -46,8 +46,9 @@ async function main() {
       }
     }
     const dn = gridDens(D, dims, origin, vox), dec = makeDecor(hall.prims, hall.count, dn, 7 + i, sec), size = dims.map((d) => d * vox);
-    const op = bakeOpen(dn, origin, size, OPEN_STEP), fl = sec.share ? makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec) : { inst: [], geo: [], draws: [], fg: [] }; // areas without growth yet (U, A: share 0) skip the hall-anchored scatter
-    bakeGlow(op, dn, origin, size, OPEN_STEP, fl.fg);
+    const op = bakeOpen(dn, origin, size, sec.os), fl = makeFlora(dn, op, dec.inst, 11 + i, q.flora, sec);
+    bakeGlow(op, dn, origin, size, sec.os, fl.fg);
+    DEV && console.log(`sector ${i}: load ${mround(performance.now() - t0)} ms (fields, mesh, decor, light bake, flora), ${dec.inst.length / 12} rubble, ${fl.inst.length / 12} plants`);
     secs.push({ sec, hall, mesh, vb, D, dec: { ...dec, op, fl } });
   }
   if (DEV) {
