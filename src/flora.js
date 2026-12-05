@@ -91,8 +91,9 @@ export function plantMeshes(r) {
 const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
 // dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
-export function makeFlora(dens, O, rubInst, seed = 11) {
-  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), lim = CAP.map((c, k) => c - [300, 100, 0, 0, 0][k]), geos = plantMeshes(r);
+export function makeFlora(dens, O, rubInst, seed = 11, qf = 1) { // qf: quality tier cap factor (1 = full)
+  const cap = CAP.map((c) => Math.round(c * qf));
+  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O), out = CAP.map(() => []), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), geos = plantMeshes(r);
   const rub = [];
   for (let i = 0; i < rubInst.length; i += 12) rub.push([rubInst[i], rubInst[i + 2], 0.85 * M.max(rubInst[i + 4], rubInst[i + 6]) + 0.05]);
   const pose = (x, z, d) => POSES.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
@@ -141,7 +142,7 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
   const arch = [];
   for (let i = 0; i < 400; i++) { const x = U(-12, 0), z = (r() < 0.5 ? -1 : 1) * U(4.8, 7.2), y = ceil(x, z); if (y > 3.5 && y < 10.5) arch.push([x, z, y]); }
   const hang = (k, [x, z, y], L) => {
-    if (out[k].length >= CAP[k] || pose(x, z, 2.5)) return;
+    if (out[k].length >= cap[k] || pose(x, z, 2.5)) return;
     let e = y - 0.3;
     while (e > 0.3 && dens(x, e, z) <= 0) e -= 0.2;
     L = M.min(L, y - e - 0.3);
@@ -179,7 +180,7 @@ export function makeFlora(dens, O, rubInst, seed = 11) {
   };
   const fgTry = (x, z, relax) => {
     const y = U(0.2, 2.6), p = [x, y, z], dir = r() < 0.75 ? [0, -1, 0] : norm([C(U(0, 6.28)), U(-0.3, 0.2), S(U(0, 6.28))]);
-    if (dens(...p) > 0 || out[4].length > CAP[4] - 20) return 0;
+    if (dens(...p) > 0 || out[4].length > cap[4] - 20) return 0;
     const h = hit(p, dir, 3.5);
     if (!h || h[0][1] > 3.4 || M.abs(h[0][0]) > 22 || M.abs(h[0][2]) > 10.5 || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2)) return 0;
     if (lit(...add(h[0], scale(h[1], 0.4)))[1] > (relax ? 0.45 : 0.28) && r() > 0.1) return 0;

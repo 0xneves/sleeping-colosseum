@@ -1,4 +1,4 @@
-// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] (PNGs land in shots/<label>/<pose>.png; ad-hoc close-up: file <name>.png, default cam.png)
+// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--no-build] [--server] [--poses a,b] [--cam x,y,z,yaw,pitch[,fov]] [--out name] [--menu: start screen, pause menu, one pose] (PNGs land in shots/<label>/<pose>.png; ad-hoc close-up: file <name>.png, default cam.png)
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
 // Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
@@ -17,7 +17,8 @@ const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const [W, H] = bench ? [2560, 1440] : [1600, 900];
 const cam = arg('--cam', '');
-const names = cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
+const menu = flag('--menu');
+const names = menu ? ['start', 'pause', 'nave'] : cam ? [arg('--out', 'cam')] : arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
 const APP = process.env.CHROME || 'Google Chrome'; // only selects the app bundle given to `open -a`; Chrome is never spawned directly
 const html = resolve(root, bench ? 'dist/bench.html' : 'dist/index.html'); // bench needs the DEV build (window.__bench is not shipped in release)
@@ -93,9 +94,11 @@ try {
   const benchRows = [];
   const shoot = async (n) => {
     logs.length = 0;
-    await page.goto(`${base}?${cam ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n)}`, { waitUntil: 'load' });
+    const ui = menu && n != 'nave'; // menu shots load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
+    await page.goto(`${base}${ui ? '' : '?' + (cam ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n))}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 100 }); }
     catch (e) { if (/detached/i.test(e.message)) throw e; console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`); throw new Error('ready timeout'); }
+    if (n == 'pause') { await page.evaluate(() => { __go('lock'); __go('unlock'); }); await new Promise((r) => setTimeout(r, 500)); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await new Promise((r) => setTimeout(r, bench ? 2500 : 1500)); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);

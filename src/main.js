@@ -1,5 +1,5 @@
 import { initGPU } from './gpu.js';
-import { getTier, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from './quality.js';
+import { getTier, setTier, TIERS, Q, VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from './quality.js';
 import { testHall } from './layout.js';
 import { computeField, projectMesh, evalDensityCPU, projectCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
@@ -9,6 +9,7 @@ import { makeFlora } from './flora.js';
 import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { sdfInit, stamp } from './sdf.js';
+import { next, initUI } from './ui.js';
 import { P, step, spawn, lp, bobT } from './player.js';
 
 /* global DEV */
@@ -52,9 +53,9 @@ async function main() {
     document.title = s;
   }
   const dn = gridDens(D, S1_DIMS, S1_ORIGIN, VOX), dec = makeDecor(hall.prims, hall.count, dn), op = bakeOpen(dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP);
-  const fl = makeFlora(dn, op, dec.inst);
+  const tier = getTier(), q = Q[tier], fl = makeFlora(dn, op, dec.inst, 11, q.flora);
   bakeGlow(op, dn, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP, fl.fg);
-  const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D);
+  const draw = await makeRenderer(g, canvas, mesh, vb, hall, { ...dec, op, fl }, D, q);
   // Collision: D is read-only to everything above; now it becomes the walker's field and the larger rubble blocks are stamped into it (axis-aligned rounded boxes; scree, pebbles and plants stay walk-through).
   sdfInit(D, S1_DIMS, S1_ORIGIN, VOX);
   for (let i = 0; i < dec.inst.length; i += 12) {
@@ -72,16 +73,30 @@ async function main() {
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else look(spawn[3], 0);
   const clr = () => (keys = {});
-  const lock = () => canvas.requestPointerLock(); // the menu slice: call lock() to (re)take the mouse
+  // The single user-gesture entry (enter / resume): AUDIO HOOK, unlock or create the AudioContext here. A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
+  const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
+  // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
+  const ui = initUI(document.getElementById('o'), lock, [
+    ['wasd move · mouse look · shift sprint · space jump · esc pause', []],
+    ['quality', TIERS.map((t) => [t, () => (setTier(t), location.reload()), t == tier])],
+  ]);
+  let st = +!!dbgc;
+  const go = (e) => {
+    const n = dbgc ? 1 : next(st, e);
+    if (e == 'unlock') clr();
+    if (n != st) { st = n; paused = +(n != 1); ui(n); if (n != 1) document.exitPointerLock(); }
+  };
+  window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
-    if (/^(Sp|Ar)/.test(e.code)) e.preventDefault();
+    if (!paused && /^(Sp|Ar)/.test(e.code)) e.preventDefault(); // while a menu is open Space / Enter must still press its buttons
+    if (e.code == 'Escape') go('unlock');
     if (DEV) { const i = +e.key; if (i >= 1 && i <= POSES.length) place(getPose(i)), (fly = 1); }
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
-  addEventListener('blur', clr);
-  document.addEventListener('pointerlockchange', () => document.pointerLockElement || clr());
+  addEventListener('blur', () => go('unlock'));
+  document.addEventListener('pointerlockchange', () => go(document.pointerLockElement ? 'lock' : 'unlock'));
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;
     L[0] += e.movementX * 0.0025;
@@ -97,9 +112,9 @@ async function main() {
     busy = 0;
     return { mean: sum / n, worst };
   };
-  const iv = []; let ready = 0, busy = 0, paused = 0; // paused: the menu slice owns it (true = simulation frozen, rendering continues)
+  const iv = []; let ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
-    const r = devicePixelRatio || 1;
+    const r = (devicePixelRatio || 1) * q.scale;
     canvas.width = Math.max(1, (canvas.clientWidth * r) | 0);
     canvas.height = Math.max(1, (canvas.clientHeight * r) | 0);
   };
@@ -129,6 +144,7 @@ async function main() {
     if (DEV) { dbg.frames++; dbg.cells = k; }
     requestAnimationFrame(frame);
   };
+  ui(st);
   requestAnimationFrame(frame);
 }
 main().catch((e) => { const m = document.getElementById('m'); m.textContent = 'Error: ' + e.message; m.style.display = 'flex'; });

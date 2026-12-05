@@ -3,7 +3,7 @@ import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
 import { MOON, POOL, lightMatrix } from './light.js';
-import { S1_DIMS, VOX, OPEN_STEP, NFF, NMT } from './quality.js';
+import { S1_DIMS, VOX, OPEN_STEP, NFF } from './quality.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [1.27, 1.23, 1.18]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
@@ -15,11 +15,11 @@ const SMS = 4096; // baked moon shadow map size
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
 // D = the CPU density grid (S1_DIMS), uploaded as r16f for the openness / contact-AO taps. Returns draw(cam); draw.light = what the V2-b shafts pass needs.
-export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall, dec, D) {
+export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, hall, dec, D, q) { // q = quality tier row (steps, nmt)
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
-  const post = device.createShaderModule({ code: POST_WGSL });
+  const post = device.createShaderModule({ code: POST_WGSL.replace('STEPS=24', 'STEPS=' + q.steps) });
   const err2 = (await post.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err2.length) throw new Error('post WGSL: ' + err2.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const ds = (f, w = true, c = 'less') => ({ format: f, depthWriteEnabled: w, depthCompare: c });
@@ -122,7 +122,7 @@ export async function makeRenderer({ device, ctx, format }, canvas, mesh, vb, ha
     pass.setPipeline(pfl); pass.setBindGroup(0, bgl); // foliage: one draw per plant kind
     dr(pass, fl.draws);
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
-    pass.setPipeline(psp); pass.setBindGroup(0, bgq); pass.draw(6, NFF + NMT); // fireflies, then motes (over the sky too; depth-tested, not depth-written)
+    pass.setPipeline(psp); pass.setBindGroup(0, bgq); pass.draw(6, NFF + q.nmt); // fireflies, then motes (over the sky too; depth-tested, not depth-written)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

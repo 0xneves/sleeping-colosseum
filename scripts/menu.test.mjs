@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { TIERS, Q, getTier, setTier } from '../src/quality.js';
+import { next, TITLE } from '../src/ui.js';
+import { makeFlora, CAP } from '../src/flora.js';
+import { testHall } from '../src/layout.js';
+import { evalGridCPU } from '../src/field.js';
+import { gridDens, makeDecor } from '../src/decor.js';
+import { bakeOpen } from '../src/light.js';
+import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP } from '../src/quality.js';
+
+const mem = (init) => { const d = { ...init }; return { d, getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => (d[k] = String(v)) }; };
+const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+
+export default async (t) => {
+  await t('menu.tiers: three tiers, every knob strictly Low < Medium < High, High is the shipped look', () => {
+    assert.deepEqual(TIERS, ['Low', 'Medium', 'High']);
+    for (const k of ['scale', 'steps', 'nmt', 'flora']) assert.ok(Q.Low[k] < Q.Medium[k] && Q.Medium[k] < Q.High[k], k);
+    assert.deepEqual(Q.High, { scale: 1, steps: 24, nmt: 3600, flora: 1 });
+  });
+  await t('menu.tiers: flora factor 1 is the identical build, Low builds fewer plants within its caps', () => {
+    const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
+    const O = bakeOpen(dens, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP), dec = makeDecor(hall.prims, hall.count, dens);
+    const a = makeFlora(dens, O, dec.inst), b = makeFlora(dens, O, dec.inst, 11, 1), lo = makeFlora(dens, O, dec.inst, 11, Q.Low.flora);
+    assert.deepEqual(Array.from(b.inst), Array.from(a.inst));
+    assert.ok(lo.inst.length < a.inst.length * 0.6);
+    assert.ok(lo.draws.every((d, k) => d[2] <= Math.round(CAP[k] * Q.Low.flora)));
+  });
+  await t('menu.storage: valid value wins; missing, junk and throwing storage fall back to the device guess', () => {
+    assert.equal(getTier(mem({ 'hypogeum.q': 'Low' }), 8), 'Low');
+    assert.equal(getTier(mem({}), 8), 'High');
+    assert.equal(getTier(mem({}), 4), 'Medium');
+    assert.equal(getTier(mem({}), 2), 'Low');
+    assert.equal(getTier(mem({}), undefined), 'Medium');
+    for (const j of ['', 'low', 'Med', '{}', 'null', '__proto__']) assert.equal(getTier(mem({ 'hypogeum.q': j }), 8), 'High', j);
+    assert.equal(getTier(boom, 8), 'High');
+    assert.equal(getTier(null, 8), 'High');
+  });
+  await t('menu.storage: setTier round-trips and never throws', () => {
+    const s = mem({}); setTier('Medium', s); assert.equal(getTier(s, 8), 'Medium');
+    setTier('Low', boom); setTier('Low', null);
+  });
+  await t('menu.state: start -> playing -> paused -> playing; lock loss pauses; lock error stays', () => {
+    assert.equal(next(0, 'lock'), 1);
+    assert.equal(next(1, 'unlock'), 2);
+    assert.equal(next(2, 'lock'), 1);
+    assert.equal(next(0, 'unlock'), 0, 'blur / Esc on the start screen keeps it');
+    assert.equal(next(2, 'unlock'), 2);
+    for (const s of [0, 1, 2]) assert.equal(next(s, 'err'), s);
+    assert.equal(next(2, 'err'), 2, 'refused resume: menu stays, a second click can retry');
+  });
+  await t('menu.title: <title> in template.html equals the TITLE constant', () => {
+    assert.ok(readFileSync(new URL('../template.html', import.meta.url), 'utf8').includes(`<title>${TITLE}</title>`));
+  });
+};
