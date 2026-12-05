@@ -165,9 +165,13 @@ try {
   const walkSeed = async (seed) => {
     logs.length = 0;
     await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
-    await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
-    const r = await page.evaluate((n) => window.__walk(n), walkN);
-    console.log(`seed ${seed} WALK ${walkN} rooms: ${JSON.stringify(r)}`);
+    // A hidden page's rAF runs at ~1 Hz until something captures it: keep it observed with a tiny capture every 200 ms (from before __ready until the walk ends).
+    const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
+    try {
+      await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
+      const r = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => 'evaluate failed: ' + e.message), sleep(100000).then(() => 'harness timeout (100 s)')]);
+      console.log(`seed ${seed} WALK ${walkN} rooms: ${JSON.stringify(r)}`);
+    } finally { clearInterval(tw); }
     for (const l of logs) console.log('   ' + l);
   };
   for (const vp of vps) {

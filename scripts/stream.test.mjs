@@ -167,7 +167,7 @@ const run = async (t) => {
     sdfPlugs([]); assert.ok(at(0.45, 1) > 0, 'the plug is gone with its box');
     sdfDel(D); assert.ok(sdf(0, 0, 0) < 0, 'no grid at all = solid');
   });
-  await t('stream: WALK, 3 seeds: rooms built on demand (CPU twin, one per 10 frames, cap 4 so rooms are evicted and rebuilt), door plugs on unbuilt doorways, player.step along the main path at walk speed never snags or leaves the path', () => {
+  await t('stream: WALK, 3 seeds: rooms built on demand (CPU twin, one per 10 frames, cap 4 so rooms are evicted and rebuilt), door plugs on unbuilt doorways, player.step along the main path at SPRINT never snags or leaves the path', () => {
     let ev = 0, plugged = 0, frames = 0;
     for (let i = 0; i < 3; i++) {
       const m = gen(seedOf(i + 40)), c = roomsOf(m), path = m.path.slice(0, 4), info = (id) => c.info[id], SS = mk(), have = new Set(), rooms = new Map(), cache = new Map();
@@ -198,7 +198,7 @@ const run = async (t) => {
         for (; n < 60 * 30; n++) {
           const dx = way[w][0] - pl.P[0], dz = way[w][2] - pl.P[2], d = Math.hypot(dx, dz);
           if (d < 0.45) break;
-          tick(); pl.step(1, 0, Math.atan2(dz, dx), 0, 0, 1 / 60); frames++;
+          tick(); pl.step(1, 0, Math.atan2(dz, dx), 0, 1, 1 / 60); frames++; // sprint
           assert.ok(Math.abs(pl.P[1] - info(roomAt(m, pl.P[0], pl.P[2])).fy) < 0.6 && pl.P[1] > -0.5, `seed ${i}: fell / climbed to y ${pl.P[1]}`);
           if (d < best - 0.01) { best = d; stall = 0; } else if (++stall > 180) assert.fail(`seed ${i}: snagged ${d.toFixed(2)} m from waypoint ${w}: ${way[w]} room ${roomAt(m, pl.P[0], pl.P[2])} have ${[...rooms.keys()]}`);
         }

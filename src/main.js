@@ -133,7 +133,7 @@ async function main() {
       else if (d < W.best - 0.01) W.best = d, (W.stall = 0);
       else W.stall++;
       if (P[10] < 0.5 && d > 1) W.slow++; // frames standing still away from the waypoint (blocked by a plug / not yet built)
-      if (W.i >= W.way.length || W.stall > 240) {
+      if (W.i >= W.way.length || W.stall > 240 || now - W.t > 6e4) { // done, stuck, or out of time
         const g = [...W.gaps].sort((a, b) => a - b), r = (v) => mround(v * 100) / 100;
         keys.KeyW = keys.ShiftLeft = 0; walk = 0;
         W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(g.reduce((a, b) => a + b, 0) / g.length), gapP95: r(g[mround(g.length * 0.95) - 1]), gapMax: r(g.at(-1)), over25: g.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, rooms: W.seen.join('>'), live: SS.live.length });
