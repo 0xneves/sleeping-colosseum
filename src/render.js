@@ -6,6 +6,8 @@ import { MOON, lightMatrix, roomBlock } from './light.js';
 import { sgData, NFF } from './quality.js';
 import { CAP } from './stream.js';
 import { TOP, placeSigil } from './rooms.js';
+import { plantGeo } from './flora.js';
+import { decorGeo } from './decor.js';
 import { norm, cross, dot } from './util.js';
 
 const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
@@ -29,19 +31,22 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: ds('depth24plus') };
   const pipe = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format: HDR }] } });
   const ppl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vl' }, fragment: { module: mod, entryPoint: 'fv', targets: [{ format: HDR }] } }); // door plugs
+  const pi = rp({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format: HDR }] } }); // rubble: instanced chipped blocks and drums
+  const pfl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
   const pk = rp({ ...base, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
   const fp = (e, target = {}) => rp({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : HDR, ...target }] } });
   const one = { srcFactor: 'one', dstFactor: 'one' };
   const pq = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }); // additive sprites: fireflies and moon-beam motes of every live room (no depth write, alpha = view distance kept)
   const pp = fp('pf'), psf = fp('sf'), pbd = fp('bd'), pbu = fp('bu', { blend: { color: one, alpha: one } }); // final grade, half-res shafts, bloom down / up
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth32float'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
-  const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } });
+  const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } }), psi = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
   const sb = (a) => mkBuf(device, a.byteLength, BU.STORAGE, a), SMS = q.sm;
   const ub = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST);
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+  const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(), dirty = 1, np = 0, wk = '';
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
@@ -52,7 +57,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
-  const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main }) => {
+  const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main, dec, fl }) => {
     const s = slots.shift() ?? 0;
     placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
     park(s, roomBlock(i, main));
@@ -61,7 +66,8 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
     const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg]]; // bindings shared by every scene pipeline
-    R.set(id, { slot: s, mesh, kill: [ib, pb, sg, vb, dt, ot], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]) });
+    const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
+    R.set(id, { slot: s, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15)), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, dgb]) });
     dirty = 1;
   };
   const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), slots.push(r.slot), (dirty = 1); };
@@ -104,7 +110,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       device.queue.writeBuffer(ub2, 0, new Float32Array([...lm, ...U.subarray(16, 64)]));
       const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: smv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       sp.setPipeline(ps);
-      for (const r of R.values()) sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length);
+      for (const r of R.values()) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws);
       sp.end();
     }
     const pass = enc.beginRenderPass({
@@ -119,6 +125,10 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       for (const c of mesh.cells)
         if (pl.every((q) => q[0] * (q[0] > 0 ? c.max[0] : c.min[0]) + q[1] * (q[1] > 0 ? c.max[1] : c.min[1]) + q[2] * (q[2] > 0 ? c.max[2] : c.min[2]) + q[3] >= 0)) { pass.draw(c.count, 1, c.first); k++; }
     }
+    pass.setPipeline(pi); // rubble, then foliage: one draw per shape / plant kind per room
+    for (const r of R.values()) pass.setBindGroup(0, r.bgi), dr(pass, r.dec.draws);
+    pass.setPipeline(pfl);
+    for (const r of R.values()) pass.setBindGroup(0, r.bgl), dr(pass, r.fl.draws);
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR)); // sprites last, depth-tested against the rooms
@@ -140,6 +150,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
   draw.plugs = (l) => { np = Math.min(64, l.length >> 3); np && device.queue.writeBuffer(pbuf, 0, new Float32Array(l.slice(0, np * 8))); };
   draw.win = (box) => { const k = box.join(); if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (dirty = 1); }; // the window moves in whole 8 m steps (stream.js shadowBox)
+  draw.geo = { PG, DG }; // shared geometry (vertex ranges for growG / rubbleG)
   draw.light = { shadow: smt, view: smv, sampler: cmp, uniform: ub, hdr: () => hdr };
   return draw;
 }

@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto';
 import { testHall, world, sectorPrims } from '../src/layout.js';
 import { evalGridCPU } from '../src/field.js';
 import { makeDecor, gridDens } from '../src/decor.js';
-import { makeFlora, plantMeshes, litAt, LIT, CAP } from '../src/flora.js';
+import { makeFlora, plantMeshes, litAt, LIT, CAP, growG, growKinds, plantGeo, GCAP, roomCap } from '../src/flora.js';
+import { inDoor } from '../src/decor.js';
+import { gen } from '../src/gen.js';
+import { roomsOf, roomSector } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
 import { bakeOpen, bakeGlow } from '../src/light.js';
 import { SECTORS as SC } from '../src/quality.js';
 const POSES = SC[0].poses; // the hall's own poses (the E poses are covered in map.test.mjs)
@@ -129,5 +133,46 @@ export default async (t) => {
     assert.ok(x0 > 18.3, 'nothing changes west of x 18.3: ' + x0);
     const dc = makeDecor(L.prims, L.count, dw), F2 = makeFlora(dw, OW, dc.inst);
     assert.equal(hx(dc.inst), 'a357b587449351d4'); assert.equal(hx(F2.inst), '959363a41fad69cb');
+  });
+
+  // ---- per-room growth (streamed rooms), through the CPU twin of the room's own density
+  const PGV = plantGeo().v, drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, sha = (a) => createHash('sha1').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
+  const room = (m, id, qf = 1) => { const c = roomsOf(m), sec = roomSector(m, id), dn = (x, y, z) => evalDensityCPU(sec.prims, sec.n, x, y, z), o = c.info[id]; return { o, dn, g: drain(growG(o, growKinds(c.info)[id], dn, qf, PGV)) }; };
+  const set12 = (m) => { const I = roomsOf(m).info, e = I.findIndex((o) => o.sigil.ring); return [...I.keys()].filter((i) => i != e).slice(0, 11).concat(e); }; // 11 rooms + the END court = the worst live set of 12
+  await t('flora.rooms: per-room growth is deterministic per (seed, room); an eviction + rebuild gives the identical instance buffer; rooms differ', () => {
+    const m = gen(42), a = room(m, 0), b = room(m, 0), c = room(m, 1);
+    assert.equal(sha(a.g.inst), sha(b.g.inst)); assert.deepEqual(a.g.draws, b.g.draws); assert.notEqual(sha(a.g.inst), sha(c.g.inst));
+    assert.notEqual(sha(room(gen(7), 0).g.inst), sha(a.g.inst));
+    assert.ok(a.g.inst.length / 12 > 100, 'a lit chamber is planted: ' + a.g.inst.length / 12);
+  });
+  await t('flora.rooms: instance caps hold over a 12-room live set (11 rooms + END) at every quality tier, and the live total stays under the global caps', () => {
+    for (const seed of [1, 42]) for (const qf of [1, 0.7, 0.4]) {
+      const m = gen(seed), tot = [0, 0, 0, 0, 0];
+      for (const id of set12(m)) { const { o, g } = room(m, id, qf), cap = roomCap(qf, !!o.sigil.ring); g.draws.forEach((d, k) => { assert.ok(d[2] <= cap[k], `room ${id} kind ${k}: ${d[2]} > ${cap[k]}`); tot[k] += d[2]; }); }
+      tot.forEach((v, k) => assert.ok(v <= Math.floor(GCAP[k] * qf) , `global cap kind ${k}: ${v}`));
+    }
+  });
+  await t('flora.rooms: every instance sits inside its room cell box on a real surface (<= 0.1 m, air above; vines hang from a ceiling with air below), none inside a door corridor, fungi only in dead ends', () => {
+    let n = 0;
+    for (const seed of [1, 42]) { const m = gen(seed); for (const id of set12(m)) {
+      const { o, dn, g } = room(m, id), [X0, Z0, X1, Z1] = o.cell;
+      g.draws.forEach(([, , c, f], k) => { for (let i = f; i < f + c; i++, n++) {
+        const [x, y, z] = g.inst.subarray(i * 12, i * 12 + 3);
+        assert.ok(x >= X0 && x <= X1 && z >= Z0 && z <= Z1, `box room ${id}`); assert.ok(!inDoor(o, x, z), `door corridor room ${id} kind ${k} at ${x},${z}`);
+        assert.ok(Math.abs(dn(x, y, z)) <= 0.12, `surface room ${id} kind ${k}: dens ${dn(x, y, z)}`);
+        if (k == 3) assert.ok(dn(x, y - 0.35, z) <= 0 && dn(x, y + 0.2, z) > -0.12, 'vine under a ceiling'); else if (k < 3) assert.ok(dn(x, y + 0.1, z) < 0, 'air above');
+        if (k == 4) assert.ok(o.doors.length == 1 || o.sigil.ring, 'fungi in a dead end only');
+      } });
+    } }
+    assert.ok(n > 2000, 'enough instances were checked: ' + n);
+  });
+  await t('flora.rooms: no two adjacent rooms share the dominant growth kind (30 seeds), and all five kinds occur', () => {
+    const seen = new Set();
+    for (let seed = 1; seed <= 30; seed++) { const I = roomsOf(gen(seed)).info, K = growKinds(I); for (const o of I) { seen.add(K[o.id]); for (const d of o.doors) assert.notEqual(K[o.id], K[d.to], `seed ${seed} rooms ${o.id}/${d.to}`); } }
+    assert.equal(seen.size, 5);
+  });
+  await t('flora.rooms: moonlit chambers are thicker than dark dry rooms (growth follows the patch and the descriptor density)', () => {
+    const m = gen(1), I = roomsOf(m).info, cnt = I.slice(0, 24).map((o, i) => [o.growth.density, room(m, i).g.inst.length / 12]), hi = cnt.filter((c) => c[0] >= 0.75), lo = cnt.filter((c) => c[0] <= 0.25), av = (a) => a.reduce((s, c) => s + c[1], 0) / a.length;
+    assert.ok(hi.length && lo.length && av(hi) > 1.5 * av(lo), `dense ${av(hi)} vs sparse ${av(lo)}`);
   });
 };

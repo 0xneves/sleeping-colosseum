@@ -1,8 +1,9 @@
 // Pure plant life: procedural meshes (grass tuft, fern, flower, vine, root) and light/structure-driven placement, deterministic per seed.
 // vertex = 8 f32 (pos, u = 0 base..1 tip | normal, material 0 leaf 1 petal 2 flower centre, blended in at the petal bases); instance = 12 f32 (pos, hash | scale, length, kind + tint, 0 | quat).
 import { rng, norm, cross, add, sub, scale, len } from './util.js';
+import { DX, DZ } from './gen.js';
 import { SECTORS, OPEN_STEP, F32 } from './quality.js';
-import { floorY } from './decor.js';
+import { floorY, inDoor } from './decor.js';
 import { POOL, RUBBLE, AISLE } from './light.js';
 
 export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
@@ -201,3 +202,82 @@ export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) {
   geos.forEach((g, k) => { geo.set(g, v); draws.push([g.length / 8, v / 8, out[k].length, inst.length / 12]); v += g.length; out[k].forEach((o) => inst.push(...o)); });
   return { geo, inst: new F32(inst), draws, fg, anch };
 }
+
+// ---- Per-room growth (streamed rooms). Pure and deterministic per (room descriptor, kind): same instances after an eviction and a rebuild.
+// GCAP = instance caps of the whole live set per kind (grass, fern, flower, vine, fungi) at quality factor 1; a room gets 1/14 of it (the END court 2/14: 11 rooms + END = 13 shares <= 14), so any 12 live rooms stay under it.
+export const GCAP = [4200, 1400, 700, 280, 360];
+export const roomCap = (qf, end) => GCAP.map((c) => M.floor(c * qf / 14) * (end ? 2 : 1));
+// Planting weights per dominant kind [grass, fern, flower, vine, fungi]; kind 4 only grows fungi in dead ends.
+const PW = [[0.5, 1.7, 0.5, 0.8, 0], [1.5, 0.5, 2, 0.4, 0], [0.8, 0.6, 0.3, 2.3, 0], [1.2, 0.3, 0.25, 0.4, 0], [0.7, 1.2, 0.2, 0.8, 1]];
+// The descriptor's kind, bumped so that no room shares its kind with a lower-id door neighbour (<= 4 neighbours, 5 kinds: always solvable).
+export const growKinds = (I) => { const k = []; for (const o of I) { let v = o.growth.kind; while (o.doors.some((d) => d.to < o.id && k[d.to] === v)) v = (v + 1) % 5; k[o.id] = v; } return k; };
+// Generator (yield = slice boundary). dens > 0 is rock. Returns { inst: F32 (12 f32 per instance, kinds in order), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 5 with the shared-geometry vertex ranges `V`], fg (fungi glow rows for bakeGlow) }.
+export function* growG(o, kind, dens, qf = 1, V = []) {
+  const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, [lx0, lz0, lx1, lz1] = o.litBox, r = rng(o.growth.seed), U = (a, b) => a + (b - a) * r(), out = [[], [], [], [], []];
+  const cap = roomCap(qf, end), w = PW[kind], dn = o.growth.density, tg = cap.map((c, k) => k > 3 ? c : M.round(c * M.min(1, dn * w[k] * (end ? 1.1 : 1)))), lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2], dead = o.doors.length == 1;
+  const ground = (x, z) => floorY(dens, x, z, fy + 1.7), ss = (a, b, x) => { const t = M.min(1, M.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const lw = (x, z) => 1 - ss(0, 2.2, M.hypot(M.max(lx0 - x, 0, x - lx1), M.max(lz0 - z, 0, z - lz1))); // 1 on the moonlit patch, fading over 2.2 m
+  const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, fy + 0.5, z + S(i * 1.05) * 0.8) > 0);
+  const put = (k, x, z, s, tint) => {
+    if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
+    const g = ground(x, z);
+    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
+    out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
+    return 1;
+  };
+  const at = (x, z, d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; };
+  const pt = () => { const q = r(); if (q < 0.45) return at(lc[0], lc[1], M.hypot(lx1 - lx0, lz1 - lz0) / 2 + 1.8); if (q < 0.55 && end) return at((X0 + X1) / 2, (Z0 + Z1) / 2, 5.4); return [U(X0, X1), U(Z0, Z1)]; };
+  for (let i = 0, n = 0; i < 2600 && n < 3; i++) {
+    if (i % 40 == 39) yield;
+    const [x, z] = pt(), l = lw(x, z), wl = near(x, z), t = r();
+    if (r() > 0.05 + 0.95 * M.max(l, wl * 0.6, 0.12 * dn)) continue; // thick on and around the patch, along wall bases, thin elsewhere
+    for (let j = U(7, 16) * (0.5 + l); j-- > 0;) put(0, ...at(x, z, 1.4), U(0.7, 1.5) * (0.6 + 0.4 * l + 0.4 * wl), t + (r() - 0.5) * 0.25);
+    for (let j = (l > 0.2 || wl ? U(2, 5) : r() < 0.3 ? 1 : 0) * w[1] ** 0.5; j-- > 0;) put(1, ...at(x, z, 1.2), U(0.8, 1.6) * (0.6 + 0.4 * l), t + (r() - 0.5) * 0.25);
+    if (l > 0.3 && r() < 0.8) { const f = r(), [fx, fz] = at(x, z, 0.8); for (let j = U(3, 8); j-- > 0;) put(2, ...at(fx, fz, 0.7), U(0.9, 1.4), f + r() * 0.12); }
+    n = out.reduce((a, c, k) => a + (k < 3 && c.length >= tg[k]), 0);
+  }
+  // hanging growth: vines from the ceiling underside around the roof-opening rim (the well, projected onto the ceiling) and along walls
+  const ceil = (x, z) => {
+    for (let y = fy + 1.9, a = 0; y < 6; y += 0.2) {
+      if (dens(x, y, z) <= 0) a = 1;
+      else if (a) { let lo = y - 0.2, hi = y; for (let i = 0; i < 5; i++) { const m = (lo + hi) / 2; dens(x, m, z) > 0 ? (hi = m) : (lo = m); } return hi; }
+    }
+    return NaN;
+  };
+  const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], sites = [];
+  for (let i = 0; i < 320 && out[3].length + sites.length < tg[3]; i++) {
+    if (i % 60 == 59) yield;
+    const rim = r() < 0.7, [x, z] = rim ? at(cc[0], cc[1], 2.2) : [U(X0, X1), U(Z0, Z1)], y = ceil(x, z);
+    if (!(y === y) || y > 4.2 || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z, 0.3) || sites.some((q) => M.hypot(q[0] - x, q[1] - z) < 0.7) || ![0, 1, 2, 3, 4, 5].some((j) => !(ceil(x + C(j * 1.05) * 0.9, z + S(j * 1.05) * 0.9) < 4.2) || (!rim && dens(x + C(j * 1.05) * 0.5, fy + 0.5, z + S(j * 1.05) * 0.5) > 0))) continue; // rim: a neighbour with no ceiling (the well; the grid's top reads as rock above y 5.1, so >= 4.2 counts as open); else: next to a wall
+    let e = y - 0.3;
+    while (e > fy - 0.1 && dens(x, e, z) <= 0) e -= 0.2;
+    const L = M.min(U(1.3, 3.4), y - e - 0.3);
+    if (L >= 0.7) { sites.push([x, z]); out[3].push([x, y + 0.1, z, r(), U(0.8, 1.3), L, 3 + r() * 0.999, 0, ...quat(U(0, 6.3))]); }
+  }
+  // glowing fungi: a few dead ends only, in the dark, in tight clusters on the floor and at wall bases (never near a door or on the patch)
+  const fg = [], gr = (x, y, z) => norm([dens(x - 0.1, y, z) - dens(x + 0.1, y, z), dens(x, y - 0.1, z) - dens(x, y + 0.1, z), dens(x, y, z - 0.1) - dens(x, y, z + 0.1)]);
+  const hit = (p, mx) => { // first rock straight down from air point p, bisected
+    if (dens(...p) > 0) return 0;
+    for (let t = 0.06; t < mx; t += 0.06) if (dens(p[0], p[1] - t, p[2]) > 0) { let lo = t - 0.06, hi = t; for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; dens(p[0], p[1] - m, p[2]) > 0 ? (hi = m) : (lo = m); } const q = [p[0], p[1] - hi, p[2]]; return [q, gr(...q)]; }
+    return 0;
+  };
+  if (dead && (w[4] || (o.growth.seed >>> 7) % 3 == 0) || end) for (let i = 0, k = 0, want = end ? 3 : 2 + (o.growth.seed >>> 7) % 3; i < 120 && k < want; i++) {
+    if (i % 30 == 29) yield;
+    const x = U(X0 + 0.5, X1 - 0.5), z = U(Z0 + 0.5, Z1 - 0.5), h = lw(x, z) < 0.1 && !inDoor(o, x, z, 2) && ground(x, z) === ground(x, z) && hit([x, fy + 1.4, z], 3);
+    if (!h || h[1][1] < 0.6 || fg.some((f) => M.hypot(f[0] - x, f[2] - z) < 2.4) || (!end && !near(x, z))) continue;
+    const [c0, n0] = h, N = U(6, 16) | 0, tt = norm(cross(n0, [0.3, 1, 0.2])), t2 = cross(n0, tt), sp = k & 1, hs = r(), cl = [];
+    for (let j = 0; j < N; j++) {
+      const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), q = hit(add(add(c0, scale(n0, 0.35)), add(scale(tt, C(a) * d), scale(t2, S(a) * d))), 0.7);
+      if (!q || q[1][1] < 0.6 || q[0][0] < X0 + 0.1 || q[0][0] > X1 - 0.1 || q[0][2] < Z0 + 0.1 || q[0][2] > Z1 - 0.1 || out[4].length + cl.length >= tg[4] || inDoor(o, q[0][0], q[0][2], 1)) continue;
+      const s = j ? U(0.8, 2) : U(1.7, 2.6), nn = norm([q[1][0], q[1][1] + 0.25, q[1][2]]), wq = 1 + nn[1], l = M.hypot(nn[2], nn[0], wq);
+      cl.push([...add(q[0], scale(q[1], -0.01)), hs, s, s * U(0.8, 1.3), 4 + M.min(M.max(sp * 0.6 + 0.12 + (r() - 0.5) * 0.2, 0), 1) * 0.999, 0, nn[2] / l, 0, -nn[0] / l, wq / l]);
+    }
+    if (cl.length < 3) continue;
+    cl.forEach((q) => out[4].push(q)); fg.push([...c0, ...n0, sp, FUNGI.glow * cl.length / 12]); k++;
+  }
+  const draws = [], inst = [];
+  out.forEach((a, k) => { draws.push([V[k]?.[0] ?? 0, V[k]?.[1] ?? 0, a.length, inst.length / 12]); a.forEach((q) => inst.push(...q)); });
+  return { inst: new F32(inst), draws, fg };
+}
+// Shared plant geometry for every room: [{ geo: F32, v: [[vertexCount, firstVertex] x 5] }].
+export const plantGeo = () => { const g = plantMeshes(rng(11), 0), geo = new F32(g.reduce((a, q) => a + q.length, 0)), v = []; let o = 0; g.forEach((q) => { geo.set(q, o); v.push([q.length / 8, o / 8]); o += q.length; }); return { geo, v }; };

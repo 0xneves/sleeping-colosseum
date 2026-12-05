@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { testHall } from '../src/layout.js';
 import { evalDensityCPU } from '../src/field.js';
-import { makeDecor, shapeGeo, gridDens } from '../src/decor.js';
+import { makeDecor, shapeGeo, gridDens, rubbleG, decorGeo, RCAP, inDoor } from '../src/decor.js';
+import { gen } from '../src/gen.js';
+import { roomsOf, roomSector } from '../src/rooms.js';
+import { createHash } from 'node:crypto';
 import { POSES } from '../src/poses.js';
 import { rng } from '../src/util.js';
 
@@ -66,5 +69,28 @@ export default async (t) => {
     const f = gridDens(G, dims, org, v);
     for (const [x, y, z] of [[0, 0.5, 0], [1, 1.1, -0.5], [-0.5, 0.3, 0.5]]) assert.ok(Math.abs(f(x, y, z) - dens(x, y, z)) < 0.2, `${x},${y},${z}`);
     assert.equal(f(50, 0, 0), 1);
+  });
+
+  // ---- per-room rubble
+  const G = decorGeo(), drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, sha = (a) => createHash('sha1').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
+  const room = (m, id, qf = 1) => { const c = roomsOf(m), sec = roomSector(m, id), dn = (x, y, z) => evalDensityCPU(sec.prims, sec.n, x, y, z), o = c.info[id]; return { o, dn, g: drain(rubbleG(o, dn, G, qf)) }; };
+  await t('decor.rooms: per-room rubble is deterministic, rebuilds identically, differs between rooms, stays under its cap, uses all shapes over a maze', () => {
+    const m = gen(42), a = room(m, 0), b = room(m, 0), c = room(m, 1);
+    assert.equal(sha(a.g.inst), sha(b.g.inst)); assert.notEqual(sha(a.g.inst), sha(c.g.inst));
+    const used = new Set();
+    for (let id = 0; id < 12; id++) { const { o, g } = room(m, id); assert.ok(g.inst.length / 12 <= RCAP * (o.sigil.ring ? 2 : 1)); g.draws.forEach((d, k) => d[2] && used.add(k)); assert.ok(g.inst.length / 12 >= 8, `room ${id} has furniture: ${g.inst.length / 12}`); }
+    assert.equal(used.size, 6);
+  });
+  await t('decor.rooms: every piece is finite, in its room box, resting on the floor (floorY slot = the surface), low, outside the door corridors', () => {
+    let n = 0;
+    for (const seed of [1, 42]) { const m = gen(seed); for (let id = 0; id < 14; id++) {
+      const { o, dn, g } = room(m, id), [X0, Z0, X1, Z1] = o.cell;
+      g.draws.forEach(([, , c, f], k) => { for (let i = f; i < f + c; i++, n++) {
+        const q = Array.from(g.inst.subarray(i * 12, i * 12 + 12)); q.forEach((v) => assert.ok(Number.isFinite(v)));
+        assert.ok(q[0] > X0 && q[0] < X1 && q[2] > Z0 && q[2] < Z1 && !inDoor(o, q[0], q[2], 0.5), `room ${id} piece at ${q[0]},${q[2]}`);
+        assert.ok(Math.abs(dn(q[0], q[7], q[2])) < 0.08, 'floorY slot is the surface'); assert.ok(q[4] <= 1.6 && q[5] <= 0.6 && q[6] <= 0.6 || k == 5 || q[4] < 0.6, 'low pieces');
+      } });
+    } }
+    assert.ok(n > 300, 'checked ' + n);
   });
 };

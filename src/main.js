@@ -1,13 +1,14 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL } from './gen.js';
-import { roomSector, roomInfo } from './rooms.js';
+import { roomSector, roomInfo, roomsOf } from './rooms.js';
 import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump } from './stream.js';
 import { fieldPipes, fieldG, projG } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { getPose, POSES, views } from './poses.js';
-import { gridDens } from './decor.js';
-import { bakeOpen } from './light.js';
+import { gridDens, rubbleG } from './decor.js';
+import { growG, growKinds } from './flora.js';
+import { bakeOpen, bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick } from './ui.js';
@@ -26,7 +27,7 @@ async function main() {
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9, maze.H * CELL + 2]]; // respawn box = the maze extent
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
-  const rooms = new Map(), have = new Set(), SS = mk();
+  const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0;
   const refresh = () => { const { quads, boxes } = plugsOf(maze, (id) => roomInfo(maze, id), rooms.keys(), rooms); draw.plugs(quads); sdfPlugs(boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs + moon shadow window for the drawable set
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
@@ -42,9 +43,11 @@ async function main() {
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = bakeOpen(dens, origin, dims.map((d) => d * vox), OPEN_STEP); yield; mark('open');
+    const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = yield* rubbleG(info, dens, DG, q.flora); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
+    for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
     if (!SS.live.includes(id)) { vb.destroy(); dt.destroy(); have.delete(id); return; } // evicted while it was building
-    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, info: roomInfo(maze, id), main: maze.path.includes(id) }); rooms.set(id, { grid }); have.add(id); refresh(); mark('commit');
+    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); rooms.set(id, { grid }); have.add(id); refresh(); mark('commit');
     if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });
   }
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
