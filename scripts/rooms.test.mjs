@@ -1,0 +1,304 @@
+// Room modules (src/rooms.js): caps, determinism, variety, doors, seams, moonlight by construction (ray through the assembled density),
+// capsule walkability spawn -> END (density BFS + the real sdf/player pipeline), negative controls. SWEEP=1000 runs the long version.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gen } from '../src/gen.js';
+import { roomsOf, roomRecs, roomInfo, roomSector, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
+import { evalDensityCPU, evalGridCPU } from '../src/field.js';
+import { sectorPrims } from '../src/layout.js';
+import { MOON, BOUNDS } from '../src/light.js';
+import { S1_ORIGIN, VOX as QVOX } from '../src/quality.js';
+import { collide } from '../src/sdf.js';
+import * as pl from '../src/player.js';
+
+const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
+const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
+const GOLD = [[1, 4248934373], [12345, 1897858681], [0xdeadbeef, 485057850]];
+const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
+const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
+const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.fy, f.lit[2] + b * (z1 - z0) * 0.25]); };
+const tm = {}, T = (k, f) => { const t0 = performance.now(), r = f(); tm[k] = (tm[k] || 0) + performance.now() - t0; return r; };
+
+// density at a world point through the sector list of the room owning the cell (own + neighbours); the global list outside any sector box
+export const mkDens = (m, extra) => {
+  const c = roomsOf(m);
+  return (x, y, z) => {
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL), id = cx >= 0 && cz >= 0 && cx < m.W && cz < m.H ? m.cell[cz * m.W + cx] : -1;
+    if (extra && extra(x, y, z)) return 1;
+    if (id >= 0) {
+      const s = roomSector(m, id), [lo, hi] = [s.origin, s.origin.map((v, a) => v + s.dims[a] * s.vox)];
+      if (x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1] && z >= lo[2] && z <= hi[2]) return evalDensityCPU(s.prims, s.n, x, y, z);
+    }
+    return evalDensityCPU(c.recs, c.n, x, y, z);
+  };
+};
+// a floor point a capsule (R .3, spheres at .3 .9 1.5) can stand on: rock under, clearance at all three spheres
+const stand = (d, x, y, z) => d(x, y - 0.1, z) > 0 && [0.3, 0.9, 1.5].every((h) => d(x, y + h, z) <= -0.25);
+// ray toward the moon from a floor point: free of rock until it is above the rock top, then free to y TOP + 6
+const U = (() => { const l = Math.hypot(...MOON); return MOON.map((v) => v / l); })();
+const litRay = (d, p) => { for (let t = 0; ; t += (t < 9 ? 0.1 : 0.5)) { const q = [p[0] + U[0] * t, p[1] + 0.05 + U[1] * t, p[2] + U[2] * t]; if (q[1] > TOP + 6) return true; if (d(...q) >= 0) return false; } };
+
+const run = async (t) => {
+  const stats = {};
+  await t(`rooms: ${N_CHEAP} seeds: own records <= 60, every sector list <= 255 (own included), box on the shared lattice, filter equals layout.sectorPrims`, () => {
+    let mxo = 0, mxs = 0, mno = 1e9, sum = 0, nr = 0, rooms = 0, mnr = 1e9;
+    T('caps', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), c = roomsOf(m);
+        rooms += m.rooms.length; mnr = Math.min(mnr, m.rooms.length);
+        for (const o of m.rooms) {
+          const n = roomRecs(m, o.id).length / 12, s = roomSector(m, o.id);
+          assert.ok(n <= 60, `seed ${i} room ${o.id}: ${n} own records`);
+          assert.ok(s.n <= 255 && s.n >= s.own && s.own == n, `seed ${i} room ${o.id}: sector ${s.n} own ${s.own}/${n}`);
+          mxo = Math.max(mxo, n); mno = Math.min(mno, n); sum += n; nr++; mxs = Math.max(mxs, s.n);
+          s.origin.forEach((v, a) => { const k = (v - ORG[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); });
+          assert.equal(s.dims[1], NY);
+          if (i < 40) { const f = sectorPrims({ prims: c.recs, count: c.n }, { box: [s.origin.map((v) => v - 1), s.origin.map((v, a) => v + s.dims[a] * s.vox + 1)] }); assert.equal(f.prims.length, s.prims.length); assert.ok(f.prims.every((v, q) => Object.is(v, s.prims[q]))); }
+        }
+      }
+    });
+    Object.assign(stats, { mxo, mxs, mno, avg: sum / nr, rooms: rooms / N_CHEAP, mnr });
+  });
+  await t('rooms: deterministic (two builds of a seed, hash per room), 3 golden hashes, no two rooms of a maze share a record hash, adjacent rooms differ visibly', () => {
+    T('cheap', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), m2 = gen(seedOf(i)), a = roomsOf(m), b = roomsOf(m2);
+        assert.equal(mhash(m), mhash(m2), 'seed ' + i);
+        assert.ok(a.recs.every((v, q) => Object.is(v, b.recs[q])));
+        assert.equal(new Set(a.info.map((f) => f.hash)).size, m.rooms.length, 'hash clash seed ' + i);
+        for (const o of m.rooms) for (const d of o.doors) {
+          const p = a.info[o.id], q = a.info[d.to];
+          assert.ok(p.ce != q.ce || (p.lk != q.lk && (p.ch != q.ch || p.hw != q.hw || p.hd != q.hd)), `seed ${i}: rooms ${o.id},${d.to} look alike`);
+        }
+      }
+    });
+    for (const [s, h] of GOLD) assert.equal(mhash(gen(s)), h, 'golden ' + s);
+  });
+  await t('rooms: no copies (rooms of one archetype differ in their records, door halves agree: width, height, floor within the .4 m step, same edge point)', () => {
+    T('cheap', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), c = roomsOf(m), by = {};
+        for (const o of m.rooms) {
+          const f = c.info[o.id], k = o.arch + (o.doors.map((d) => d.type).join('')); (by[k] = by[k] || []).push(f.hash);
+          for (const d of o.doors) {
+            const g = c.info[d.to], q = f.doors.find((x) => x.to == d.to), r = g.doors.find((x) => x.to == o.id);
+            assert.ok(q && r && q.w == r.w && q.h == r.h && q.p[0] == r.p[0] && q.p[2] == r.p[2] && Math.abs(q.p[1] - r.p[1]) <= 0.4, `seed ${i} door ${o.id}-${d.to}`);
+            assert.ok(q.w == (d.type == 1 ? 2.4 : 4) && q.h == (d.type == 1 ? 3 : 3.25));
+          }
+          // the light-well records stay out of the neighbours' air: below y 3.8 no box leaves the cell by more than .75 m
+          const own = roomRecs(m, o.id), [X, Z, E, S] = f.cell;
+          for (let q = own.length / 12 - f.nl; q < own.length / 12; q++) {
+            const r = own.subarray(q * 12, q * 12 + 12);
+            if (r[0] == 0 && r[1] == 1 && r[5] - r[9] < 3.8 - 1e-6) assert.ok(r[4] + r[8] <= E + 0.75 && r[6] + r[10] <= S + 0.75 && r[4] - r[8] >= X - 1 && r[6] - r[10] >= Z - 1, `seed ${i} room ${o.id} light well leaves its rock`);
+          }
+        }
+        for (const k in by) assert.equal(new Set(by[k]).size, by[k].length);
+      }
+    });
+  });
+  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes and lattice origin match light.js / quality.js, main.js does not import rooms.js', () => {
+    const src = readFileSync(new URL('../src/rooms.js', import.meta.url), 'utf8');
+    assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js']);
+    for (const w of ['Math.random', 'document', 'window', 'navigator', 'GPU']) assert.ok(!src.replace(/^\/\/.*$/gm, '').includes(w), w);
+    assert.ok(Math.abs(MOON[0] / MOON[1] - MX) < 2e-3 && Math.abs(MOON[2] / MOON[1] - MZ) < 2e-3, `${MOON[0] / MOON[1]} ${MOON[2] / MOON[1]}`);
+    assert.deepEqual(ORG, S1_ORIGIN); assert.equal(VOX, QVOX);
+    assert.ok(!/rooms\.js/.test(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')));
+  });
+  await t(`rooms: descriptors (spawn pose stands facing its door, open lies on the moon ray above lit, unique sigil seeds, END ring of 8 on the floor, variety of ceilings and light shapes), ${N_CHEAP} seeds`, () => {
+    const ce = {}, lk = {}, fl = {};
+    T('cheap', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), c = roomsOf(m), sp = c.info[m.spawn].spawn, f0 = c.info[m.spawn], dr = f0.doors[0];
+        assert.ok(Math.abs((dr.p[0] - sp.pos[0]) * Math.sin(sp.yaw) - (dr.p[2] - sp.pos[2]) * Math.cos(sp.yaw)) < 1e-3 && (dr.p[0] - sp.pos[0]) * Math.cos(sp.yaw) + (dr.p[2] - sp.pos[2]) * Math.sin(sp.yaw) > 3, 'spawn faces its door');
+        assert.equal(new Set(c.info.map((f) => f.sigil.seed)).size, m.rooms.length);
+        const ring = c.info[m.end].sigil.ring;
+        assert.equal(ring.length, 8); assert.equal(new Set(ring.map((r) => r[3])).size, 8);
+        for (const f of c.info) {
+          ce[f.ce] = (ce[f.ce] || 0) + 1; lk[f.lk] = (lk[f.lk] || 0) + 1; fl[f.fy] = (fl[f.fy] || 0) + 1;
+          const dy = f.open[1] - f.lit[1], e = [f.open[0] - f.lit[0], f.open[2] - f.lit[2]];
+          assert.ok(Math.abs(e[0] / dy - MX) < 1e-9 && Math.abs(e[1] / dy - MZ) < 1e-9);
+          assert.ok(f.growth.kind >= 0 && f.growth.kind < 5 && f.growth.anchors.length == 3);
+        }
+      }
+    });
+    for (const k of [0, 1, 2, 3, 4]) assert.ok(ce[k] > 0, 'ceiling type ' + k);
+    for (const k of [0, 1, 2]) assert.ok(lk[k] > 0, 'light shape ' + k);
+    stats.var = `ceilings ${JSON.stringify(ce)}, light shapes ${JSON.stringify(lk)}, floor offsets ${JSON.stringify(fl)}`;
+  });
+  // seams
+  await t(`rooms: seams, ${N_SEAM} random adjacent room pairs: density at 1000 shared lattice samples is bit-identical through each room's own sector list`, () => {
+    const rnd = (() => { let s = 12345; return () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296; })();
+    let pairs = 0, pts = 0;
+    T('seam', () => {
+      for (let n = 0; n < N_SEAM; n++) {
+        const m = mz((rnd() * 200) | 0), o = m.rooms[(rnd() * m.rooms.length) | 0], d = o.doors[(rnd() * o.doors.length) | 0], A = roomSector(m, o.id), B = roomSector(m, d.to);
+        const lo = [0, 1, 2].map((a) => Math.max(A.origin[a], B.origin[a])), hi = [0, 1, 2].map((a) => Math.min(A.origin[a] + (A.dims[a] - 1) * VOX, B.origin[a] + (B.dims[a] - 1) * VOX));
+        assert.ok(hi.every((v, a) => v > lo[a]));
+        let diff = 0;
+        for (let q = 0; q < 1000; q++) {
+          const g = [0, 1, 2].map((a) => Math.round((lo[a] - ORG[a]) / VOX) + ((rnd() * ((hi[a] - lo[a]) / VOX + 1)) | 0)),
+            pa = g.map((v, a) => A.origin[a] + (v - Math.round((A.origin[a] - ORG[a]) / VOX)) * VOX), pb = g.map((v, a) => B.origin[a] + (v - Math.round((B.origin[a] - ORG[a]) / VOX)) * VOX);
+          const x = evalDensityCPU(A.prims, A.n, ...pa), y = evalDensityCPU(B.prims, B.n, ...pb);
+          diff = Math.max(diff, Math.abs(x - y)); assert.ok(Object.is(x, y), `pair ${o.id}-${d.to} sample ${pa}: ${x} vs ${y}`);
+        }
+        assert.equal(diff, 0); pairs++; pts += 1000;
+      }
+    });
+    stats.seam = `${pairs} pairs, ${pts} samples, max abs diff 0`;
+  });
+  // moonlight
+  let ray = null;
+  await t(`rooms: MOON RAY, ${N_RAY} seeds, every room: 5 points of the lit patch stand on walkable floor and the ray to the real moon reaches the sky through the assembled density (+ negative control)`, () => {
+    let rooms = 0, an = [], fails = 0;
+    T('ray', () => {
+      for (let i = 0; i < N_RAY; i++) {
+        const m = mz(i), d = mkDens(m);
+        for (const o of m.rooms) {
+          const f = roomInfo(m, o.id);
+          rooms++; an.push(areaOf(f));
+          assert.ok(areaOf(f) >= 1.5, `seed ${i} room ${o.id}: patch ${areaOf(f)} m2`);
+          for (const p of ptsOf(f)) { assert.ok(stand(d, ...p), `seed ${i} room ${o.id} (${o.arch}) stand ${p}`); assert.ok(litRay(d, p), `seed ${i} room ${o.id} (${o.arch} lk ${f.lk}) ray from ${p}`); }
+        }
+      }
+    });
+    // negative control: drop the room's light-well records from the global list: every non-court room goes dark
+    const m = mz(3), c = roomsOf(m);
+    for (const o of m.rooms) {
+      const f = c.info[o.id], own = c.own[o.id], key = new Set();
+      for (let q = own.length / 12 - f.nl; q < own.length / 12; q++) key.add(own.subarray(q * 12, q * 12 + 12).join());
+      const keep = [];
+      for (let q = 0; q < c.n; q++) if (!key.has(c.recs.subarray(q * 12, q * 12 + 12).join())) keep.push(...c.recs.subarray(q * 12, q * 12 + 12));
+      const P = new Float32Array(keep), dd = (x, y, z) => evalDensityCPU(P, P.length / 12, x, y, z), dark = !ptsOf(f).every((p) => litRay(dd, p));
+      if (!o.end) { assert.ok(dark, 'room ' + o.id + ' stays lit without its opening'); fails++; } else assert.ok(!dark, 'the open court is lit without any carve');
+    }
+    assert.ok(fails >= 20);
+    ray = { rooms, area: an };
+    stats.ray = `${rooms} rooms, claimed lit area min/avg ${Math.min(...an).toFixed(2)}/${(an.reduce((a, b) => a + b) / an.length).toFixed(2)} m2, negative control darkened ${fails} rooms`;
+  });
+  await t('rooms: the lit area really is >= 1.5 m2 (floor lattice .25 m inside the patch, every cell ray-tested), 3 seeds', () => {
+    let mn = 1e9, sum = 0, n = 0;
+    T('area', () => {
+      for (let i = 0; i < 3; i++) {
+        const m = mz(i), d = mkDens(m);
+        for (const o of m.rooms) {
+          const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox;
+          let cnt = 0;
+          for (let x = x0 + 0.125; x < x1; x += 0.25) for (let z = z0 + 0.125; z < z1; z += 0.25) if (stand(d, x, f.fy, z) && litRay(d, [x, f.fy, z])) cnt++;
+          const a = cnt * 0.0625; mn = Math.min(mn, a); sum += a; n++;
+          assert.ok(a >= 1.5, `seed ${i} room ${o.id} (${o.arch} lk ${f.lk}): lit ${a} m2 of ${areaOf(f)}`);
+        }
+      }
+    });
+    stats.area = `real lit area min/avg ${mn.toFixed(2)}/${(sum / n).toFixed(2)} m2 over ${n} rooms`;
+  });
+  // walkability
+  const ST = 0.4; // BFS lattice step (<= .5 m; not a divisor of the .25 m face grid, so nodes rarely sit exactly on a carve face)
+  const bfs = (m, d) => {
+    const c = roomsOf(m), sp = c.info[m.spawn].spawn.pos, N = new Map(), key = (i, j) => i * 4096 + j, q = [];
+    const go = (i, j, y) => {
+      const x = sp[0] + i * ST, z = sp[2] + j * ST;
+      for (const dy of [0, 0.05, -0.05, 0.1, -0.1, 0.15, -0.15, 0.2, -0.2, 0.25, -0.25, 0.3, -0.3, 0.35, -0.35, 0.4, -0.4]) { const yy = Math.round((y + dy) * 20) / 20; if (stand(d, x, yy, z)) return yy; }
+      return null;
+    };
+    N.set(key(0, 0), sp[1]); q.push([0, 0]);
+    while (q.length) {
+      const [i, j] = q.pop(), y = N.get(key(i, j));
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const k = key(i + a, j + b);
+        if (!N.has(k)) { const yy = go(i + a, j + b, y); N.set(k, yy); if (yy !== null) q.push([i + a, j + b]); }
+        if (N.get(k) === null) { // the foot sphere cannot stand on the step itself (a riser <= .4 m): hop it when head room is free there and the far side stands
+          const k2 = key(i + 2 * a, j + 2 * b), x = sp[0] + (i + a) * ST, z = sp[2] + (j + b) * ST;
+          if (!N.has(k2) && [0.9, 1.5].every((h) => d(x, y + h, z) <= -0.25)) { const yy = go(i + 2 * a, j + 2 * b, y); N.set(k2, yy); if (yy !== null) q.push([i + 2 * a, j + 2 * b]); }
+        }
+      }
+    }
+    return { N, sp, key };
+  };
+  const reached = (B, x, z, tol = 0.6) => { const i = Math.round((x - B.sp[0]) / ST), j = Math.round((z - B.sp[2]) / ST), r = Math.ceil(tol / ST); for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if (B.N.get(B.key(i + a, j + b)) != null && Math.hypot(B.sp[0] + (i + a) * ST - x, B.sp[2] + (j + b) * ST - z) <= tol) return true; return false; };
+  await t(`rooms: WALK, ${N_WALK} seeds: density BFS at .5 m with the walker's clearance (3 spheres R .3, step <= .4) from the spawn pose reaches every room, every door and the END sigil ring (+ sealed-door negative control)`, () => {
+    let nodes = 0, nr = 0;
+    T('walk', () => {
+      for (let i = 0; i < N_WALK; i++) {
+        const m = mz(i), d = mkDens(m), c = roomsOf(m), B = bfs(m, d);
+        nodes += [...B.N.values()].filter((v) => v !== null).length;
+        for (const o of m.rooms) { const f = c.info[o.id]; assert.ok(reached(B, (f.cell[0] + f.cell[2]) / 2, (f.cell[1] + f.cell[3]) / 2, 3), 'room ' + o.id); nr++; }
+        for (const o of m.rooms) for (const dr of c.info[o.id].doors) assert.ok(reached(B, dr.p[0], dr.p[2]), `seed ${i} door ${o.id}-${dr.to} not walked`);
+        for (const r of c.info[m.end].sigil.ring) assert.ok(reached(B, r[0], r[2]), `seed ${i} END ring ${r}`);
+        if (i < 4) { // seal the END door (a rock slab in the doorway): the END and its ring become unreachable
+          const dr = c.info[m.end].doors[0], hw = dr.side & 1 ? [0.6, 2.6] : [2.6, 0.6], sealed = (x, y, z) => Math.abs(x - dr.p[0]) < hw[0] && Math.abs(z - dr.p[2]) < hw[1] && y > dr.p[1] - 0.5 && y < 4;
+          const S = bfs(m, mkDens(m, sealed));
+          assert.ok(!c.info[m.end].sigil.ring.some((r) => reached(S, r[0], r[2])), 'sealed END still reachable');
+          assert.ok(reached(S, c.info[m.spawn].spawn.pos[0], c.info[m.spawn].spawn.pos[2]));
+        }
+      }
+    });
+    stats.walk = `${N_WALK} seeds, ${nr} rooms, ${nodes} walkable nodes`;
+  });
+  await t(`rooms: walls >= 1 m of rock around every room (closed sides, 3 lateral lines at floor + .5 m: rock from the first air to the cell edge; floor + 1.2 m reported), ${N_WALK} seeds`, () => {
+    let mnw = 1e9, mnu = 1e9;
+    T('wall', () => {
+      for (let i = 0; i < N_WALK; i++) {
+        const m = mz(i), d = mkDens(m);
+        for (const o of m.rooms) {
+          const f = roomInfo(m, o.id), [X, Z, E, S] = f.cell, cx = (X + E) / 2, cz = (Z + S) / 2;
+          if (o.end) continue;
+          for (let s = 0; s < 4; s++) {
+            if (f.doors.some((q) => q.side == s)) continue;
+            const dx = [0, 1, 0, -1][s], dz = [-1, 0, 1, 0][s];
+            for (const lat of [-1, 0, 1]) for (const hy of [0.5, 1.2]) {
+              const at = (t) => [cx + dx * t - dz * lat, f.fy + hy, cz + dz * t + dx * lat];
+              let t = 4; // the rock from the cell edge inward to the first air
+              while (d(...at(t)) >= 0 && t > 0) t -= 0.05;
+              if (hy == 0.5) { mnw = Math.min(mnw, 4 - t); assert.ok(4 - t >= 0.95, `seed ${i} room ${o.id} (${o.arch}) side ${s} lat ${lat}: rock ${(4 - t).toFixed(2)} m`); } else mnu = Math.min(mnu, 4 - t);
+            }
+          }
+        }
+      }
+    });
+    stats.wall = `thinnest wall (first air to the cell edge) ${mnw.toFixed(2)} m at floor + .5, ${mnu.toFixed(2)} m at floor + 1.2 where a light well may thin it (+ the neighbour's own wall beyond the edge)`;
+  });
+  await t('rooms: REAL pipeline, 4 seeds: sector grids (CPU twin) -> sdf.collide -> player.step walks from the spawn through 3 rooms across 2 doorways without snagging or falling', () => {
+    const big = [[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]];
+    const sv = BOUNDS.map((b) => [...b]); BOUNDS[0] = big[0]; BOUNDS[1] = big[1]; // the v1 respawn box does not cover the 80 x 80 m maze
+    let done = 0;
+    try {
+      T('real', () => {
+        for (let i = 0; i < 4; i++) {
+          const m = mz(i), c = roomsOf(m), d = mkDens(m), B = bfs(m, d), path = m.path.slice(0, 3);
+          path.forEach((id, k) => { const s = roomSector(m, id); collide(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox), { draws: [] }, k > 0); });
+          // waypoints: spawn -> door -> room centre -> door -> room centre of the 3rd room, each on the density path
+          const f0 = c.info[path[0]], f1 = c.info[path[1]], f2 = c.info[path[2]], dd = (a, b) => f(a).doors.find((x) => x.to == b), f = (id) => c.info[id];
+          const way = [dd(path[0], path[1]).p, f1.spawn ? f1.spawn.pos : [(f1.cell[0] + f1.cell[2]) / 2, f1.fy, (f1.cell[1] + f1.cell[3]) / 2], dd(path[1], path[2]).p, [(f2.cell[0] + f2.cell[2]) / 2, f2.fy, (f2.cell[1] + f2.cell[3]) / 2]];
+          const sp = f0.spawn;
+          pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [sp.pos[0], sp.pos[1] + 0.02, sp.pos[2]]; pl.P[11] = pl.P[1] + 1.7;
+          for (let it = 0; it < 30; it++) pl.step(0, 0, sp.yaw, 0, 0, 1 / 60); // settle
+          assert.ok(Math.abs(pl.P[1] - sp.pos[1]) < 0.15 && pl.P[6] == 1, 'settled on the floor');
+          const fyAt = (x, z) => { const cx = Math.floor(x / 8), cz = Math.floor(z / 8); return c.info[m.cell[cz * m.W + cx]].fy; };
+          for (const w of way) {
+            let steps = 0, best = 1e9, stall = 0;
+            for (; steps < 60 * 25; steps++) {
+              const dx = w[0] - pl.P[0], dz = w[2] - pl.P[2], dist = Math.hypot(dx, dz);
+              if (dist < 0.45) break;
+              pl.step(1, 0, Math.atan2(dz, dx), 0, 0, 1 / 60);
+              assert.ok(pl.P[1] > -0.5 && pl.P[1] < 1.2 && Math.abs(pl.P[1] - fyAt(pl.P[0], pl.P[2])) < 0.6, `seed ${i}: fell/climbed to y ${pl.P[1]} at ${pl.P[0]},${pl.P[2]}`);
+              if (dist < best - 0.01) { best = dist; stall = 0; } else if (++stall > 180) assert.fail(`seed ${i}: snagged ${dist.toFixed(2)} m from the waypoint ${w}`);
+            }
+            assert.ok(steps < 60 * 25, `seed ${i}: did not reach ${w}`);
+          }
+          done++;
+        }
+      });
+    } finally { BOUNDS[0] = sv[0]; BOUNDS[1] = sv[1]; }
+    stats.real = `${done} seeds through 3 rooms / 2 doorways`;
+  });
+  console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
+  console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}`);
+  console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
+  console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
+};
+export default run;
+if (process.argv[1] && process.argv[1].endsWith('rooms.test.mjs')) {
+  let p = 0, f = 0;
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 90)); } catch (x) { f++; console.log('FAIL', n.slice(0, 90), x.message.slice(0, 500)); } });
+  console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
+}

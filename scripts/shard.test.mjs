@@ -3,6 +3,8 @@ import { world, sectorPrims } from '../src/layout.js';
 import { evalGridCPU, projectCPU } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { SECTORS } from '../src/quality.js';
+import { gen } from '../src/gen.js';
+import { roomSector } from '../src/rooms.js';
 
 // No sliver may reach across a sector: every triangle edge <= 3 voxels, every vertex inside the sector box + 0.5 voxel.
 // Checks one mesh whose vertices are at f (16 B stride); returns the violations.
@@ -53,6 +55,25 @@ export default async (t) => {
     }
     assert.ok(tested >= 20, 'faces with surface: ' + tested);
     console.log(`     ${tested} face windows, ${tris} triangles audited`);
+  });
+  await t('shard: room mini-sectors (4 seeds x spawn / middle / END rooms, whole sector meshed, every vertex within 3 voxels of a side face projected as the page does): no triangle edge > 3 voxels, no vertex outside the box + 0.5 voxel', () => {
+    let rooms = 0, tris = 0, verts = 0;
+    for (const seed of [1, 12345, 777, 4242]) {
+      const m = gen(seed);
+      for (const id of [m.spawn, m.path[m.path.length >> 1], m.end]) {
+        const s = roomSector(m, id), P = { prims: s.prims, count: s.n }, { vox, dims, origin } = s, box = [origin, origin.map((o, a) => o + dims[a] * vox)];
+        const D = evalGridCPU(P.prims, P.count, dims, origin, vox), mesh = surfaceNets(D, dims, origin, vox), f = new Float32Array(mesh.vbuf), vx = new Int8Array(mesh.vbuf)[15] / 100;
+        assert.ok(mesh.vcount > 500 && Math.abs(vx - vox) < 1e-9, 'vertex byte 15 carries the voxel size');
+        const near = (v) => [0, 2].some((a) => f[v * 4 + a] < origin[a] + 3 * vox || f[v * 4 + a] > box[1][a] - 3 * vox), pick = new Set(), keep = [];
+        for (let t = 0; t < mesh.idx.length; t += 3) if ([0, 1, 2].some((e) => near(mesh.idx[t + e]))) { keep.push(mesh.idx[t], mesh.idx[t + 1], mesh.idx[t + 2]); for (let e = 0; e < 3; e++) pick.add(mesh.idx[t + e]); }
+        assert.ok(pick.size > 50, 'a sector face must carry surface');
+        for (const v of pick) { const r = projectCPU(P.prims, P.count, [f[v * 4], f[v * 4 + 1], f[v * 4 + 2]], true, vx); f[v * 4] = r.p[0]; f[v * 4 + 1] = r.p[1]; f[v * 4 + 2] = r.p[2]; }
+        const r = audit(f, Uint32Array.from(keep), mesh.vcount, vox, box), all = audit(f, mesh.idx, mesh.vcount, vox, box);
+        assert.deepEqual([r.long, r.out, r.bad, all.out], [0, 0, 0, 0], `seed ${seed} room ${id}: ${JSON.stringify(r)}`);
+        rooms++; tris += keep.length / 3; verts += pick.size;
+      }
+    }
+    console.log(`     ${rooms} room sectors, ${tris} triangles / ${verts} projected vertices audited`);
   });
   await t('shard: negative control, the audit flags a 5-voxel spike, a vertex outside the box, a bad index and a NaN vertex (synthetic; the pre-fix path itself stays under 3 voxels on v1)', () => {
     const s = SECTORS[1], P = sectorPrims(W, s), dims = [24, 24, 24], origin = [-60, -2, 2], vox = s.vox;
