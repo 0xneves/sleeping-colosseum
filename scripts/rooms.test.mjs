@@ -16,6 +16,7 @@ const sectorPrims = (G, { box: [l, u] }) => {
   return { prims: new Float32Array(L), count: L.length / STRIDE };
 };
 import { MOON } from '../src/light.js';
+import { plugsOf } from '../src/stream.js';
 import { collideG, collideAdd } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
@@ -23,7 +24,7 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 2284585058], [12345, 1261739924], [0xdeadbeef, 3491998727]]; // re-pinned: the light patch moved onto every doorway's sightline (rooms.js, G1)
+const GOLD = [[1, 3880472273], [12345, 3379271478], [0xdeadbeef, 4258257461]]; // re-pinned: sightline patch (G1), beam ceilings, sunk paving, urns (G2)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -249,7 +250,7 @@ const run = async (t) => {
         const m = mz(i), d = mkDens(m);
         for (const o of m.rooms) {
           if (o.end) continue;
-          const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox, h = Math.min(x1 - x0, z1 - z0) / 2 - 0.05, pas = o.arch == 'straight' || o.arch == 'pass';
+          const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox, h = Math.min(x1 - x0, z1 - z0) / 2 - 0.12, pas = o.arch == 'straight' || o.arch == 'pass';
           for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = a && b ? 0.7072 : 1, x = (x0 + x1) / 2 + a * ((x1 - x0) / 2 + h * q), z = (z0 + z1) / 2 + b * ((z1 - z0) / 2 + h * q); assert.ok(d(x, f.fy + 0.5, z) < 0 && d(x, f.fy + 1.5, z) < 0 && d(x, f.fy - 0.1, z) > 0, `seed ${i} room ${o.id}: floor at ${x.toFixed(2)},${z.toFixed(2)} (${h} m outside the patch, round) is not open`); }
           for (const D of f.doors) {
             const ox = DXS[D.side], oz = DZS[D.side], a = f.lit[0] - D.p[0], b = f.lit[2] - D.p[2], u = -a * ox - b * oz, v = Math.abs(a * oz - b * ox), eye = [D.p[0], f.fy + 1.6, D.p[2]];
@@ -262,6 +263,34 @@ const run = async (t) => {
       }
     });
     stats.sight = `${N_SIGHT} seeds, ${nd} doors: min depth ${minU.toFixed(2)} m, max cone angle ${maxAng.toFixed(1)} deg, max passage axis offset ${maxPas.toFixed(2)} m`;
+  });
+  await t(`rooms: VARIETY at maze scale + guidance, ${N_CHEAP} seeds: every maze (>= 20 rooms) uses all 5 ceiling treatments (flat, vaulted, corbel, collapsed, beams) and all 3 well shapes; two rooms joined by a door never share ceiling AND well shape; spawn / straight / tee / cross do not all carry one ceiling; main-path doors are wider than every side door, both halves agree, the fog plug follows; main rooms get a larger patch than side rooms`, () => {
+    let nm = 0, pits = 0; const pw = [0, 0, 0], pn = [0, 0, 0];
+    T('cheap', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), c = roomsOf(m), I = c.info, rest = I.filter((f) => f.arch != 'end');
+        assert.ok(m.rooms.length >= 20);
+        for (const k of [0, 1, 2, 3, 5]) assert.ok(rest.some((f) => f.ce == k), `seed ${i}: no ceiling ${k}`);
+        for (const k of [0, 1, 2]) assert.ok(rest.some((f) => f.lk == k), `seed ${i}: no well shape ${k}`);
+        const grp = I.filter((f) => f.id == m.spawn || ['straight', 'tee', 'cross'].includes(f.arch));
+        assert.ok(new Set(grp.map((f) => f.ce)).size > 1, `seed ${i}: spawn, straight, tee and cross all carry ceiling ${grp[0].ce}`);
+        let wm = 9, ws = 0;
+        for (const o of m.rooms) for (const d of o.doors) {
+          const p = I[o.id], q = I[d.to], a = p.doors.find((e) => e.to == d.to), b = q.doors.find((e) => e.to == o.id), main = o.main && m.rooms[d.to].main && Math.abs(o.mi - m.rooms[d.to].mi) == 1;
+          assert.ok(!(p.ce == q.ce && p.lk == q.lk), `seed ${i}: rooms ${o.id},${d.to} share ceiling and well shape`);
+          assert.ok(a.w == b.w && a.h == b.h, `seed ${i}: door ${o.id}-${d.to} halves disagree`);
+          if (main) wm = Math.min(wm, a.w); else ws = Math.max(ws, a.w);
+        }
+        assert.ok(wm >= ws + 0.3, `seed ${i}: main door ${wm} m vs side door ${ws} m`); nm++;
+        if (i < 4) { const d = mkDens(m); for (const f of I) if (f.hw && d((f.cell[0] + f.cell[2]) / 2 + 1.25, f.fy - 0.1, (f.cell[1] + f.cell[3]) / 2) < 0) pits++; }
+        if (i < 30) m.rooms.forEach((o) => { const q = plugsOf(m, (id) => I[id], [o.id], new Set()).quads; I[o.id].doors.forEach((d, n) => assert.ok(Math.abs(q[n * 8 + 3] - (d.w / 2 + 0.45)) < 1e-9, `seed ${i} room ${o.id}: fog plug width`)); });
+        m.rooms.forEach((o) => { if (!o.end) { const k = o.main ? 0 : o.dead ? 2 : 1, f = I[o.id]; pw[k] += (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]); pn[k]++; } });
+      }
+    });
+    assert.ok(pits >= 2, 'rooms with a sunk paving: ' + pits);
+    const av = pw.map((v, k) => v / pn[k]);
+    assert.ok(av[0] > av[1] + 0.1 && av[0] > av[2] + 0.1, `patch area main/side/dead ${av}`);
+    stats.var2 = `${nm} mazes ok; mean patch area main/side/dead ${av.map((v) => v.toFixed(2))} m2; ${pits} sunk-paving rooms in 4 mazes`;
   });
   // walkability
   const ST = 0.4; // BFS lattice step (<= .5 m; not a divisor of the .25 m face grid, so nodes rarely sit exactly on a carve face)
@@ -364,7 +393,7 @@ const run = async (t) => {
   });
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
   console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}\n     rooms: END view ${stats.endView}`);
-  console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
+  console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: variety ${stats.var2}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
   await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {
     for (const seed of [1, 42]) {

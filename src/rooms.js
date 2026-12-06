@@ -46,7 +46,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   hit = (a, b) => a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2],
   dp = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL],
   lookOf = (o, a) => // an east door shortens the well's room: the patch needs half its width of clear floor, so such a hall is >= 5 m wide
-   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 2][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
+   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
@@ -84,6 +84,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     for (const [l0, l1] of [[w, a + 0.5], [-a - 0.5, -w]]) { q = rp(ex, ez, s, -1, 0.3, l0, l1); bx(B, 0, q[0], q[1], fy - 0.3, 3.9, q[2], q[3], 0.03); } // jambs .6 m proud of the passage wall and buried .5 m in it (a .3 m slab flush with the wall was 1.2 voxels thick: the mesh tore into dark shard gaps)
     q = rp(ex, ez, s, -1, 0.3, -a - 0.5, a + 0.5); bx(B, 0, q[0], q[1], t, 3.9, q[2], q[3], 0.05);
   }
+  if (ce == 5) for (const t of [-2, 0, 2]) { const h = hub ? (d0.side & 1 ? hd : hw) : aw0, q = rp(cx, cz, d0.side, t - 0.2, t + 0.2, -h - 0.3, h + 0.3); bx(B, 0, q[0], q[1], ch - 0.4, ch + 0.25, q[2], q[3], 0.04); } // flat ceiling on three beams (adds, cut by the well)
   // moonlit patch: a rectangle on walkable floor whose light well (a staircase of carves along the moon ray) stays inside the cell
   // (+ .75 m of rock) below y 3.8; above that it may cross into a neighbour's rock, which is solid there (ceilings <= 3.5, lintels <= 3.7)
   const Y = o.end ? [fy + 0.25, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
@@ -94,7 +95,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     sees = (px, pz) => o.doors.every((d, i) => { const [ex, ez] = dps[i], a = px - ex, b = pz - ez, u = -a * DX[d.side] - b * DZ[d.side]; return u >= 2 && Math.abs(a * DZ[d.side] - b * DX[d.side]) <= (pas ? 1.0001 : 0.577 * u) && !(o.arch == 'cross' && sd(cx, cz, ex, ez, px, pz) < 0.95); });
   let fb = [];
   if (!o.end) for (const [wx, wz0] of PD[k.lk && 1]) {
-    const wz = wz0 + (o.main ? 0.5 : 0), m = mx(0.25, wx / 2), cand = []; // main-path rooms get a longer patch (more light); the floor around it keeps half its width clear of any wall
+    const wz = wz0 + (o.main ? 0.5 : o.dead && wx * (wz0 - 0.25) >= 1.5 ? -0.25 : 0), m = mx(0.25, wx / 2), cand = []; // main-path rooms get a longer patch (more light), dead ends a shorter one (>= 1.5 m2); the floor around it keeps half its width clear of any wall
     for (let x0 = X; x0 < E; x0 += 0.25) for (let z0 = Z; z0 < S; z0 += 0.25) {
       const x1 = x0 + wx, z1 = z0 + wz;
       if (!(free(x0, z0, m) && free(x1, z0, m) && free(x0, z1, m) && free(x1, z1, m))) continue;
@@ -123,10 +124,12 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     if (k.lk == 1) el(C, 1, [mx_, 4.6, mz_], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]);
     if (k.lk == 2) C.push(rec(1, 1, 0.05, 1, [lcx + MX * (4.475 - fy), 4.7, lcz + MZ * (4.475 - fy)], 0, [1.1, 0, 0.5], 0));
     // walls: niches in closed sides, pilasters in the corners, a column, rubble, a collapse
-    const w0 = hub ? 0 : AW[d0.type], cl = hub ? 1.25 : 3;
+    const w0 = hub ? 0 : AW[d0.type], cl = hub ? 1.25 : 3, V = mb(o.seed ^ 0x2f1b3c5d); // V: a second stream for the extras, so the walls' draws keep their order
+    let col = 0;
     for (let s = 0; s < 4; s++) if (!hasD(s) && r(5)) {
       const h = hub ? (s & 1 ? hw : hd) : w0, off = (r(cl * 4 + 1) - cl * 2) * 0.5, dep = hub ? 3 - h : 0.5, q = rp(cx, cz, s, h - 0.25, h + dep, off - 0.5, off + 0.5);
       bx(A, 1, q[0], q[1], fy + 0.25, fy + 1.9, q[2], q[3]);
+      if (hub ? 3 - h > 0.4 : 1) if (V() & 1) el(B, 0, [(q[0] + q[1]) / 2, fy + 0.52, (q[2] + q[3]) / 2], [0.22, 0.3, 0.22]); // an urn in the niche (every other one stays empty)
     }
     if (hub) {
       const x0 = cx - hw, x1 = cx + hw, z0 = cz - hd, z1 = cz + hd, m = r(16) | r(16);
@@ -135,7 +138,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       });
       if (r(3)) {
         const cc = o.arch == 'cross' ? [cx, cz] : [cx + (r(2) * 2 - 1) * (hw - 1.2), cz + (r(2) * 2 - 1) * (hd - 1.2)], tp = r(3) ? ch + 0.1 : fy + 1.2 + 0.4 * r(4);
-        if (!nb(cc[0], cc[1], 0.6)) cy(B, 1, [cc[0], (fy - 0.2 + tp) / 2, cc[1]], 0.5, (tp - fy + 0.2) / 2);
+        if (!nb(cc[0], cc[1], 0.6)) col = cc, cy(B, 1, [cc[0], (fy - 0.2 + tp) / 2, cc[1]], 0.5, (tp - fy + 0.2) / 2);
       }
     }
     for (let i = 0, n = 1 + r(2); i < n; i++) {
@@ -143,6 +146,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       if (hub) mound(cx + (g & 1 ? 1 : -1) * (hw - 0.8), cz + (g & 2 ? 1 : -1) * (hd - 0.8), a, b);
       else mound(ax ? cx + sg * (w0 - 0.15) : cx + u, ax ? cz + u : cz + sg * (w0 - 0.15), a, b);
     }
+    if (hub && !o.spawn && o.arch != 'cross' && V() % 3 == 0 && !(col && hit([cx + 0.35, cx + 2.15, cz - 1.2, cz + 1.2], [col[0] - 0.6, col[0] + 0.6, col[1] - 0.6, col[1] + 0.6]))) bx(A, 1, cx + 0.35, cx + 2.15, fy - 0.25, fy + 0.5, cz - 1.2, cz + 1.2); // sunk paving, .25 m (inside the walker's step), clear of the patch and of a column
     if (ce == 3) { // ceiling collapse: a hole through the roof and its fallen heap below
       const sg = r(2) * 2 - 1, u = r(3) - 1, hx = hub ? cx + u * 0.9 : ax ? cx + u : cx, hz = hub ? cz + sg * 0.9 : ax ? cz : cz + u;
       el(A, 1, [hx, ch + 0.4, hz], [1.2, 1.3, 1.2]);
@@ -189,12 +193,13 @@ const cache = new WeakMap();
 export const roomsOf = (m) => {
   let c = cache.get(m);
   if (c) return c;
-  const looks = [], rs = m.rooms.map((o) => {
-    let k;
-    for (let a = 0; a < 16; a++) if (differ0(o, looks, (k = lookOf(o, a)))) break;
-    looks[o.id] = k;
-    return mk(o, k);
-  }), parts = [0, 1, 2].flatMap((p) => rs.map((q) => q.L[p])), recs = new F(parts.reduce((a, b) => a + b.length, 0));
+  const looks = [];
+  m.rooms.forEach((o) => { let k; for (let a = 0; a < 16; a++) if (differ0(o, looks, (k = lookOf(o, a)))) break; looks[o.id] = k; });
+  for (const [f, vs] of [['ce', [0, 1, 2, 3, 5]], ['lk', [0, 1, 2]]]) for (const v of vs) { // a maze uses every ceiling treatment and every well shape: a missing one goes to the last room whose value is not unique and that stays unlike its neighbours
+    const sh = (o) => m.rooms.filter((p) => !p.end && looks[p.id][f] == looks[o.id][f]).length > 1, o = !m.rooms.some((p) => !p.end && looks[p.id][f] == v) && [...m.rooms].reverse().find((p) => !p.end && sh(p) && p.doors.every((d) => differ(looks[d.to], { ...looks[p.id], [f]: v })));
+    if (o) looks[o.id] = { ...looks[o.id], [f]: v };
+  }
+  const rs = m.rooms.map((o) => mk(o, looks[o.id])), parts = [0, 1, 2].flatMap((p) => rs.map((q) => q.L[p])), recs = new F(parts.reduce((a, b) => a + b.length, 0));
   let at = 0;
   for (const p of parts) recs.set(p, at), at += p.length;
   c = { recs, n: recs.length / 12, own: rs.map((q) => q.own), info: rs.map((q) => q.info), sec: [] };

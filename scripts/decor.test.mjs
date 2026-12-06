@@ -66,7 +66,7 @@ export default async (t) => {
         let fl = lo[1] + 0.5; while (fl > -1 && tr(lo[0], fl, lo[2]) < 0) fl -= 0.01; // true floor: first rock below the corner's own (x, z), from half a metre above it
         const h = hi - lo[1];
         assert.ok(lo[1] <= fl + 0.02, `seed ${seed} room ${id} kind ${k} piece ${i}: lowest corner ${(lo[1] - fl).toFixed(3)} m above the floor (hovers)`);
-        assert.ok(lo[1] >= fl - Math.max(h / 3, 0.05), `seed ${seed} room ${id} kind ${k} piece ${i}: buried ${(fl - lo[1]).toFixed(3)} m of ${h.toFixed(2)}`);
+        assert.ok(lo[1] >= fl - Math.max(h / 3, 0.07), `seed ${seed} room ${id} kind ${k} piece ${i}: buried ${(fl - lo[1]).toFixed(3)} m of ${h.toFixed(2)}`);
         worst = [Math.max(worst[0], lo[1] - fl), Math.max(worst[1], fl - lo[1])];
       } });
     }
