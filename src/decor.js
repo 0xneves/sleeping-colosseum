@@ -69,10 +69,13 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     const R0 = [1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - w1 * z1), 2 * (x1 * z1 + w1 * y1)], R2 = [2 * (x1 * z1 - w1 * y1), 2 * (y1 * z1 + w1 * x1), 1 - 2 * (x1 * x1 + y1 * y1)], W = [];
     let low = 9, hi = -9;
     for (let i = 0; i < sh[k].length; i += 4) { const v = [0, 1, 2].map((c) => sh[k][i + c] * sc[c]), wy = dot(row, v); W.push([wy, x + dot(R0, v), z + dot(R2, v)]); low = mmin(low, wy); hi = Math.max(hi, wy); }
+    if (k == 5) for (const u of [-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75]) { const v = [u * sc[0], -sc[1], 0]; W.push([dot(row, v), x + dot(R0, v), z + dot(R2, v)]); } // a drum rests on its whole bottom edge: sample it between the end corners too
+    const fs = [];
     let y0 = -9, fl = 0; // seat the piece on the floor under ITS OWN bottom corners (not the one under its centre: on a ledge, a step or a wall-base fillet that left corners hovering): the highest of (floor - corner height) lets no bottom corner sink, and a lowest corner left > 2 cm above its floor (rocking on a ledge) refuses the spot; corners inside a wall are ignored
     const seen = new Set(); // every corner appears in several facet triangles: seat each distinct low point once
-    for (const [wy, wx, wz] of W) if (wy < low + 0.12 && !seen.has(wy + ',' + wx + ',' + wz) && seen.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, g + 0.5); if (f === f) { if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
+    for (const [wy, wx, wz] of W) if (wy < low + 0.12 && !seen.has(wy + ',' + wx + ',' + wz) && seen.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, g + 0.5); if (f === f) { wy < low + 0.01 && fs.push([wy, f]); if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
     if (y0 == -9) y0 = g - low; else if (fl && y0 + low - fl > 0.02) return 0;
+    if (k == 5 && fs.some(([wy, f]) => y0 + wy - f > 0.07)) return 0; // a log over a dip or a step hovered at one end: refuse the spot
     out[k].push([x, y0 - Math.max(0.03, mmin(r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1), 0.2 * (hi - low))), z, r(), ...sc, g, ...q]);
     return 1;
   };
@@ -89,10 +92,10 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
   for (let i = 0, m = 1 + end * 2 + (r() < 0.4); i < 50 && m > 0; i++) { // fallen drums; now and then a broken column (two drums end to end)
     yield;
     const x = U(X0 + 1, X1 - 1), z = U(Z0 + 1, Z1 - 1), s = U(0.28, 0.36), h = U(0, 3.14);
-    if ([0, 1, 2, 3].some((j) => dens(x + mcos(j * 1.57) * 0.9, fy + 0.4, z + msin(j * 1.57) * 0.9) > 0) || !add(x, z, s, 5, 0.05, h)) continue;
+    if ([0, 1, 2, 3].some((j) => dens(x + mcos(j * 1.57) * 0.9, fy + 0.4, z + msin(j * 1.57) * 0.9) > 0) || !add(x, z, s, 5, 0, h)) continue;
     m--;
     const L = out[5].at(-1)[4], d = [mcos(2 * h), -msin(2 * h)];
-    r() < 0.5 && add(x + d[0] * (L + 1.2) + d[1] * 0.15, z + d[1] * (L + 1.2) - d[0] * 0.15, s * 0.9, 5, 0.1, h + U(-0.2, 0.2));
+    r() < 0.5 && add(x + d[0] * (L + 1.2) + d[1] * 0.15, z + d[1] * (L + 1.2) - d[0] * 0.15, s * 0.9, 5, 0, h + U(-0.2, 0.2));
   }
   const draws = [], inst = [];
   out.forEach((a, k) => { draws.push([G.v[k][0], G.v[k][1], a.length, inst.length / 12]); a.forEach((q) => inst.push(...q)); });

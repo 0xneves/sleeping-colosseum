@@ -6,6 +6,8 @@ import { gen } from '../src/gen.js';
 import { roomsOf, roomSector } from '../src/rooms.js';
 import { createHash } from 'node:crypto';
 import { rng } from '../src/util.js';
+import { SOLID_WGSL } from '../src/shaders.js';
+import { floorY } from '../src/decor.js';
 
 export default async (t) => {
   await t('decor.shapeGeo: faceted chunk, outward winding, finite, 72 vertices', () => {
@@ -70,5 +72,27 @@ export default async (t) => {
     }
     console.log(`     decor.seat: ${n} pieces, worst hover ${worst[0].toFixed(3)} m, worst burial ${worst[1].toFixed(3)} m`);
     assert.ok(n > 300);
+  });
+  await t('decor.logs: a fallen drum (a "log", shape 5) rests on its whole bottom edge: no sample of the edge hovers > 6 cm or sinks > 12 cm, 6 mazes', () => {
+    let n = 0, hv = -9, sk = 9;
+    for (const sd of [1, 2, 3, 4, 7, 22]) {
+      const m = gen(sd), c = roomsOf(m);
+      for (const r of m.rooms.slice(0, 10)) {
+        const sec = roomSector(m, r.id), ex = (x, y, z) => evalDensityCPU(sec.prims, sec.n, x, y, z), { inst, draws } = drain(rubbleG(c.info[r.id], ex, G, 1)), [, , cnt, fi] = draws[5];
+        for (let j = 0; j < cnt; j++) {
+          const b = (fi + j) * 12, [px, py, pz] = [inst[b], inst[b + 1], inst[b + 2]], L = inst[b + 4], [qx, qy, qz, qw] = [inst[b + 8], inst[b + 9], inst[b + 10], inst[b + 11]];
+          for (let u = -1; u <= 1; u += 0.25) { // the bottom edge, local (u L, -radius, 0), rotated by the instance quaternion
+            const v = [u * L, -inst[b + 5], 0], t = [2 * (qy * v[2] - qz * v[1]), 2 * (qz * v[0] - qx * v[2]), 2 * (qx * v[1] - qy * v[0])], w = [v[0] + qw * t[0] + qy * t[2] - qz * t[1], v[1] + qw * t[1] + qz * t[0] - qx * t[2], v[2] + qw * t[2] + qx * t[1] - qy * t[0]];
+            const f = floorY(ex, px + w[0], pz + w[2], py + w[1] + 0.6), gap = py + w[1] - f; if (gap === gap) { hv = Math.max(hv, gap); sk = Math.min(sk, gap); }
+          }
+          n++;
+        }
+      }
+    }
+    console.log(`     decor.logs: ${n} drums, worst hover ${hv.toFixed(3)} m, deepest burial ${(-sk).toFixed(3)} m`);
+    assert.ok(n >= 20, 'drums ' + n); assert.ok(hv <= 0.06, 'a log hovers ' + hv); assert.ok(sk >= -0.12, 'a log sinks ' + -sk);
+  });
+  await t('decor.light: the instanced block shader probes the room field from 0.2 m above the piece (a 5-30 cm piece sits inside the floor contact shadow otherwise: near-black side faces)', () => {
+    assert.match(SOLID_WGSL, /fn fi\([^]*?return shade\(p\+vec3\(0\.,\.2,0\.\)/);
   });
 };

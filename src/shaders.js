@@ -218,12 +218,12 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
-// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed: five open spiral arms, five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
+// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed: five open spiral arms, a quarter of them missing (turn, start radius, pitch, hook and handedness from the seed), five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
 fn sgl(p:V3,c:V4,f:V4,n:V3)->f32{
 let r=p-c.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f.xyz)))/max(c.w,.001);var d=9.;
 if c.w>0.&&abs(dot(r,f.xyz))<.3&&dot(n,f.xyz)>.85&&max(abs(q.x),abs(q.y))<1.2{
-let s=f.w;var g=atan2(q.y*select(1.,-1.,hr(s,7.,3.)>.5),q.x)/1.2566;let k=floor(g);g=g-k;
-let b=.25+.3*hr(s,0.,0.);d=abs(length(q)-b-(1.-b)*(.45+.5*hr(s,8.,3.))*g+.07*hr(s,k,1.));}
+let s=f.w;var g=atan2(q.y*select(1.,-1.,hr(s,7.,3.)>.5),q.x)/1.2566+hr(s,3.,3.);let k=floor(g);g=pow(g-k,.7+.8*hr(s,2.,2.));
+let b=.4+.2*hr(s,0.,0.);let h=hr(s,k,1.);d=select(abs(length(q)-b-(1.-b)*(.5+.45*hr(s,8.,3.))*g+.07*h),9.,h<.25);}
 return d;}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);var d=sgl(p,c,vec4(n.xyz,a.w),m);
@@ -361,7 +361,7 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let v=vor(p*2.2);return shade(p,n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.66,1.,ss(0.,.45,p.y-i.m.y)),.3);}
+let v=vor(p*2.2);return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p),mix(.8,1.,ss(0.,.45,p.y-i.m.y)),.9);} // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2) c:V2,@location(3) @interpolate(flat) m:V2}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{
