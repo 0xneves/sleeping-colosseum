@@ -50,7 +50,7 @@ return V4(col,c.a);}
 fn gv(i:u32)->V3{return vec3(GX[i],GX[i+1u],GX[i+2u]);}
 struct D{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V4}
 @vertex fn vd(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->D{
-let T=GU.on.y;var w=vec3(0.);var r=.2;var b=0.;var al=1.;var fl=0.;let h=h1(j,4u);let g=h1(j,8u);var cl=vec3(.44,.42,.38)*(.75+.5*g);
+let T=GU.on.y;var w=vec3(0.);var r=.2;var b=0.;var al=1.;var fl=0.;let h=h1(j,4u);let g=h1(j,8u);var cl=vec3(.17,.16,.15)*(.75+.5*g);
 if j<160u{
 let m=u32(h1(j,1u)*17.);let x=m*7u;let ag=fract(T*.33+h)*3.;let ts=T-ag-GU.on.z;
 var l=vec3(h1(j,5u),h1(j,6u),h1(j,7u))*2.-1.;l=l/max(abs(l.x),max(abs(l.y),abs(l.z)))*gv(m*8u+159u);
@@ -59,8 +59,8 @@ b=ss(0.,1.5,ts)*(1.-ss(15.8,17.8,ts))*ss(0.,.1,ag)*(1.-ss(2.,3.,ag));al=-1.;}
 else if j<384u{
 let f=(j-160u)/28u;let e=119u+f*5u;let ag=T-GX[e+3u];let s=GX[e+4u];let i=(j-160u)%28u;let a=(f32(i)+h)*.2244;let v=select(1.,0.,ag>=0.&&ag<6.);
 if i<9u{let R=(1.5+5.*(1.-exp(-ag*1.6)))*(.6+.6*s)*(.8+.4*g);
-w=gv(e)+vec3(R*cos(a),.4+.5*ag*h,R*sin(a));r=(1.+ag*.9)*(.9+.6*g);cl=vec3(.55,.52,.47);
-b=select(0.,s*exp(-ag*1.1)*ss(0.,.1,ag)*.32,v<.5);}
+w=gv(e)+vec3(R*cos(a),.4+.5*ag*h,R*sin(a));r=(1.+ag*.9)*(.9+.6*g);cl=vec3(.3,.29,.27);
+b=select(0.,s*exp(-ag*1.1)*ss(0.,.1,ag)*.24,v<.5);}
 else{r=.07+.26*g*g*g;let vs=(2.+6.*g)*(.6+.6*s);let q=1.5+4.*h*s;let d=(1.-exp(-ag*1.8))/1.8*vs;
 w=gv(e)+vec3((1.6+d)*cos(a),q*ag-4.9*ag*ag,(1.6+d)*sin(a));w.y=max(w.y,GX[e+1u]+r);
 b=select(0.,s*(1.-ss(1.5,2.2,ag))*ss(0.,.04,ag),v<.5);al=-1.;}}
