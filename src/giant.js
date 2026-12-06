@@ -34,7 +34,7 @@ export const ST = new Float64Array(64), LIMB = new Float64Array(48), X = new Flo
 export const RM = new Float64Array(NM * 9); // world frames of the masses (columns x y z), for the mesh generator (up vectors)
 const S = ST, CT = LIMB, W = new Float64Array(16), Q = new Float64Array(NM * 9);
 // static shapes: [hx, hy, hz, taper, kind, broken corners, parent]. Asymmetric: the R arm heavier, the L half-ruined (narrow core, smaller broken hand), chunks gone from stele, slabs, head, L plinth
-const SD = [[5.6, 3.6, 2.7, 0.94, 2, 0, -1], [5.9, 3.55, 3.4, 0.94, 2, 0x20, 0], [3.6, 1.7, 2.8, 1, 0, 0x82, 1], [3.2, 1.5, 2.6, 1, 0, 0x11, 1], [2.8, 3, 3.2, 0.8, 3, 0x42, 1]];
+const SD = [[5.6, 3.6, 2.7, 0.94, 2, 0, -1], [5.9, 3.55, 3.4, 0.94, 2, 0x20, 0], [3.6, 1.7, 2.8, 1, 0, 0x82, 1], [3.2, 1.5, 2.6, 1, 0, 0x11, 1], [3.5, 3.8, 3.4, 0.8, 3, 0x42, 1]];
 for (let i = 0; i < 4; i++) { // limbs: upper (wide at the shoulder / hip), lower (narrower), plinth; arms taper toward the wrist
   const a = i < 2, r = [3, 3.4, 2.6, 2.7][i], l = a ? LA : LG, hy = l / 2 + 0.05, t = a ? 0.8 : 0.85;
   SD.push([r, hy, r * (a ? 1 : 1.1), t, a ? 1 : 0, 0, a ? 1 : 0], [r * t, hy, r * t * (a ? 1 : 1.1), a ? 0.78 : 0.9, a ? 1 : 0, i == 0 ? 0x40 : 0, 5 + 3 * i], [[1.9, 3.1, 2.7, 2.8][i], 1, [2.3, 3.4, 3.2, 3.1][i], 1, 0, i == 0 ? 1 : 0, 6 + 3 * i]);
@@ -85,7 +85,7 @@ function layout() {
     const sd = k ? -1 : 1, q = 18 + 9 * k, dw = -0.3 + S[10] * 0.3 + 0.5 * qA * (k ? 1 : -0.5) + 2.4 * qL * k, dr = k ? 1.5 * qT * qT : -0.3 * qT, yw = (k ? -0.8 : 0.5) * qA, lq = k ? 0.1 + 0.45 * qT : 0.1;
     Q[q] = tf + c * dw; Q[q + 1] = tl + ws * sd; Q[q + 2] = tu + ay * dw - dr; Q[q + 3] = 0; Q[q + 4] = 1; Q[q + 5] = -sd * lq * 3.3; Q[q + 6] = c; Q[q + 7] = yw; Q[q + 8] = ay - lq * 0.5;
   }
-  const yh = S[12], cy = cos(yh), cp = cos(S[13]), spp = sin(S[13]), ha = -3.2 + 5 * qS, hz = 0.5 + 3.4 * qS; // head: a hood thrust out in front of the chest, turns and nods; it lolls aside while lying
+  const yh = S[12], cy = cos(yh), cp = cos(S[13]), spp = sin(S[13]), ha = -3.2 + 5 * qS, hz = 3.4 * qS - 0.3; // head: a hood thrust out in front of the chest, turns and nods; it lolls aside while lying
   Q[36] = tf + c * ha + ay * hz + hu * 0.6; Q[37] = pm; Q[38] = tu + ay * ha - c * hz - hu * 0.8; Q[39] = sin(yh); Q[40] = cy; Q[41] = 0; Q[42] = -spp * cy; Q[43] = spp * sin(yh); Q[44] = cp;
   for (let i = 0; i < 15; i++) { const o = i * 3, a = Q[o], b = Q[o + 1], d = Q[o + 2], e = i % 3 ? 0 : 1; Q[o] = a * fx + b * lx + e * S[4]; Q[o + 1] = d; Q[o + 2] = a * fz + b * lz + e * S[5]; }
   S[39] = Q[37]; S[37] = Q[36]; S[38] = Q[38];

@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '203038/110184/0384bd52', seek: ['1cebe2bf',  '29ae0962',  '97e2313f',  '4a3e9048',  '71f668f5',  'ed3f037d',  'c0e87b28',  '2efd1e96',  '2ca5913d'], walk: ['195c5855',  '8de6812b'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
+const REF = { mesh: '228382/121596/6d289b44', seek: ['28f13b6d', 'aa774694', '4a68a5d2', '8c97d4cd', '044bc4a3', '91e1bb2b', '4fbc54db', '5cfb2427', 'd7b0fd49'], walk: ['3e0d1665', '35bc0d5f'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -378,6 +378,7 @@ export default async (t) => {
     const a = gx.genMesh(), seen = new Set(), best = (m, s) => { let d = 1e9; for (let i = 0; i < a.nv; i++) if (Math.floor(a.vb[i * 11 + 6] / 64) == m) { const h = SH.subarray(m * 8, m * 8 + 3); d = Math.min(d, Math.hypot(a.vb[i * 11] - s[0] * h[0], a.vb[i * 11 + 1] - s[1] * h[1], a.vb[i * 11 + 2] - s[2] * h[2])); } return d; };
     for (let i = 0; i < a.nv; i++) {
       const m = Math.floor(a.vb[i * 11 + 6] / 64); seen.add(m); const h = SH.subarray(m * 8, m * 8 + 3);
+      if (a.vb[i * 11 + 9] == 3) continue; // kind 3 = flora (fronds and vines): it grows past the box on purpose
       for (let k = 0; k < 3; k++) assert.ok(Math.abs(a.vb[i * 11 + k]) <= h[k] + 0.45, `mass ${m} axis ${k}: ${a.vb[i * 11 + k]} vs ${h[k]}`);
     }
     assert.equal(seen.size, NM);

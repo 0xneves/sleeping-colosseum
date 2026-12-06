@@ -41,7 +41,7 @@ function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6],
       if (w > lim) { const m = (w - lim) / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); P = P.map((v, i) => v - n[i] * m); bt = 1; g = n; }
     }
     let ao = 1, ey = 9;
-    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 1.4; ao -= 0.7 * q; } // the hood's dark hollow in front
+    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 2; ao -= 0.55 * q; } // the hood's dark hollow in front
     let d = fb(P[0] + c[0] + seed * 3.1, P[1] + c[1], P[2] + c[2] - seed, seed) - 0.55;
     d *= A * (d > 0 ? 0.35 : 1) * (bt ? 0.3 : 1); // mostly inward: the arrises and faces wear away, little grows outward (the collider box + 0.45 m holds)
     ao -= min(0.5, max(0, -d) * 1.2); P = P.map((v, i) => v + g[i] * d); const gl = hypot(...g) || 1;
@@ -62,6 +62,29 @@ function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6],
   for (let v = 0; v < p.length; v += 8) { const n = p.slice(v + 5, v + 8), dm = DU[M], dd = DD[M]; V.push(p[v], p[v + 1], p[v + 2], ...n, M * 64 + pc, p[v + 3], max(0, n[0] * dm[0] + n[1] * dm[1] + n[2] * dm[2]), KD, max(0.25, p[v + 4] * (1 - 0.45 * max(0, -n[0] * dd[0] - n[1] * dd[1] - n[2] * dd[2])))); }
   for (const i of q) F.push(base + i);
 }
+// Flora riding the masses (kind 3, mass-local, so it moves with its part): fern tufts on the faces that look up (lying or standing) and vines hanging off the top edges. Double-sided tapered strips, 4 segments (vines 6).
+const FN = [2, 5, 6, 6, 0, 4, 0, 0, 4, 0, 0, 2, 0, 2, 2, 0, 2], FV = [0, 3, 3, 3, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], FS = [3, 3, 1, 1, 0, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 1, 2], nrm = (a) => { const l = hypot(...a) || 1; return a.map((v) => v / l); };
+function flora() {
+  const r = rng(77);
+  for (let m = 0; m < NM; m++) {
+    const h = SH.subarray(m * 8, m * 8 + 3), up = DU[m].map((v, i) => v + DD[m][i]), dn = nrm(DD[m].map((v) => -v));
+    const du = DU[m], sup = abs(du[0]) * h[0] + abs(du[1]) * h[1] + abs(du[2]) * h[2];
+    for (let f = 0; f < FN[m] + FV[m] + FS[m]; f++) { // tops, vines, then the skirt: tufts on the faces that touch the floor while it lies (its contact lines)
+      const vine = f >= FN[m] && f < FN[m] + FV[m], sk = f >= FN[m] + FV[m]; let k, sg, n, B;
+      for (let a = 0; a < 60; a++) { k = floor(r() * 3); sg = r() < 0.5 ? -1 : 1; n = [0, 0, 0]; n[k] = sg; B = [0, 0, 0].map((_, i) => i == k ? sg * (h[i] - 0.3) : (r() * 2 - 1) * h[i] * 0.8); const nu = n[0] * du[0] + n[1] * du[1] + n[2] * du[2]; if (sk ? nu < 0.5 && B[0] * du[0] + B[1] * du[1] + B[2] * du[2] + sup < 1.3 : nu + n[0] * DD[m][0] + n[1] * DD[m][1] + n[2] * DD[m][2] > 0.9) break; }
+      const u = (k + 1 + (r() < 0.5)) % 3; if (vine) B[u] = (r() < 0.5 ? -1 : 1) * h[u] * 0.9;
+      const out = [0, 0, 0]; out[u] = B[u] < 0 ? -1 : 1;
+      for (let b = 0; b < (vine ? 1 : 3); b++) {
+        const L = vine ? 2.5 + 2.5 * r() : (0.9 + 1.1 * r()) * (sk ? 0.55 : 1), S = vine ? 6 : 4, w0 = vine ? 0.2 : 0.34, d = nrm(vine ? dn.map((v, i) => v + 0.3 * out[i]) : n.map((v, i) => v * 0.7 + (sk ? du[i] : up[i]) * 0.3 + (r() - 0.5) * 1.3)), wv = nrm([d[1] * n[2] - d[2] * n[1] + 1e-3, d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]), g = vine ? [0, 0, 0] : dn.map((v) => v * 0.45), base = V.length / NV;
+        for (let i = 0; i <= S; i++) {
+          const t = i / S, w = w0 * (1 - t) ** 0.8, tg = nrm(d.map((v, j) => v + 2 * g[j] * t)), nv = nrm([wv[1] * tg[2] - wv[2] * tg[1], wv[2] * tg[0] - wv[0] * tg[2], wv[0] * tg[1] - wv[1] * tg[0]]);
+          for (const sd of [-1, 1]) V.push(...B.map((v, j) => v + d[j] * L * t + g[j] * L * t * t + wv[j] * w * sd), ...nv, m * 64 + 40 + (b + f * 3) % 20, 9, 0, 3, 1);
+          if (i) for (const [x, y, z] of [[0, 1, 2], [1, 3, 2]]) { const q = base + 2 * i - 2; F.push(q + x, q + y, q + z, q + x, q + z, q + y); }
+        }
+      }
+    }
+  }
+}
 const res = (h) => clamp(ceil(4 * h), 4, 26);
 // all masses -> {vb Float32Array, ib Uint32Array}. Uses the DORMANT pose (reset) for the moss that grew while the giant lay down: du = world up in each mass's local frame.
 export function genMesh() {
@@ -72,20 +95,29 @@ export function genMesh() {
     const m = M, [hx, hy, hz, tp, kd, sd, br] = SH.subarray(m * 8, m * 8 + 7), r = rng(sd + 1), ta = (y) => tp < 1 ? 1 + (tp - 1) * (y + hy) / (2 * hy) : 1 + (1 / tp - 1) * (hy - y) / (2 * hy), bone = m > 4 && (m - 5) % 3 < 2;
     KD = m < 2 ? 2 : kd == 1 && bone ? 1 : 0; SEED = sd;
     if (m < 2 || bone) { // a stack of separate stones: courses (stele, legs) or drums (arms), different widths, offsets and tilts, open joints between them
-      const N = m < 2 ? 3 : kd == 1 ? 4 : 2, cy = KD == 1, gap = m < 2 ? 0.22 : 0.14, hs = [];
-      let sum = 0; for (let j = 0; j < N; j++) sum += hs[j] = 0.75 + 0.5 * r() + (m == 1 && !j ? 0.8 : 0); // the stele's chest course is the heaviest
-      const hmax = 2 * hy - gap * (N - 1); let y = -hy;
-      piece(0, [hx * 0.7, hy, hz * 0.7], [ta(-hy), ta(hy)], 0.1, cy, 0, [3, 8, 3]);
+      const N = m < 2 ? 3 : kd == 1 ? 4 : 2, cy = KD == 1, gp = [], hs = [], limb = m > 4; // gp: the gap under each stone (the core shows there: a bearing)
+      let sum = 0; for (let j = 0; j < N; j++) { sum += hs[j] = (limb ? 0.6 + 0.9 * r() : 0.75 + 0.5 * r()) + (m == 1 && !j ? 0.8 : 0); gp[j] = m < 2 ? 0.22 : limb ? 0.08 + 0.3 * r() : 0.14; }
+      const hmax = 2 * hy - gp.reduce((a, b) => a + b, 0) + gp[N - 1]; let y = -hy;
+      piece(0, [hx * 0.7, hy, hz * 0.7], [ta(-hy), ta(hy)], 0.1, cy, 0.5, [3, 8, 3]);
       for (let j = 0; j < N; j++) {
-        const hj = hs[j] / sum * hmax, y1 = y + hj, t0 = ta(y), t1 = ta(y1), mm = (t0 + t1) / 2, wf = (cy ? 0.86 : 0.8) + 0.14 * r(), ox = (1 - wf) * hx * mm * (r() * 2 - 1), oz = (1 - wf) * hz * mm * (r() * 2 - 1), nxz = cy ? clamp(ceil(PI * hx * mm / 0.8), 6, 11) : res(hx * wf * mm), c = [ox, (y + y1) / 2, oz];
+        const hj = hs[j] / sum * hmax, y1 = y + hj, t0 = ta(y), t1 = ta(y1), mm = (t0 + t1) / 2, wf = cy ? 0.74 + 0.26 * r() : (limb ? 0.74 : 0.8) + 0.2 * r(), ox = (1 - wf) * hx * mm * (r() * 2 - 1), oz = (1 - wf) * hz * mm * (r() * 2 - 1), nxz = cy ? clamp(ceil(PI * hx * mm / 0.8), 6, 11) : res(hx * wf * mm), c = [ox, (y + y1) / 2, oz], ck = limb && r() < 0.7 ? 1 << floor(r() * 8) : 0, blk = cy && j == 1 + (m & 1) && m != 6; // blk: one square stone in a drum column
+        KD = blk ? 0 : m < 2 ? 2 : kd == 1 && bone ? 1 : 0;
         if (m == 6 && j == 2) piece(j + 1, [hx * 0.5, hj / 2, hz * 0.5], [t0, t1], 0.1, 1, 1, [6, 4, 6], c); // the missing drum: a narrow core
-        else piece(j + 1, [hx * wf, hj / 2, hz * wf], [t0, t1], cy ? (j && j < N - 1 ? 0.13 : 0.26) : 0.3 + 0.12 * r(), cy | 2, cy ? 1.2 : m < 2 ? 0.9 : 1.5, [nxz, clamp(ceil(hj / 0.5), 3, 9), cy ? nxz : res(hz * wf * mm)], c, 0, (br & (j ? j == N - 1 ? 0xcc : 0 : 0x33)) | 0, m == 1 && !j ? 1.8 : m < 2 ? 1.4 : 1.2);
-        y = y1 + gap;
+        else piece(j + 1, [hx * wf, hj / 2, hz * wf], [t0, t1], cy && !blk ? (j && j < N - 1 ? 0.1 + 0.2 * r() : 0.26) : 0.3 + 0.12 * r(), (cy && !blk) | 2, cy ? 1.5 : m < 2 ? 0.9 : 1.5, [blk ? res(hx * wf * mm) : nxz, clamp(ceil(hj / 0.5), 3, 9), blk ? res(hz * wf * mm) : cy ? nxz : res(hz * wf * mm)], c, 0, (br & (j ? j == N - 1 ? 0xcc : 0 : 0x33)) | ck, m == 1 && !j ? 1.8 : m < 2 ? 1.4 : 1.2);
+        y = y1 + gp[j];
       }
     } else if (m > 4) piece(1, [hx, hy, hz], [1, 1], 0.4, 0, 1.3, [res(hx), 5, res(hz)], 0, 0, br & 0xcc, 1.3); // hand / foot: one broad plinth slab where the column bears
-    else if (kd == 3) piece(0, [hx, hy, hz], [1, ta(hy)], 0.9 * min(hx, hz), 4, 1.8, [12, 14, 12], 0, 0, br); // eroded hooded lump in front of the lintels
+    else if (kd == 3) { // the head: a neck stone socketed into the chest, the hooded block on it (its overhang is the brow over the face hollow)
+      piece(0, [hx, hy * 0.78, hz], [1, ta(hy)], 0.9 * min(hx, hz), 4, 1.6, [12, 12, 12], [0, hy * 0.22, 0], 0, br);
+      piece(1, [hx * 0.6, hy * 0.3, hz * 0.55], [1, 0.9], 0.35, 0, 1, [5, 4, 5], [0, -0.7 * hy, -0.1 * hz]);
+    }
     else piece(0, [hx, hy, hz], [1, 1], 0.45, 0, 1.5, [res(hx), 5, res(hz)], 0, 0, br); // lintel: a huge slab, one end broken off (the R one slips lower and tilts: giant.js)
+    if (m == 2 || m == 3) { // two bearing stones under each shoulder slab (on the face that looks down when standing), pressed into the chest and arm top: the slab rests on something
+      const h = [hx, hy, hz], dd = DD[m].map(abs), k = dd.indexOf(max(...dd)), o = (k + 1) % 3, sg = DD[m][k] > 0 ? -1 : 1;
+      for (const e of [-1, 1]) { const w = h.map((v) => v * 0.35), c = [0, 0, 0]; w[k] = 0.42; c[k] = sg * h[k]; c[o] = e * h[o] * 0.5; piece(1 + (e > 0), w, [1, 1], 0.3, 0, 1, [4, 3, 4], c, 0, e > 0 ? 0x3 : 0, 0.8); }
+    }
   }
+  flora();
   return { vb: new Float32Array(V), ib: new Uint32Array(F), nv: V.length / NV };
 }
 // ---- the giant's own moon shadow map: ortho along the moon, fitted to the bounding spheres of the masses plus the arena box in depth (receivers must lie inside 0..1), square, size quantized to 4 m and its origin snapped to whole texels (no shimmer while it moves)
