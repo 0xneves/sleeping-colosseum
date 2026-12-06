@@ -19,7 +19,7 @@
 /* global DEV */
 const DV = typeof DEV > 'u' || DEV; // test-only exports (IKA, JLIM, the full I) exist in Node and dev builds, never in the release bundle
 const NM = 17, NE = 8, DT = 1 / 60, PI = Math.PI, E = 45 / 35, CX = 108, WR = 24, TRISE = 15.8, SAFE = 1.5, TAU = 2 * PI, mn = Math.min, mx = Math.max, { sqrt: sq, sin, cos, atan2: at2, abs, round: rnd, exp: ex, asin, pow: pw, ceil: cei } = Math;
-const LL = 7.2, LH = 7.1, LA = 8, LG = 4.4, DMF = 0.985, AMIN = 0.5236, ORD = [2, 0, 3, 1], TS = 2, LIFT = [2.6, 2.4, 2.2, 2.2], SPH = [0.3, 0.9, 1.5], WY = 1.8, PY0 = 2.1, PY1 = 9.4;
+const LL = 7.2, LH = 7.1, LA = 8, LG = 4.4, DMF = 0.985, AMIN = 0.5236, ORD = [2, 0, 3, 1], TS = 2, LIFT = [3.1, 3.0, 3.0, 3.0], SPH = [0.3, 0.9, 1.5], WY = 1.8, PY0 = 2.1, PY1 = 9.4;
 const SKT = [0.2, 0.6, 0.5, -0.5, 0.5], SKL = [1.3, 0.4, 1.1, 1.8], RA = [0.29, 0.05, 0.74, 0.5], RB = [0.5, 0.29, 0.97, 0.74]; // dormant burial: extra sink of the torso masses (m), of the four contacts, and the rise window in which each contact is pulled out of the floor while it swings
 const HN = [9.5, 9.5, -2.6, -2.6], HM = [5.2, 5.4, 4.8, 4.8], SLOT = 2.1, RATE = 6 * PI / 180, DF = [-1, 4, -9, -8], DL = [11.5, -11.5, 4.8, -4.8]; // HN/HM standing homes (forward, left) per limb; DF/DL dormant forward, left offsets from the body origin (the toppled column sections lie at different angles)
 // rise knots (P, value) per channel: 0 torso pitch, 1 pelvis height, 2 pelvis forward, 3 lintel settle, 4 head, 5 shudder; flattened into KT at load. RS: limb, P window start, end
@@ -94,7 +94,7 @@ function layout() {
   const px = S[4] + fx * pf + lx * pm, pz = S[5] + fz * pf + lz * pm; // the pelvis (hips)
   for (let i = 0; i < 4; i++) {
     const sd = i & 1 ? -1 : 1, o = i * 12, arm = i < 2, l = arm ? LA : LG, yaw = CT[o + 8], gx = CT[o], gz = CT[o + 1], x = CT[o + 6];
-    const ur = mn(1, mx(0, (S[3] - RA[i]) / (RB[i] - RA[i]))), gy = CT[o + 11] - SKL[i] * (1 - ur * ur * (3 - 2 * ur)) + (CT[o + 7] ? LIFT[i] * (S[1] > 1 || arm * 0.2) * pw(sin(PI * pw(x, 1.35)), 1.4) : 0), wy = gy + WY;
+    const ur = mn(1, mx(0, (S[3] - RA[i]) / (RB[i] - RA[i]))), gy = CT[o + 11] - SKL[i] * (1 - ur * ur * (3 - 2 * ur)) + (CT[o + 7] ? LIFT[i] * (S[1] > 1 || arm * 0.2) * pw(sin(PI * pw(x, 1.4)), 1.4) : 0), wy = gy + WY;
     let jx, jy, jz, pxx, pyy, pzz;
     if (arm) { // shoulder joint = under the outer end of its lintel; the elbow bends out (toppled column) when lying, back along the flank while rising, out a little when standing
       const jf = tf - c * 3 + ay * 5.3, ju = tu - ay * 3 - c * 5.3 - i * qT + (5 + 0.5 * i) * qL, jl = pm + sd * (ws - 1.2 - 0.3 * i); // the shoulder joint sits on the chest's front corner, below its slab
@@ -170,7 +170,7 @@ function blk() { // 1 when the floor edge pulls a hand's stride target in by mor
 function plant(i) {
   const o = i * 12, n = S[29]++ % NE * 5, d = sq((CT[o + 4] - CT[o + 2]) * (CT[o + 4] - CT[o + 2]) + (CT[o + 5] - CT[o + 3]) * (CT[o + 5] - CT[o + 3])), st = 0.7 + 0.3 * mn(1, d / 4);
   CT[o] = CT[o + 4]; CT[o + 1] = CT[o + 5]; CT[o + 8] = CT[o + 10]; CT[o + 7] = 0; CT[o + 6] = 0; CT[o + 11] = G(CT[o], CT[o + 1]); S[26] = -1;
-  EV[n] = CT[o]; EV[n + 1] = CT[o + 11]; EV[n + 2] = CT[o + 1]; EV[n + 3] = S[0]; EV[n + 4] = st; S[11] -= st * (S[1] > 1 ? 4.5 : 2);
+  EV[n] = CT[o]; EV[n + 1] = CT[o + 11]; EV[n + 2] = CT[o + 1]; EV[n + 3] = S[0]; EV[n + 4] = st; S[11] -= st * (S[1] > 1 ? 4.7 : 2);
 }
 // begin a swing of limb i (from where it stands to the spot plan() chose)
 function lift(i) { const o = i * 12; CT[o + 2] = CT[o]; CT[o + 3] = CT[o + 1]; CT[o + 9] = CT[o + 8]; CT[o + 6] = 0; CT[o + 7] = 1; S[26] = i; }

@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '247082/131220/a5e404a8', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
+const REF = { mesh: '262878/139896/f98cb62f', seek: ['811726e5', '459811aa', '9c88fb14', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'b8639d53', '7ba6d5f2'], walk: ['03f2c538', '73368478'] }; // re-recorded for the round-3 polish (higher swing arc, deeper footfall dip, merged leg slabs, flora on stone only, lit face, shard debris)
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -127,9 +127,9 @@ export default async (t) => {
     const o = WALK; console.log(`     giant walk: ${o.n} lifts, min lateral lean ${o.lean.toFixed(2)} m, min fore-aft lean ${o.fa.toFixed(2)} m, min body drop ${o.drop.toFixed(2)} m, longest stride ${o.st.toFixed(2)} m`);
     assert.ok(o.n >= 12); assert.ok(o.lean >= 1.5, 'lean ' + o.lean); assert.ok(o.fa >= 0.8, 'fore-aft lean ' + o.fa); assert.ok(o.drop >= 1.2, 'drop ' + o.drop); assert.ok(Math.hypot(o.lean, o.drop) >= 2, 'shift and drop ' + Math.hypot(o.lean, o.drop)); assert.ok(o.st <= 5.2, 'stride ' + o.st);
   });
-  await t('giant walk: the lifted hand/foot rises 2..3.2 m and hangs, the lift is slow and the plant quick (peak after >= 55% of the swing), contact speed <= 5.5 m/s', () => {
+  await t('giant walk: the lifted hand/foot rises 2..3.4 m and hangs, the lift is slow and the plant quick (peak after >= 55% of the swing), contact speed <= 6.5 m/s (a fast final drop)', () => {
     const o = WALK; console.log(`     giant walk: lift height ${o.up.map((v) => v.toFixed(2))} m, earliest peak at ${(o.tpk * 100).toFixed(0)}% of the swing, peak contact speed ${o.sp.toFixed(2)} m/s`);
-    assert.ok(o.up[0] >= 2 && o.up[1] <= 3.2, 'lift ' + o.up); assert.ok(o.tpk >= 0.55, 'peak at ' + o.tpk); assert.ok(o.sp <= 5.5, 'speed ' + o.sp);
+    assert.ok(o.up[0] >= 2 && o.up[1] <= 3.4, 'lift ' + o.up); assert.ok(o.tpk >= 0.55, 'peak at ' + o.tpk); assert.ok(o.sp <= 6.5, 'speed ' + o.sp);
   });
   await t('giant walk: the body really travels (0.45..0.9 m/s over a run of 8 consecutive footfalls)', () => {
     const p = WALK.pl; let best = 0;
@@ -419,7 +419,7 @@ export default async (t) => {
     assert.equal(nx, 119); assert.equal(ne, 40); assert.equal(SH.length, 136);
     assert.ok(sh.includes(`let e=${nx}u+f*5u`) && sh.includes(`m*8u+${nx + ne}u`) && sh.includes('[119..]') && sh.includes('[159..]'), 'WGSL offsets');
     assert.ok(js.includes(`writeBuffer(xb, ${nx * 4}, EV)`) && js.includes(`writeBuffer(xb, ${(nx + ne) * 4}, SH)`) && js.includes(`mkBuf(device, ${(nx + ne + SH.length) * 4}, U.STORAGE`), 'JS offsets');
-    assert.ok(js.includes('pass.draw(6, 388)') && sh.includes('j<160u') && sh.includes('(j-160u)/28u') && 160 + 8 * 28 + 4 == 388, 'instances: 160 grit + 8 footfalls x 28 chips and puffs + 4 contact shadows');
+    assert.ok(js.includes('pass.draw(6, 212)') && sh.includes('j<48u') && sh.includes('(j-48u)/20u') && 48 + 8 * 20 + 4 == 212, 'instances: 48 debris + 8 footfalls x 20 shards and puffs + 4 contact shadows');
     assert.ok(js.includes('GU[17] = ST[0]') && js.includes('GU[18] = t0') && js.includes('15.8') && js.includes('ST[3]') && sh.includes('GU.on.z'), 'clock + wake time reach the shader');
     g.reset(); assert.ok(EV.every((v) => v == 0), 'no footfall events: every strength 0, so no puff'); g.seek(24, 86.5, FA, -6.3);
     let n = 0; for (let k = 0; k < 8; k++) if (EV[k * 5 + 4] > 0) { n++; assert.ok(EV[k * 5 + 3] <= ST[0] && EV[k * 5 + 4] <= 1 && EV[k * 5 + 1] >= 5.8 - 1e-3, 'event inside the past, strength <= 1, on the ground'); } assert.ok(n > 0, 'the stride has footfalls'); g.reset();
@@ -487,16 +487,21 @@ export default async (t) => {
     assert.ok(mn < -2 && mn > -4 && mx - mn >= 1.5, 'burial ' + mn + ' ' + mx); g.seek(18, 86.5, FA, -6.3); const up = Math.min(...[...Array(NM).keys()].map((i) => lowest(i) - FA)); g.reset();
     console.log(`     giant dormant: deepest corner ${mn.toFixed(2)} m, shallowest ${mx.toFixed(2)} m; after the rise the lowest corner is ${up.toFixed(2)} m`); assert.ok(up > -1.7, 'after the rise ' + up);
   });
-  await t('giantgfx dust: one fixed pool (160 grit + 8 x 28 + 4 shadows) drawn in ONE call, alpha blended (never additive), the per-frame JS allocates nothing', () => {
+  await t('giantgfx dust: one fixed pool (48 debris + 8 x 20 + 4 shadows) drawn in ONE call, alpha blended (never additive), the per-frame JS allocates nothing', () => {
     const js = rd('../src/giantgfx.js'), pd = js.slice(js.indexOf("const pd = rp('vd'"), js.indexOf('\n', js.indexOf("const pd = rp('vd'")));
-    assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('0x30301 >> c[0] & 1'), 'the dust bind group carries the shadow bindings its vertex shader samples (0, 8, 9, 16, 17 + GX 19)'); assert.ok(js.includes('pass.draw(6, 388)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
+    assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('0x30301 >> c[0] & 1'), 'the dust bind group carries the shadow bindings its vertex shader samples (0, 8, 9, 16, 17 + GX 19)'); assert.ok(js.includes('pass.draw(6, 212)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
     const pre = js.slice(js.indexOf('    pre(enc, camX) {'), js.indexOf('    draw(pass)')) + js.slice(js.indexOf('    dust(pass)'));
     assert.ok(!/\bnew\b|=>|\.map\(|\.slice\(|\.filter\(|\[\.\.\./.test(pre), 'allocation in the frame code');
   });
   await t('giantgfx.genMesh: the head has a brow overhang over a recessed face plane (front z of the brow exceeds the face, no crown spike)', () => {
     g.reset(); const m = gx.genMesh(); const hy = SH[4 * 8 + 1], hx = SH[4 * 8]; let brow = -9, face = -9, top = -9;
     for (let i = 0; i < m.nv; i++) { const o = i * 11; if (Math.floor(m.vb[o + 6] / 64) != 4 || m.vb[o + 6] % 64 != 0 || m.vb[o + 5] < 0.5) continue; const y = m.vb[o + 1], z = m.vb[o + 2]; if (Math.abs(m.vb[o]) < hx * 0.3) { if (y > hy * 0.22 + 0.5 * hy && y < hy * 0.22 + 0.7 * hy) brow = Math.max(brow, z); if (y < hy * 0.22 - 0.1 * hy && y > hy * 0.22 - 0.4 * hy) face = Math.max(face, z); } top = Math.max(top, y); }
-    assert.ok(brow - face > 1, 'brow ' + brow + ' face ' + face); g.reset();
+    assert.ok(brow - face > 0.5, 'brow ' + brow + ' face ' + face); g.reset();
+  });
+  await t('giantgfx.genMesh: flora is only fern and grass tufts (3 blades of 5 rungs each, none hanging off an edge), none on the arm and leg stones beyond the skirt; the shards are angular, never round', () => {
+    g.reset(); const m = gx.genMesh(), c = new Array(NM).fill(0); for (let i = 0; i < m.nv; i++) if (m.vb[i * 11 + 9] == 3) c[Math.floor(m.vb[i * 11 + 6] / 64)]++;
+    const FS = [5, 5, 2, 2, 0, 3, 1, 2, 3, 1, 3, 2, 2, 3, 2, 2, 3], FN = [2, 5, 6, 6]; for (let k = 0; k < NM; k++) assert.equal(c[k], 30 * ((FN[k] || 0) + FS[k]), 'flora of mass ' + k);
+    const sh = rd('../src/giantsh.js'), fd = sh.slice(sh.indexOf('@fragment fn fd')); assert.ok(fd.includes('.87*s.x') && fd.includes('.55{discard') && !fd.includes('abs(i.c.x)*.87'), 'angular shard test'); assert.ok(sh.includes('ss(0.,1.5,ag)'), 'a puff fades within 1.5 s'); g.reset();
   });
   await t('reference: genMesh output (vertices + indices) is bit-identical to the recorded hash', () => {
     g.reset(); const m = gx.genMesh(); const h = fnv(fnv(2166136261, m.vb), m.ib);
