@@ -26,6 +26,7 @@ export default async (t) => {
     assert.equal(texKind({ dimension: '3d', format: 'r16float', usage: 6 }), 'density textures'); assert.equal(texKind({ dimension: '3d', format: 'rgba8unorm', usage: 6 }), 'openness textures');
     assert.equal(texKind({ format: 'depth32float', usage: 16 | 4 }), 'shadow map'); assert.equal(texKind({ format: 'depth24plus', usage: 16, sampleCount: 4 }), 'render targets');
     assert.equal(texKind({ format: 'rgba16float', usage: 16 | 4 }), 'render targets'); assert.equal(texKind({ format: 'rgba8unorm', usage: 2 | 4 }), 'noise / detail textures');
+    assert.equal(texKind({ dimension: '3d', format: 'rgba16float', usage: 4 | 8 }), 'noise / detail textures'); // the 64^3 bake volume is not an openness texture
     assert.deepEqual(memSum([{ kind: 'a', bytes: 10 }, { kind: 'b', bytes: 5 }, { kind: 'a', bytes: 1 }]), { total: 16, by: { a: 11, b: 5 }, n: 3 }); assert.deepEqual(memSum([]), { total: 0, by: {}, n: 0 });
   });
   await t('measure.trackDevice: live set, destroy unregisters (once), transient peak, unknown formats', () => {
