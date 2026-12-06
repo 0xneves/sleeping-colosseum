@@ -1,10 +1,10 @@
 // Room streaming logic (pure: integers and graph walks, no DOM / GPU, imports only gen.js; Node-tested by scripts/stream.test.mjs).
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
-// ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~37 degrees of the view and AIM m: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
+// ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ } from './gen.js';
 import { bakeOpen } from './light.js';
-export const CAP = 12, PRE = 6, AIM = 20, SHADOW_Y = [-1.5, 6.5];
+export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
 // Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
 export const roomAt = (m, x, z) => {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
@@ -21,7 +21,7 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw) {
   for (const d of m.rooms[cur].doors) {
     const [a, b] = doorAt(d);
     const h = Math.hypot(a - x, b - z);
-    if (h <= PRE || yaw != null && h <= AIM && cs(a, b) > 0.8) for (const n of nbrs(m, d.to)) if (!must.includes(n) && !pre.includes(n)) pre.push(n);
+    if (h <= PRE || yaw != null && h <= AIM && cs(a, b) > 0.65) for (const n of nbrs(m, d.to)) for (const q of [n, ...(cs(...mid(m, n)) > 0.65 ? nbrs(m, n) : [])]) if (!must.includes(q) && !pre.includes(q)) pre.push(q); // ring 2 behind the door, and ring 3 behind each ring-2 room that is also in the view: a long sightline is built to its end
   }
   pre.sort(by);
   st.t++; st.cur = cur;

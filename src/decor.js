@@ -58,7 +58,7 @@ export const RCAP = 56; // rubble pieces per room at quality 1 (twice that in th
 export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact density (the CPU twin) that seats pieces; dens (the coarse grid) places them
   const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, r = rng(o.growth.seed ^ 0x9e3779b9), U = (a, b) => a + (b - a) * r(), cap = mround(RCAP * (0.5 + 0.5 * qf)) * (end ? 2 : 1), out = G.sh.map(() => []), [lx0, lz0, lx1, lz1] = o.litBox;
   const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2];
-  const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
+  const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = o.spawn ? [o.spawn.pos[0], o.spawn.pos[2]] : [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
   const lane = (x, z, m) => seg.some(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = mmin(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return mhypot(x - a[0] - dx * t, z - a[1] - dz * t) < 0.7 + m; });
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
   const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {

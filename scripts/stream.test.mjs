@@ -4,7 +4,7 @@ import { gen, CELL, DX, DZ } from '../src/gen.js';
 import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
-import { plugVis } from '../src/measure.js';
+import { plugVis, plugDists } from '../src/measure.js';
 import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
@@ -248,6 +248,36 @@ const run = async (t) => {
     }
     console.log('     plug visibility, simulated walk: ' + out.join(' | '));
     assert.ok(tot[1] <= tot[0] + 1e-9, 'sightline order shows unbuilt doors more often than the base order');
+  });
+  await t('stream: near unbuilt doors are rare (A2b) - simulated scripted walk at walk speed 3.2 m/s and at 6.2 m/s, one room per 20 frames: bands of the nearest unbuilt door in view (< 12 / 12-24 / 24-40 m); an unbuilt door < 16 m in view in <= 5% of frames at walk speed', () => {
+    const out = [];
+    for (const [V, BF] of [[3.2, 20], [6.2, 20], [3.2, 40]]) {
+      const SP = V / 60, T = { n: 0, vis: 0, b: [0, 0, 0], near: 0 };
+      for (const seed of [7, 1, 22]) {
+        const m = gen(seed), info = (id) => roomInfo(m, id), pa = m.path.slice(0, 10), way = [], md = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, info(id).fy, (info(id).cell[1] + info(id).cell[3]) / 2];
+        for (let k = 0; k < pa.length - 1; k++) way.push(info(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, md(pa[k + 1]));
+        const st = mk(), built = new Set(), have = new Set(); let job = null, [x, , z] = info(pa[0]).spawn.pos, yaw = info(pa[0]).spawn.yaw;
+        const tick = () => {
+          const r = update(st, m, x, z, have, CAP, yaw);
+          for (const id of r.evict) built.delete(id), have.delete(id);
+          if (job && !have.has(job.id)) job = null;
+          if (!job && r.queue.length) have.add(r.queue[0]), job = { id: r.queue[0], left: BF };
+          if (job && --job.left <= 0) built.add(job.id), job = null;
+          return r;
+        };
+        for (let f = 0; f < 5000; f++) { const r = tick(); if ([r.cur, ...nbrs(m, r.cur)].every((id) => built.has(id))) break; }
+        for (const w of way) for (let g = 0; g < 9000; g++) {
+          const dx = w[0] - x, dz = w[2] - z, d = Math.hypot(dx, dz); if (d < 0.45) break;
+          yaw = Math.atan2(dz, dx); const nx = x + dx / d * Math.min(SP, d), nz = z + dz / d * Math.min(SP, d), rn = roomAt(m, nx, nz); if (rn < 0 || built.has(rn)) x = nx, z = nz;
+          tick(); const ds = plugDists(m, info, built, [x, 1.6, z], yaw); T.n++;
+          if (ds.length) { const mn = Math.min(...ds); T.vis++; T.b[mn < 12 ? 0 : mn < 24 ? 1 : 2]++; T.near += mn < 16; }
+        }
+      }
+      const p = (v) => (100 * v / T.n).toFixed(1);
+      out.push(`${V} m/s ${BF}f: any ${p(T.vis)}% | <12 m ${p(T.b[0])}% 12-24 m ${p(T.b[1])}% 24-40 m ${p(T.b[2])}% | <16 m ${p(T.near)}%`);
+      if (V == 3.2 && BF == 20) assert.ok(T.near / T.n <= 0.05, 'a near unbuilt door is in view in more than 5% of the walk-speed frames: ' + p(T.near));
+    }
+    console.log('     plug visibility bands, simulated walk (3 seeds): ' + out.join(' | '));
   });
   await t('measure.plugVis: an unbuilt door in front of the camera is seen; not behind it, not beyond the fog range, not when every room is built', () => {
     const m = gen(7), info = (id) => roomInfo(m, id), id = m.spawn, d = info(id).doors[0], built = new Set([id]), c = [info(id).spawn.pos[0], 1.6, info(id).spawn.pos[2]], yaw = Math.atan2(d.p[2] - c[2], d.p[0] - c[0]);

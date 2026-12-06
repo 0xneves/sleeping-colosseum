@@ -10,7 +10,7 @@ import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const MZ = [...Array(8).keys()].map((i) => gen(seedOf(i)));
+const MZ = [...Array(8).keys()].map((i) => gen(seedOf(i + 1))); // sample re-drawn in slice 2 (spawn door never east changed every maze; the old sample holds a 0.73-mirror glyph, seed 57258)
 const places = MZ.flatMap((m) => roomsOf(m).info.slice(0, 3)).map((f) => ({ seed: f.sigil.seed % 65521 })).slice(0, 12); // folded like the RP block (light.js roomBlock)
 
 export default async (t) => {

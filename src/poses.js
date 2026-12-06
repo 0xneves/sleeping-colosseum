@@ -8,7 +8,7 @@ export const views = (m, dens) => {
   const air = (x, y, z) => !dens || dens(x, y, z) < -0.3, E = 1.6;
   const look = (name, room, p, t, fov) => { const d = Math.hypot(t[0] - p[0], t[2] - p[2]); return { name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], d), fov, target: t }; };
   const clear = (p, t) => [0, 0.2, 0.4, 0.6, 0.8].every((k) => air(p[0] + (t[0] - p[0]) * k, p[1] + (t[1] - p[1]) * k, p[2] + (t[2] - p[2]) * k)) && air(p[0], p[1] - E + 0.4, p[2]);
-  const [a, b, c] = m.path, I = (id) => roomInfo(m, id), sp = I(m.spawn).spawn, V = { spawn: { name: 'spawn', room: m.spawn, position: [sp.pos[0], sp.pos[1] + E, sp.pos[2]], yaw: sp.yaw, pitch: 0.04, fov: 0.75 } };
+  const [a, b, c] = m.path, I = (id) => roomInfo(m, id), sp = I(m.spawn).spawn, V = { spawn: { name: 'spawn', room: m.spawn, position: [sp.pos[0], sp.pos[1] + E, sp.pos[2]], yaw: sp.yaw, pitch: -0.1, fov: 0.95 } }; // the walker stands 1.1 m from the back wall: the moon pool 2-4 m ahead fills the lower frame, the door and the next room's pool lie beyond
   const behind = (id, d, from, ht, nm = 'door') => { // stand d metres inside room id's door (from = index of the door), look out through it
     const D = I(id).doors[from], [ox, oz] = OUT[D.side];
     for (const k of [3.5, 3, 2.5, 2]) { const p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k], t = [D.p[0] + ox * d, D.p[1] + D.h * ht, D.p[2] + oz * d]; if (clear(p, t)) return look(nm, id, p, t, 0.8); }

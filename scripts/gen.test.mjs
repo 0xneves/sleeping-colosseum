@@ -29,6 +29,7 @@ export const check = (m) => {
     if (o.arch == 'chamber' && o.doors.length != 1 && !(o.spawn)) e.push(`room ${i} chamber door count`);
     if (o.end && (o.arch != 'end' || o.doors.length != 1 || o.w != 2 || o.d != 2)) e.push('end shape');
     if (o.spawn && o.doors.length != 1) e.push('spawn doors');
+    if (o.spawn && o.doors[0].side == 1) e.push('spawn door east');
     if (o.dead != (o.doors.length == 1 && !o.spawn && !o.end)) e.push(`room ${i} dead flag`);
     if (o.doors.some((d) => d.type != (o.main && R[d.to].main && Math.abs(o.mi - R[d.to].mi) == 1 ? 2 : 1))) e.push(`room ${i} socket type`);
   });

@@ -24,7 +24,7 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 3880472273], [12345, 3379271478], [0xdeadbeef, 4258257461]]; // re-pinned: sightline patch (G1), beam ceilings, sunk paving, urns (G2)
+const GOLD = [[1, 59293413], [12345, 516241441], [0xdeadbeef, 1566012215]]; // re-pinned: sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -144,6 +144,25 @@ const run = async (t) => {
     for (const k of [0, 1, 2, 3, 4]) assert.ok(ce[k] > 0, 'ceiling type ' + k);
     for (const k of [0, 1, 2]) assert.ok(lk[k] > 0, 'light shape ' + k);
     stats.var = `ceilings ${JSON.stringify(ce)}, light shapes ${JSON.stringify(lk)}, floor offsets ${JSON.stringify(fl)}`;
+  });
+  await t(`rooms: SPAWN event (authored, every seed), ${N_CHEAP} seeds: the spawn door is never east; the moon pool is >= 2.5 m2, lies AHEAD of the walker (>= 1.2 m before it along the view axis) and inside the view cone, growth is rich, and the next room's pool is in the sightline through the first door`, () => {
+    let area = 0, lo = 99;
+    T('spawn', () => {
+      for (let i = 0; i < N_CHEAP; i++) {
+        const m = mz(i), c = roomsOf(m), f = c.info[m.spawn], sp = f.spawn, D = f.doors[0], nx = c.info[m.path[1]];
+        assert.notEqual(D.side, 1, `seed ${i}: spawn door east`);
+        const ax = [-DXS[D.side], -DZS[D.side]], u = (p) => -(p[0] - D.p[0]) * DXS[D.side] - (p[2] - D.p[2]) * DZS[D.side], lat = (p) => (p[0] - D.p[0]) * -DZS[D.side] * -1 + (p[2] - D.p[2]) * DXS[D.side] * -1;
+        const a = (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]); area += a; lo = Math.min(lo, a);
+        assert.ok(a >= 2.5, `seed ${i}: spawn pool ${a} m2`);
+        assert.ok(u(sp.pos) - u(f.lit) >= 1.2, `seed ${i}: the pool is not ahead of the spawn`);
+        assert.ok(Math.abs(lat(f.lit) - lat(sp.pos)) <= 0.577 * (u(sp.pos) - u(f.lit)) * 1.2, `seed ${i}: the pool is out of the view cone`);
+        assert.ok(f.growth.density >= 0.9, 'rich growth');
+        // the next room's pool through the first door: from the walker, the line to it crosses the door plane inside the opening
+        const L = nx.lit, k = u(sp.pos) / (u(sp.pos) + (-(L[0] - D.p[0]) * DXS[D.side] - (L[2] - D.p[2]) * DZS[D.side]) * -1), cross = lat(sp.pos) + (lat(L) - lat(sp.pos)) * k;
+        assert.ok(-(L[0] - D.p[0]) * DXS[D.side] - (L[2] - D.p[2]) * DZS[D.side] < -2 && Math.abs(cross) <= D.w / 2 - 0.1, `seed ${i}: the next pool is not in the first door's sightline (crosses at ${cross.toFixed(2)})`);
+      }
+    });
+    stats.spawn = `spawn pool area mean ${(area / N_CHEAP).toFixed(2)} m2, min ${lo.toFixed(2)}`;
   });
   // seams
   await t(`rooms: seams, ${N_SEAM} random adjacent room pairs: density at 1000 shared lattice samples is bit-identical through each room's own sector list`, () => {

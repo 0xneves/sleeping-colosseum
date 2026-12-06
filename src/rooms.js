@@ -46,7 +46,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   hit = (a, b) => a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2],
   dp = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL],
   lookOf = (o, a) => // an east door shortens the well's room: the patch needs half its width of clear floor, so such a hall is >= 5 m wide
-   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
+   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: o.spawn ? 1 : [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: o.spawn ? 1 : r(3) }; }, // the spawn room is always vaulted with a collapse-hole well: the widest breach of the maze
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
@@ -90,12 +90,13 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   const Y = o.end ? [fy + 0.25, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
   const rc = [cx - 2.2, cz]; // END: the ring centre lies where the real moon reaches the open floor (the east wall's shadow ends near cx)
   let lit = o.end ? [rc[0] - 0.7, rc[1] - 0.7, rc[0] + 0.7, rc[1] + 0.7] : 0; // END: a small patch at the ring centre; the roofless court is lit by open sky west of cx, the well only adds a slot beyond
+  const bk = o.spawn ? mn(1.6, (d0.side & 1 ? hw : hd) - 1.1) : 0, sp = [cx - DX[d0.side] * bk, cz - DZ[d0.side] * bk]; // spawn: 1.1 m from the back wall, the pool and the door lie ahead
   const pas = o.arch == 'straight' || o.arch == 'pass', dps = o.doors.map(dp), sd = (x, z, e, px, pz) => { const a = px - e[0], b = pz - e[1], t = mx(0, mn(1, ((x - e[0]) * a + (z - e[1]) * b) / (a * a + b * b))); return Math.hypot(e[0] + a * t - x, e[1] + b * t - z); },
     // sightline rule: from EVERY doorway the patch centre lies >= 2 m inward inside a 30 degree cone round the door's inward axis (a passage: within 1 m of the axis, the east edge of the well keeps it off the middle), and the cross room's centre column does not stand in front of it
-    sees = (px, pz) => o.doors.every((d, i) => { const [ex, ez] = dps[i], a = px - ex, b = pz - ez, u = -a * DX[d.side] - b * DZ[d.side]; return u >= 2 && Math.abs(a * DZ[d.side] - b * DX[d.side]) <= (pas ? 1.0001 : 0.577 * u) && !(o.arch == 'cross' && sd(cx, cz, ex, ez, px, pz) < 0.95); });
+    sees = (px, pz) => o.doors.every((d, i) => { const [ex, ez] = dps[i], a = px - ex, b = pz - ez, u = -a * DX[d.side] - b * DZ[d.side]; return u >= 2 && !(o.spawn && (u > 3.8 || Math.abs(a * DZ[d.side] - b * DX[d.side]) > 0.6 * (4 + bk - u))) && Math.abs(a * DZ[d.side] - b * DX[d.side]) <= (pas ? 1.0001 : 0.577 * u) && !(o.arch == 'cross' && sd(cx, cz, ex, ez, px, pz) < 0.95); });
   let fb = [];
-  if (!o.end) for (const [wx, wz0] of PD[k.lk && 1]) {
-    const wz = wz0 + (o.main ? 0.5 : o.dead && wx * (wz0 - 0.25) >= 1.5 ? -0.25 : 0), m = mx(0.25, wx / 2), cand = []; // main-path rooms get a longer patch (more light), dead ends a shorter one (>= 1.5 m2); the floor around it keeps half its width clear of any wall
+  if (!o.end) for (const [wx, wz0] of o.spawn ? [[2, 2.25], [1.75, 2], ...PD[1]] : PD[k.lk && 1]) { // the spawn room: a big pool first (about 5 m2, the authored event), then the wide-pool sizes
+    const wz = wz0 + (o.main ? 0.5 : o.dead && wx * (wz0 - 0.25) >= 1.5 ? -0.25 : 0), m = mx(0.25, wx / 2 - o.spawn * 0.1), cand = []; // main-path rooms get a longer patch (more light), dead ends a shorter one (>= 1.5 m2); the floor around it keeps half its width clear of any wall
     for (let x0 = X; x0 < E; x0 += 0.25) for (let z0 = Z; z0 < S; z0 += 0.25) {
       const x1 = x0 + wx, z1 = z0 + wz;
       if (!(free(x0, z0, m) && free(x1, z0, m) && free(x0, z1, m) && free(x1, z1, m))) continue;
@@ -107,12 +108,12 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     }
     const pool = cand.filter(([x0, z0, x1, z1]) => sees((x0 + x1) / 2, (z0 + z1) / 2));
     if (!fb.length) fb = cand;
-    if (pool.length) { lit = pool[r(pool.length)]; break; }
+    if (pool.length) { lit = pool[r(pool.length)]; if (o.spawn) lit = pool.reduce((a, b) => -(a[0] + a[2]) * DX[d0.side] - (a[1] + a[3]) * DZ[d0.side] > -(b[0] + b[2]) * DX[d0.side] - (b[1] + b[3]) * DZ[d0.side] ? b : a); break; } // spawn: the pool nearest the door (the walker stands behind it and looks across it)
   }
   if (!lit && fb.length) lit = fb[r(fb.length)];
   if (!lit) throw Error('no light patch, room ' + o.id);
   const [lx0, lz0, lx1, lz1] = lit, lcx = (lx0 + lx1) / 2, lcz = (lz0 + lz1) / 2, ZN = [lx0 - 0.8, lx1 + 1.5, lz0 - 0.8, lz1 + 0.8], rb = [], an = [];
-  const nb = (x, z, a) => hit([x - a, x + a, z - a, z + a], ZN) || dps.some((e) => sd(x, z, e, lcx, lcz) < a + 0.35 || sd(x, z, e, lcx + 2.25, lcz + 0.5) < a + 0.35), // props keep off the patch and off every doorway's line of sight to it and to its light column
+  const nb = (x, z, a) => hit([x - a, x + a, z - a, z + a], ZN) || o.spawn && Math.hypot(x - sp[0], z - sp[1]) < a + 0.9 || dps.some((e) => sd(x, z, e, lcx, lcz) < a + 0.35 || sd(x, z, e, lcx + 2.25, lcz + 0.5) < a + 0.35), // props keep off the patch and off every doorway's line of sight to it and to its light column
     mound = (x, z, a, b) => { if (!nb(x, z, a)) { el(B, 0, [x, fy + 0.05, z], [a, b, a], 0.2); rb.push([x, fy, z, a]); } };
   const c = chain(lx0, lx1, lz0, lz1), top = k.lk == 2 && !o.end ? 4.4 : c.at(-1)[3];
   if (!o.end) { // the roofless END court needs no well (a staircase of carves would cut the standing stones)
@@ -182,10 +183,10 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
     sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
-    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
+    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: o.spawn ? 0.9 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
-  if (o.spawn) info.spawn = { pos: [cx, fy, cz], yaw: YAW[d0.side] };
+  if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };
   return { L: L.map((p) => new F(p.flat())), own, info };
 };
 

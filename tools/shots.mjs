@@ -4,7 +4,7 @@
 //   one page load per seed, then window.__tp teleports to each view and the shot waits for the page's own __ready (walker room + ring 1 drawable). --dev takes the shots from the DEV page and prints per-room build stages, first-walkable time and the
 //   streaming pump cost; --walk[=N] (with --dev) also sprints the real walker through the first N (default 10) main-path rooms per seed and prints frame-gap / streaming / stall statistics.
 // --measure=WxH[@dsf][,WxH[@dsf]...] (implies --dev; combine with --seed, --tier, --gov, --walk=N, default 10 rooms): ONE invocation measures every configuration (viewport + device scale factor) on a fresh page per seed and prints one `MEASURE {json}` line each: time to the first walkable room
-// Plug visibility (door-plug work): every walk result carries walk.plugs {frames, visible, pct, maxRun, order} = frames with at least one UNBUILT door in view (src/measure.js plugVis: frustum, 40 m fog range, plan-view line of sight through built rooms only) and the longest run; --vs-old repeats each measurement with the base distance-only build order (?old=1, order 'base') as the BEFORE column.
+// Plug visibility (door-plug work): every walk result carries walk.plugs {frames, visible, pct, maxRun, order} = frames with at least one UNBUILT door in view (src/measure.js plugVis: frustum, 40 m fog range, plan-view line of sight through built rooms only) and the longest run; --paces repeats each measurement at walk speed 3.2 m/s (?slow=1, no sprint; plugs.pace) after the sprint run, plugs.bands = % of frames whose nearest unbuilt door in view is < 12 m, 12-24 m, 24-40 m, and < 16 m; --vs-old repeats each measurement with the base distance-only build order (?old=1, order 'base') as the BEFORE column.
 //   (ms from navigation start and from renderer-ready; the page is kept observed from before the navigation; a flag says if rAF may still have been throttled), the scripted walk through N main-path rooms with streaming (frame-time p50 / p95 / max, frames > 16.6 / 33.3 ms, total frames, final governor scale,
 //   GPU timestamps or rAF intervals, pump ms per frame p95 / max, rooms built / evicted, room boundaries crossed) and a memory estimate at the peak live set (GPU buffers + textures by kind, CPU typed arrays per live room, JS heap if exposed). --gov (bare) keeps the shipped governor live, absent = off. Shots (if any) are taken first.
 // --probe (adds a bounded frame-cost probe AFTER every screenshot): menu / camera shots come from the RELEASE build (dist/index.html); the probe then loads the DEV page (dist/bench.html) in the same Chrome and prints adapter, visibility, canvas size, dpr first, then each row the moment it is measured
@@ -196,15 +196,15 @@ try {
   }
   // --measure: per configuration (viewport + device scale factor) and seed, a fresh page, the shipped start screen until the first room is walkable, then __go('lock') (play state: the governor and the device pixel ratio apply) and the page's own walker through walkN rooms
   // of the main path (window.__walk). The hidden page is kept observed from BEFORE the navigation (a 200 ms capture), so rAF is not throttled. One `MEASURE {json}` line per configuration.
-  const measureOne = async (cfg, seed, gov, old = 0) => { // old: the page keeps the base (distance-only) build order, ?old=1 (DEV), for the BEFORE column of walk.plugs
+  const measureOne = async (cfg, seed, gov, old = 0, slow = 0) => { // old: the page keeps the base (distance-only) build order, ?old=1 (DEV), for the BEFORE column of walk.plugs
     [W, H] = [cfg.w, cfg.h]; dsf = cfg.dsf; await setVp(); logs.length = 0;
     const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
     try {
-      await page.goto(`${base}?seed=${seed}${old ? '&old=1' : ''}`, { waitUntil: 'load' });
+      await page.goto(`${base}?seed=${seed}${old ? '&old=1' : ''}${slow ? '&slow=1' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
       const first = await page.evaluate(() => { const d = window.__dbg; return { ttfw: d.ttfw, preN: d.preN, preMax: d.preMax }; });
       await page.evaluate(() => { window.__go('lock'); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }); // enter play (what a click does, without a real pointer lock), then two frames at the play size
-      const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(100000).then(() => ({ error: 'harness timeout (100 s)' }))]);
+      const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(slow ? 170000 : 100000).then(() => ({ error: 'harness timeout' }))]);
       const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight], canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height], css: [document.querySelector('canvas').clientWidth, document.querySelector('canvas').clientHeight] }));
       if (walk.error) throw new Error(walk.error);
       if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
@@ -214,7 +214,7 @@ try {
   };
   if (measure.length) {
     const gov = govLive(A), off = gov ? null : await page.evaluateOnNewDocument(() => { window.__off = true; }); // no governor: native size x tier scale
-    for (const cfg of measure) for (const seed of seedList.length ? seedList : [1]) { await measureOne(cfg, seed, gov); if (flag('--vs-old')) await measureOne(cfg, seed, gov, 1); } // --vs-old: every measurement is repeated with the base build order (walk.plugs.order 'base')
+    for (const cfg of measure) for (const seed of seedList.length ? seedList : [1]) { for (const sl of flag('--paces') ? [0, 1] : [0]) { await measureOne(cfg, seed, gov, 0, sl); if (flag('--vs-old')) await measureOne(cfg, seed, gov, 1, sl); } } // --vs-old: every measurement is repeated with the base build order (walk.plugs.order 'base')
     if (off) await page.removeScriptToEvaluateOnNewDocument(off.identifier);
   }
   // Probe: strictly after every screenshot, on the DEV page, bounded by pr.frames per row and the pr.capMs wall clock; never throws (the shots are already on disk).

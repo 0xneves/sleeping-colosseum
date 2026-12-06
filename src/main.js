@@ -13,7 +13,7 @@ import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, lp, bobT, bob } from './player.js';
-import { trackDevice, stats, rnd, MB, plugVis } from './measure.js'; // DEV only (dead code in the release)
+import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
 
 /* global DEV */
 const $ = (i) => document.getElementById(i);
@@ -63,7 +63,7 @@ async function main() {
   if (dbgc) {
     place(V[qs.get('pose')] || V.spawn); // ?pose=spawn|lit|door|door1|door2|end (unknown names: the spawn view)
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
-  } else { place(V.spawn); look(SPW[3], 0); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
+  } else { place(V.spawn); look(SPW[3], V.spawn.pitch); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
   // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
@@ -106,7 +106,7 @@ async function main() {
   if (DEV) window.__walk = (n = 8) => new Promise((ok) => {
     const way = [], pa = maze.path.slice(0, n), I = (id) => roomInfo(maze, id), mid = (id) => [(I(id).cell[0] + I(id).cell[2]) / 2, I(id).fy, (I(id).cell[1] + I(id).cell[3]) / 2];
     for (let k = 0; k < pa.length - 1; k++) way.push(I(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, mid(pa[k + 1]));
-    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, pv: 0, run: 0, pvMax: 0, seen: [], gpu: [], pms: [], pw: [], cpu: [], peak: { totalBytes: 0 } };
+    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, pv: 0, run: 0, pvMax: 0, bd: [0, 0, 0, 0], seen: [], gpu: [], pms: [], pw: [], cpu: [], peak: { totalBytes: 0 } };
     window.__trk.resetPeak();
     dbg.pumpMax = 0;
   });
@@ -141,21 +141,21 @@ async function main() {
       W.pn && W.gaps.push(now - W.pn); W.pn = now;
       { const m = window.__mem(); if (m.totalBytes > W.peak.totalBytes) W.peak = m; }
       if (id != W.seen.at(-1)) W.seen.push(id);
-      { const v = plugVis(maze, (k) => roomInfo(maze, k), rooms, cam.p, cam.yaw) > 0; W.pv += v; W.run = v ? W.run + 1 : 0; W.pvMax = mmax(W.pvMax, W.run); } // plug visibility (measure.js plugVis): frames with an unbuilt door in view, longest run
+      { const ds = plugDists(maze, (k) => roomInfo(maze, k), rooms, cam.p, cam.yaw), v = ds.length > 0, mn = mmin(...ds); W.pv += v; W.run = v ? W.run + 1 : 0; W.pvMax = mmax(W.pvMax, W.run); if (v) W.bd[mn < 12 ? 0 : mn < 24 ? 1 : 2]++, W.bd[3] += mn < 16; } // plug visibility (measure.js plugDists): frames with an unbuilt door in view, longest run, and by nearest distance (< 12, 12-24, 24-40 m; < 16 m)
       if (d < 0.45) W.i++, (W.best = 1e9);
       else if (d < W.best - 0.01) W.best = d, (W.stall = 0);
       else W.stall++;
       if (P[10] < 0.5 && d > 1) W.slow++; // frames standing still away from the waypoint (blocked by a plug / not yet built)
-      if (W.i >= W.way.length || W.stall > 240 || now - W.t > 6e4) { // done, stuck, or out of time
+      if (W.i >= W.way.length || W.stall > 240 || now - W.t > (qs.has('slow') ? 15e4 : 6e4)) { // done, stuck, or out of time
         const ga = W.gaps, r = (v) => mround(v * 100) / 100, fs = stats(ga), pm = stats(W.pms), mm = W.peak, gb = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, MB(v)]));
         keys.KeyW = keys.ShiftLeft = 0; walk = 0;
-        W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(ga.reduce((a, b) => a + b, 0) / ga.length), gapP95: r(fs.p95), gapMax: r(fs.max), over25: ga.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, plugs: { frames: fr - W.f, visible: W.pv, pct: r(100 * W.pv / (fr - W.f)), maxRun: W.pvMax, order: qs.has('old') ? 'base' : 'sightline' }, rooms: W.seen.join('>'), live: SS.live.length,
+        W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(ga.reduce((a, b) => a + b, 0) / ga.length), gapP95: r(fs.p95), gapMax: r(fs.max), over25: ga.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, plugs: { frames: fr - W.f, visible: W.pv, pct: r(100 * W.pv / (fr - W.f)), maxRun: W.pvMax, bands: W.bd.map((v) => r(100 * v / (fr - W.f))), pace: qs.has('slow') ? 'walk 3.2 m/s' : 'sprint', order: qs.has('old') ? 'base' : 'sightline' }, rooms: W.seen.join('>'), live: SS.live.length,
           boundaries: W.seen.length - 1, frame: rnd(fs), frameSource: 'frame / gapP95 / gapMax = rAF intervals, distorted by the hidden-window wake capture (not a frame-time measure); cpuFrame = main-thread work per frame callback incl. the pump; gpuMs = GPU timestamps' + (g.ts ? ' (the governor is fed them)' : ' (no timestamp-query: the governor is fed rAF intervals)'),
           cpuFrame: stats(W.cpu), worstPump: W.pw.sort((a, b) => b.ms - a.ms).slice(0, 5).map((x) => ({ ms: r(x.ms), stage: x.stage, room: x.room })), gpuMs: g.ts && W.gpu.length ? rnd(stats(W.gpu)) : null,
           governor: { n: gv.n, of: 20, scale: gv.n / 20, off: !!window.__off, canvas: [canvas.width, canvas.height], css: [canvas.clientWidth, canvas.clientHeight], dpr: devicePixelRatio, effectiveScale: r(canvas.width / (canvas.clientWidth * devicePixelRatio)) },
           pump: rnd({ n: pm.n, p50: pm.p50, p95: pm.p95, max: pm.max }),
           memory: { estimateMB: MB(mm.totalBytes), gpuMB: MB(mm.gpuBytes), cpuMB: MB(mm.cpuBytes), liveRooms: mm.rooms, gpuByKindMB: gb(mm.gpu), cpuByKindMB: gb(mm.cpu), transientGpuPeakMB: MB(window.__trk.peak()), unknownTextureFormats: mm.unknown, jsHeapMB: performance.memory ? { used: MB(performance.memory.usedJSHeapSize), total: MB(performance.memory.totalJSHeapSize), limit: MB(performance.memory.jsHeapSizeLimit) } : null } });
-      } else { L.fill(Math.atan2(dz, dx), 0, 3); keys.KeyW = 1; keys.ShiftLeft = 1; }
+      } else { L.fill(Math.atan2(dz, dx), 0, 3); keys.KeyW = 1; keys.ShiftLeft = !qs.has('slow'); }
     }
     if (!paused) {
       for (let i = 0; i < 6; i += 3) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);

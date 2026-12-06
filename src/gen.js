@@ -61,7 +61,7 @@ const attempt = (seed, S, W, H) => {
     if (dd(x, z) == 1) return 1;
     if (bud-- > 0) {
       const o = [0, 1, 2, 3].map((d) => [r(4) + (dd(x + DX[d], z + DZ[d]) < dd(x, z) ? 0 : 3), d]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      for (const [, d] of o) { const a = x + DX[d], b = z + DZ[d]; if (inG(a, b) && !vis[b * W + a] && P.length + dd(a, b) <= 22 && walk(a, b)) return 1; }
+      for (const [, d] of o) { const a = x + DX[d], b = z + DZ[d]; if (inG(a, b) && !vis[b * W + a] && P.length + dd(a, b) <= 22 && (P.length > 1 || d != 1) && walk(a, b)) return 1; } // the spawn room never opens east: the moon pool lies west of its centre, so a door on the east wall would put it behind the walker
     }
     return P.pop(), 0;
   };

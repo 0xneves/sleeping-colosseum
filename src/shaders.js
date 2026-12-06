@@ -309,7 +309,7 @@ let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width come
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35);
+let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35&&abs(mr-.9)>.01);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
@@ -437,7 +437,7 @@ c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.
 return c;}
 @fragment fn fk(i:K)->@location(0) V4{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w),120.);}
 // Door plug (render.js): the far-proxy of a doorway whose neighbour room is not built yet. IN = 2 vec4 per instance: (centre, half width | tangent x, z, half height). Alpha = view distance, like every scene pixel.
-// The quad is only a window: the pixel casts the view ray into an imaginary 6.8 m wide, 4.2 m high, 16 m long hall behind the door (a box in the door's own frame: pillars every 4 m on the walls and three arch frames across it at 4, 8, 12 m and two 1.6 m piers at 6 and 11 m (one always stands in the middle of the view: a straight look down the hall is never flat), a moon pool and a hazy shaft on its floor, exp fog to the dark fog colour), so
+// The quad is only a window: the pixel casts the view ray into an imaginary 6.8 m wide, 4.2 m high, 16 m long hall behind the door (a box in the door's own frame: pillars every 4 m on the walls and three arch frames across it at 4, 8, 12 m and two 1.6 m piers at 6 and 11 m (one always stands in the middle of the view: a straight look down the hall is never flat), a moon pool and a hazy shaft on its floor, corner darkening and exp fog to near black: a dark receding space, never a lit pane), so
 // it has depth and parallax, no colour of its own and no edge (the quad is wider than the opening and hides in the jambs). l = (tangent offset, height above the floor, tangent x, z).
 struct PL{@builtin(position) p:V4,@location(0) w:V3,@location(1) l:V4}
 @vertex fn vl(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->PL{
@@ -446,10 +446,10 @@ let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p
 @fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let r=normalize(p-u.cam.xyz);let n=V3(i.l.w,0.,i.l.z);let sn=1.-2.*step(dot(r,n),0.);
 var d=V3(dot(r,V3(i.l.z,0.,i.l.w)),r.y,max(dot(r,n)*sn,.02));d=select(d,V3(1e-4),abs(d)<V3(1e-4));let s=V3(i.l.x,max(i.l.y,.02),0.);
 let tv=select((V3(-3.4,0.,0.)-s)/d,(V3(3.4,4.2,16.)-s)/d,d>V3(0.));let pz=5.+3.*fract(p.x*.37+p.z*.61);var tz=min(min(tv.x,tv.y),tv.z);var fr=0.;for(var j=0.;j<2.;j+=1.){let t=(6.+j*5.)/d.z;if(t<tz&&abs(s.x+d.x*t-(1.-2.*j)*(pz-6.5)*.45)<.8){tz=t;fr=1.;}}for(var k=1.;k<4.;k+=1.){let t=k*4./d.z;let h=s+d*t;if(t<tz&&(abs(h.x)>2.3||h.y>3.3)){tz=t;fr=1.;}}let q=s+d*tz;
-let m=.5+.25*(sin(q.x*2.3+q.z*1.7+sin(q.y*3.1+q.z*2.))+sin(q.z*1.9-q.y*2.6+sin(q.x*3.7)));let pb=1.-ss(.12,.26,abs(fract(q.z*.25)-.5));
+let m=.6+.2*(sin(q.x*2.3+q.z*1.7+sin(q.y*3.1+q.z*2.))+sin(q.z*1.9-q.y*2.6+sin(q.x*3.7)));let pb=1.-ss(.12,.26,abs(fract(q.z*.25)-.5));
 let pl=exp(-q.x*q.x*.35-(q.z-pz)*(q.z-pz)*.09)*step(q.y,.01);let w2=V2(s.x,s.z-pz);let d2=V2(d.x,d.z);
-let ce=length(w2+d2*clamp(-dot(w2,d2)/dot(d2,d2),0.,tz));let st=(.04*V3(1.,1.6,2.2))*(.3+m)*(.35+.65*select(1.,pb,abs(q.x)>3.3||fr>0.))*(1.+fr*.8);let mo=V3(.5,.68,1.);
-let c=mix(V3(.01,.02,.03),st+mo*pl*.16,exp(-tz*.2))+mo*.02*exp(-ce*ce*.8)*clamp(tz*.3,0.,1.);return vec4(c,length(p-u.cam.xyz));}
+let ce=length(w2+d2*clamp(-dot(w2,d2)/dot(d2,d2),0.,tz));let e=exp(-tz*.3);let ao=.3+.7*ss(0.,1.6,select(min(min(3.4-abs(q.x),4.2-q.y),q.y),2.,fr>0.));let st=V3(.042,.059,.084)*m*ao*(.4+.6*select(1.,pb,abs(q.x)>3.3||fr>0.))*(1.+fr*.5);let mo=V3(.6,.76,1.);
+let c=mix(V3(.005,.011,.018),st+mo*pl*.1,e)+mo*.012*exp(-ce*ce*.8)*clamp(tz*.3,0.,1.);return vec4(c,length(p-u.cam.xyz));}
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
@@ -493,11 +493,11 @@ fn tp(uv:V2,o:f32)->V3{let r=o/V2(textureDimensions(H));
 return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
 @fragment fn bd(@builtin(position) p:V4)->@location(0) V4{return vec4(tp(p.xy*2./V2(textureDimensions(H)),1.),1.);}
 @fragment fn bu(@builtin(position) p:V4)->@location(0) V4{return vec4(tp(p.xy*.5/V2(textureDimensions(H)),.5)*.8,0.);}
-// depth-aware upsample of the half-res shafts: tent over 4x4 taps x depth similarity (no bleed over foreground columns)
+// depth-aware upsample of the half-res shafts: BOX over 4x4 taps x depth similarity (no bleed over foreground columns). The box is load-bearing: the 4x4 Bayer jitter of sf() repeats every 4 half-res texels, and only equal weights over those 4x4 taps average all 16 jitter offsets to exactly .5 step (a tent left .47-.53 per pixel: a regular mesh on far walls where the in-scatter is strong, i.e. open-sky courts)
 fn shf(q:vec2<i32>,dd:f32)->V3{
 let hp=(V2(q)+.5)*.5-.5;let b=floor(hp);let dm=vec2<i32>(textureDimensions(SH))-1;var s=vec3(0.);var ws=0.;
 for(var i=0;i<16;i=i+1){let tq=b+vec2(f32(i&3)-1.,f32(i>>2)-1.);let v=textureLoad(SH,clamp(vec2<i32>(tq),vec2(0),dm),0);
-let w=(2.-abs(tq.x-hp.x))*(2.-abs(tq.y-hp.y))*exp(-12.*abs(v.a-dd)/(dd+1.))+1e-5;s=s+v.rgb*w;ws=ws+w;}
+let w=exp(-12.*abs(v.a-dd)/(dd+1.))+1e-5;s=s+v.rgb*w;ws=ws+w;}
 return s/ws;}
 // scene colour in -> fog, shafts, bloom out (linear HDR). view distance a (dd) in m, 120 = sky; the colour has no alpha.
 fn hook(c:V3,h:V4,px:vec2<i32>)->V3{
