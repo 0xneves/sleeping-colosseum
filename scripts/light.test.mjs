@@ -56,9 +56,12 @@ export default async (t) => {
     assert.ok(fd > 0 && far < 8, `zenith far from the opening ${far} (${fd} cells)`);
     assert.ok(under > oldMax, `fixed ${under} vs unfixed ${oldMax}`);
   });
-  await t('light: A1 look: a door plug (alpha -1) loses its shaft in-scatter, rubble keeps an ambient fill, shafts keep far reach and fade near the lens', () => {
-    assert.match(POST_WGSL, /shf\(px,a\)\*\(1\.-\.85\*clamp\(-h\.a,0\.,1\.\)\)/);
+  await t('light: L2 look: a door plug (hit point outside every live room cell) loses its shaft in-scatter, rubble keeps an ambient fill, shafts keep far reach, a noise floor and fade near the lens, the moon edge is wide', () => {
+    assert.match(POST_WGSL, /shf\(px,a\)\*\(1\.-\.85\*plg\(u\.cam\.xyz\+e\*a\)\*step\(a,100\.\)\)/);
+    assert.doesNotMatch(SOLID_WGSL, /fn fv[^\n]*-1\./);
+    assert.match(POST_WGSL, /l\*\(\.3\+2\.4\*nz\*nz\)/);
+    assert.match(SOLID_WGSL, /sqrt\(\(f32\(k\)\+\.5\)\/6\.\)\*\.0052/);
     assert.match(POST_WGSL, /exp\(-w\.y\*\.09-\.012\*t\)\*\(\.35\+\.65\*ss\(\.5,4\.,t\)\)/);
-    assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.1\*/);
+    assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.12\*/);
   });
 };
