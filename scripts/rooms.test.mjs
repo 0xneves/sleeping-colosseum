@@ -21,9 +21,9 @@ import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
 import { archViews } from '../tools/viewport.mjs';
 
-const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30;
+const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 2946099920], [12345, 2872335576], [0xdeadbeef, 211878038]]; // re-pinned: the END court lost its one-voxel dais (only the END room's records changed)
+const GOLD = [[1, 2284585058], [12345, 1261739924], [0xdeadbeef, 3491998727]]; // re-pinned: the light patch moved onto every doorway's sightline (rooms.js, G1)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -242,6 +242,27 @@ const run = async (t) => {
     });
     stats.area = `real lit area min/avg ${mn.toFixed(2)}/${(sum / n).toFixed(2)} m2 over ${n} rooms`;
   });
+  await t(`rooms: SIGHTLINES, ${N_SIGHT} seeds, every door of every non-END room: the patch centre lies >= 2 m inward inside a 30 degree cone round the door's inward axis (a passage: <= 1 m off it), the eye 1.6 m above the threshold has a clear line to a point above the patch AND to the light column at 1 and 1.8 m, and the floor stays clear half the patch width round it`, () => {
+    let nd = 0, minU = 1e9, maxAng = 0, maxPas = 0;
+    T('sight', () => {
+      for (let i = 0; i < N_SIGHT; i++) {
+        const m = mz(i), d = mkDens(m);
+        for (const o of m.rooms) {
+          if (o.end) continue;
+          const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox, h = Math.min(x1 - x0, z1 - z0) / 2 - 0.05, pas = o.arch == 'straight' || o.arch == 'pass';
+          for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = a && b ? 0.7072 : 1, x = (x0 + x1) / 2 + a * ((x1 - x0) / 2 + h * q), z = (z0 + z1) / 2 + b * ((z1 - z0) / 2 + h * q); assert.ok(d(x, f.fy + 0.5, z) < 0 && d(x, f.fy + 1.5, z) < 0 && d(x, f.fy - 0.1, z) > 0, `seed ${i} room ${o.id}: floor at ${x.toFixed(2)},${z.toFixed(2)} (${h} m outside the patch, round) is not open`); }
+          for (const D of f.doors) {
+            const ox = DXS[D.side], oz = DZS[D.side], a = f.lit[0] - D.p[0], b = f.lit[2] - D.p[2], u = -a * ox - b * oz, v = Math.abs(a * oz - b * ox), eye = [D.p[0], f.fy + 1.6, D.p[2]];
+            assert.ok(u >= 2, `seed ${i} room ${o.id} door to ${D.to}: patch only ${u.toFixed(2)} m inward`);
+            assert.ok(pas ? v <= 1.0001 : v <= 0.5775 * u, `seed ${i} room ${o.id} (${o.arch}) door to ${D.to}: patch ${v.toFixed(2)} m off the axis at ${u.toFixed(2)} m`);
+            for (const q of [[f.lit[0], f.fy + 0.3, f.lit[2]], ...[1, 1.8].map((y) => [f.lit[0] + MX * y, f.fy + y, f.lit[2] + MZ * y])]) assert.ok(rayClear(d, eye, q), `seed ${i} room ${o.id} (${o.arch} ce ${f.ce} lk ${f.lk}) door to ${D.to}: line to ${q.map((v) => v.toFixed(2))} blocked`);
+            nd++; minU = Math.min(minU, u); maxAng = Math.max(maxAng, Math.atan2(v, u) * 57.3); if (pas) maxPas = Math.max(maxPas, v);
+          }
+        }
+      }
+    });
+    stats.sight = `${N_SIGHT} seeds, ${nd} doors: min depth ${minU.toFixed(2)} m, max cone angle ${maxAng.toFixed(1)} deg, max passage axis offset ${maxPas.toFixed(2)} m`;
+  });
   // walkability
   const ST = 0.4; // BFS lattice step (<= .5 m; not a divisor of the .25 m face grid, so nodes rarely sit exactly on a carve face)
   const bfs = (m, d) => {
@@ -343,7 +364,7 @@ const run = async (t) => {
   });
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
   console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}\n     rooms: END view ${stats.endView}`);
-  console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
+  console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
   await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {
     for (const seed of [1, 42]) {

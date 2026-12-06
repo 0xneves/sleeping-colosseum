@@ -45,7 +45,8 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   cy = (L, ax, c, rad, hl) => L.push(rec(1, 0, 0.1, ax, c, 0, [rad, 0, hl], 0.1)),
   hit = (a, b) => a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2],
   dp = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL],
-  lookOf = (o, a) => { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 2][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: 2.25 + r(4) * 0.25, hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
+  lookOf = (o, a) => // an east door shortens the well's room: the patch needs half its width of clear floor, so such a hall is >= 5 m wide
+   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: [1, 2, 3, 0, 1, 2][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: r(3) }; },
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
@@ -88,23 +89,30 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   const Y = o.end ? [fy + 0.25, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6.1] : [fy + 0.75, 2, 3, 3.8, TOP + 0.25], chain = (x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; });
   const rc = [cx - 2.2, cz]; // END: the ring centre lies where the real moon reaches the open floor (the east wall's shadow ends near cx)
   let lit = o.end ? [rc[0] - 0.7, rc[1] - 0.7, rc[0] + 0.7, rc[1] + 0.7] : 0; // END: a small patch at the ring centre; the roofless court is lit by open sky west of cx, the well only adds a slot beyond
-  if (!o.end) for (const [wx, wz] of PD[k.lk && 1]) {
-    const cand = [];
+  const pas = o.arch == 'straight' || o.arch == 'pass', dps = o.doors.map(dp), sd = (x, z, e, px, pz) => { const a = px - e[0], b = pz - e[1], t = mx(0, mn(1, ((x - e[0]) * a + (z - e[1]) * b) / (a * a + b * b))); return Math.hypot(e[0] + a * t - x, e[1] + b * t - z); },
+    // sightline rule: from EVERY doorway the patch centre lies >= 2 m inward inside a 30 degree cone round the door's inward axis (a passage: within 1 m of the axis, the east edge of the well keeps it off the middle), and the cross room's centre column does not stand in front of it
+    sees = (px, pz) => o.doors.every((d, i) => { const [ex, ez] = dps[i], a = px - ex, b = pz - ez, u = -a * DX[d.side] - b * DZ[d.side]; return u >= 2 && Math.abs(a * DZ[d.side] - b * DX[d.side]) <= (pas ? 1.0001 : 0.577 * u) && !(o.arch == 'cross' && sd(cx, cz, ex, ez, px, pz) < 0.95); });
+  let fb = [];
+  if (!o.end) for (const [wx, wz0] of PD[k.lk && 1]) {
+    const wz = wz0 + (o.main ? 0.5 : 0), m = mx(0.25, wx / 2), cand = []; // main-path rooms get a longer patch (more light); the floor around it keeps half its width clear of any wall
     for (let x0 = X; x0 < E; x0 += 0.25) for (let z0 = Z; z0 < S; z0 += 0.25) {
       const x1 = x0 + wx, z1 = z0 + wz;
-      if (!(free(x0, z0, 0.25) && free(x1, z0, 0.25) && free(x0, z1, 0.25) && free(x1, z1, 0.25))) continue;
+      if (!(free(x0, z0, m) && free(x1, z0, m) && free(x0, z1, m) && free(x1, z1, m))) continue;
       if (BL.some((b) => hit([x0, x1, z0, z1], b))) continue;
       if (!(free(x1 + 1, z0, 0.1) && free(x1 + 1, z1 + 0.25, 0.1))) continue;
       const c = chain(x0, x1, z0, z1);
       if (c.slice(0, 3).some((b) => b[1] > E + (hasD(1) ? 0 : 0.75) || b[5] > S + (hasD(2) ? 0 : 0.75))) continue;
       cand.push([x0, z0, x1, z1]);
     }
-    const pool = cand.filter(([x0, z0, x1, z1]) => o.doors.some((d) => { const [ex, ez] = dp(d), mx_ = (x0 + x1) / 2 - ex, mz_ = (z0 + z1) / 2 - ez, u = -mx_ * DX[d.side] - mz_ * DZ[d.side], v = mx_ * DZ[d.side] - mz_ * DX[d.side]; return u > 2.6 && u < 10 && Math.abs(v) > 0.9 && Math.abs(v) < 1.6; })); // prefer a patch beside a doorway's axis (seen through the door from the next room, rubble keeps the lane)
-    if (cand.length) { lit = (pool.length ? pool : cand)[r(pool.length || cand.length)]; break; }
+    const pool = cand.filter(([x0, z0, x1, z1]) => sees((x0 + x1) / 2, (z0 + z1) / 2));
+    if (!fb.length) fb = cand;
+    if (pool.length) { lit = pool[r(pool.length)]; break; }
   }
+  if (!lit && fb.length) lit = fb[r(fb.length)];
   if (!lit) throw Error('no light patch, room ' + o.id);
   const [lx0, lz0, lx1, lz1] = lit, lcx = (lx0 + lx1) / 2, lcz = (lz0 + lz1) / 2, ZN = [lx0 - 0.8, lx1 + 1.5, lz0 - 0.8, lz1 + 0.8], rb = [], an = [];
-  const mound = (x, z, a, b) => { if (!hit([x - a, x + a, z - a, z + a], ZN)) { el(B, 0, [x, fy + 0.05, z], [a, b, a], 0.2); rb.push([x, fy, z, a]); } };
+  const nb = (x, z, a) => hit([x - a, x + a, z - a, z + a], ZN) || dps.some((e) => sd(x, z, e, lcx, lcz) < a + 0.35 || sd(x, z, e, lcx + 2.25, lcz + 0.5) < a + 0.35), // props keep off the patch and off every doorway's line of sight to it and to its light column
+    mound = (x, z, a, b) => { if (!nb(x, z, a)) { el(B, 0, [x, fy + 0.05, z], [a, b, a], 0.2); rb.push([x, fy, z, a]); } };
   const c = chain(lx0, lx1, lz0, lz1), top = k.lk == 2 && !o.end ? 4.4 : c.at(-1)[3];
   if (!o.end) { // the roofless END court needs no well (a staircase of carves would cut the standing stones)
     c.slice(0, -1).forEach((b) => bx(C, 1, b[0], b[1], b[2], b[3], b[4], b[5], 0.1, 0.1));
@@ -123,11 +131,11 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     if (hub) {
       const x0 = cx - hw, x1 = cx + hw, z0 = cz - hd, z1 = cz + hd, m = r(16) | r(16);
       [[x0, z0, 1, 1], [x1, z0, -1, 1], [x0, z1, 1, -1], [x1, z1, -1, -1]].forEach(([x, z, u, v], i) => {
-        if (m >> i & 1 && !hit([mn(x, x + u / 2), mx(x, x + u / 2), mn(z, z + v / 2), mx(z, z + v / 2)], ZN)) bx(B, 0, mn(x, x + u / 2), mx(x, x + u / 2), fy - 0.2, fy + 2 + 0.25 * r(6), mn(z, z + v / 2), mx(z, z + v / 2), 0.04);
+        if (m >> i & 1 && !nb(x + u / 4, z + v / 4, 0.35)) bx(B, 0, mn(x, x + u / 2), mx(x, x + u / 2), fy - 0.2, fy + 2 + 0.25 * r(6), mn(z, z + v / 2), mx(z, z + v / 2), 0.04);
       });
       if (r(3)) {
         const cc = o.arch == 'cross' ? [cx, cz] : [cx + (r(2) * 2 - 1) * (hw - 1.2), cz + (r(2) * 2 - 1) * (hd - 1.2)], tp = r(3) ? ch + 0.1 : fy + 1.2 + 0.4 * r(4);
-        if (!hit([cc[0] - 0.6, cc[0] + 0.6, cc[1] - 0.6, cc[1] + 0.6], ZN)) cy(B, 1, [cc[0], (fy - 0.2 + tp) / 2, cc[1]], 0.5, (tp - fy + 0.2) / 2);
+        if (!nb(cc[0], cc[1], 0.6)) cy(B, 1, [cc[0], (fy - 0.2 + tp) / 2, cc[1]], 0.5, (tp - fy + 0.2) / 2);
       }
     }
     for (let i = 0, n = 1 + r(2); i < n; i++) {
