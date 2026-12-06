@@ -49,7 +49,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
    { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.arch == 'nave' ? { ce: 6, ch: 3.75, fy: r(2) * 0.25, hw: 7, hd: 3, lk: 3 } : o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: o.spawn ? 1 : [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: o.spawn ? 1 : r(3) }; }, // the spawn room is always vaulted with a collapse-hole well: the widest breach of the maze
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
-const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
+const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k, ms) => {
   const L = [[], [], []], [A, B, C] = L, R = mb(o.seed ^ 0x5bd1e995), r = (n) => R() % n, { fy, ch, ce, hw, hd } = k, hasD = (s) => o.doors.some((d) => d.side == s),
     X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, cx = (X + E) / 2, cz = (Z + S) / 2, FR = [], BL = [], hub = o.arch != 'straight' && !o.end, nv = ce == 6, dc = (d) => [(d.cx + 0.5) * CELL, (d.cz + 0.5) * CELL],
     free = (x, z, m) => FR.some((q) => x >= q[0] + m && x <= q[1] - m && z >= q[2] + m && z <= q[3] - m), d0 = o.doors[0], ax = d0.side & 1 ? 0 : 2, aw0 = AW[d0.type];
@@ -204,14 +204,14 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   let hs = 2166136261;
   for (const v of u32) hs = M(hs ^ v, 16777619);
   const [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0;
-  let sk = sg; while (![...Array(o.end ? 8 : 1)].every((_, i) => gk(sk % 65521 + i))) sk++;
+  const sk = o.end ? (25530 + 13104 * (ms & 127)) % 65521 : (47406 + 7971 * (ms + o.id & 255)) % 65521; // sigil seeds from pre-verified progressions (scripts/sigil.test.mjs checks every member): a wall room takes slot maze seed + id; the END ring takes 8 consecutive seeds from a second one
   for (let i = 0; i < 3; i++) an.push(hub || o.end ? [cx + (i & 1 ? 1 : -1) * (hw - 0.5 > 5 ? 5 : hw - 0.5), fy, cz + (i & 2 ? 1 : -1) * (hd - 0.5 > 5 ? 5 : hd - 0.5)] : [ax ? cx + (i - 1) * 2 : cx + (aw0 - 0.3), fy, ax ? cz + (aw0 - 0.3) : cz + (i - 1) * 2]);
   const ly = fy, OT = o.end ? 6.1 : TOP, info = {
     id: o.id, arch: o.arch, hash: hs >>> 0, fy, ch, ce, lk: k.lk, hw: o.end ? 0 : hub ? hw : 0, hd: o.end ? 0 : hub ? hd : 0, nl: C.length, cell: [X, Z, E, S],
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
-    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sk, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sk % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sk },
+    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sk, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sk + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sk },
     rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: cis ? 4 : nv ? 1 : (sg >>> 5) % 5, density: nv ? 1 : o.spawn ? 0.9 : cis ? 0.7 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
@@ -229,7 +229,7 @@ export const roomsOf = (m) => {
     const sh = (o) => m.rooms.filter((p) => !p.end && looks[p.id][f] == looks[o.id][f]).length > 1, o = !m.rooms.some((p) => !p.end && looks[p.id][f] == v) && [...m.rooms].reverse().find((p) => !p.end && sh(p) && p.doors.every((d) => differ(looks[d.to], { ...looks[p.id], [f]: v })));
     if (o) looks[o.id] = { ...looks[o.id], [f]: v };
   }
-  const rs = m.rooms.map((o) => mk(o, looks[o.id])), parts = [0, 1, 2].flatMap((p) => rs.map((q) => q.L[p])), recs = new F(parts.reduce((a, b) => a + b.length, 0));
+  const rs = m.rooms.map((o) => mk(o, looks[o.id], m.seed)), parts = [0, 1, 2].flatMap((p) => rs.map((q) => q.L[p])), recs = new F(parts.reduce((a, b) => a + b.length, 0));
   let at = 0;
   for (const p of parts) recs.set(p, at), at += p.length;
   c = { recs, n: recs.length / 12, own: rs.map((q) => q.own), info: rs.map((q) => q.info), sec: [] };
@@ -251,34 +251,6 @@ export const roomSector = (m, id) => {
   const prims = new F(L);
   return c.sec[id] = { origin, dims, vox: VOX, prims, n: prims.length / 12, own: c.own[id].length / 12 };
 };
-
-// A glyph seed is drawn only if its figure (JS twin of the WGSL sgl, 48 x 48 raster) neither mirrors about the vertical axis (overlap < 0.7: a face, a helmet) nor encloses a hole (a ring, a visor); a seed that does is skipped (sk++ at the descriptor).
-const H = Math.hypot, AB = Math.abs, Fl = Math.floor, CO = Math.cos, SI = Math.sin, AT = Math.atan2, bt = (f) => new Uint32Array(new F([f]).buffer)[0],
-  hu = (x) => { let h = M(x, 747796405) + 2891336453 >>> 0; h = M(h >>> (h >>> 28) + 4 ^ h, 277803737); return (h >>> 22 ^ h) >>> 0; },
-  hr = (a, b, c) => (hu(hu((hu(bt(a)) ^ bt(b)) + bt(c))) >>> 8) / 16777216,
-  gl = (s) => {
-    const R = (a, b) => hr(s, a, b), w = R(9, 1) * 4 | 0, P = [0, 1, 2, 3].map((k) => { const a = 6.283 * (k * 0.22 + 0.1 * R(k, 6) + R(7, 6)), r = 0.35 + 0.55 * R(k, 7); return [r * CO(a), r * SI(a)]; });
-    return (x, y) => {
-      const e = H(x, y); let d;
-      if (w < 1) { const a = AT(y, x) / 1.2566 + R(3, 3), k = Fl(a), h = R(k, 1); d = h < 0.25 ? 9 : AB(e - 0.4 - 0.2 * R(0, 0) - 0.45 * (a - k) ** (0.7 + 0.8 * R(2, 2)) + 0.07 * h); }
-      else if (w < 2) { const r = 0.35 + 0.55 * R(1, 2), a = 6.283 * R(2, 2), t = 0.2 + 0.5 * R(4, 2), v = (AT(y, x) - a) / 6.2832 + 0.5, g = AB(v - Fl(v) - 0.5) * 6.2832, k = mx(g, 0.6 + 1.2 * R(3, 2)); d = mn(H(e * CO(g) - r * CO(k), e * SI(g) - r * SI(k)), H(x - CO(a) * r * t, y - SI(a) * r * t) - 0.1); }
-      else if (w < 3) { const o = R(1, 4) - 0.5, a = x - o - 0.3 * Math.sign(o), u = AB(a), L = a < 0 ? 0.5 : 0, v = (y - u * (0.5 + L)) / 0.46 + L, k = Fl(v + 0.5); d = mn(u < 0.2 + 0.9 * R(k, 5 + L) ? AB(v - k) * 0.35 : 9, y < R(3, 5) ? u : 9); }
-      else d = mn(...[0, 1, 2].map((i) => { const [ax, ay] = P[i], [bx, by] = P[i + 1], lx = bx - ax, ly = by - ay, h = mn(mx(((x - ax) * lx + (y - ay) * ly) / (lx * lx + ly * ly), 0), 1); return H(x - ax - lx * h, y - ay - ly * h); }), ...P.map((p) => H(x - p[0], y - p[1]) - 0.1));
-      return mx(d, 0.32 - e);
-    };
-  };
-export const gk = (s) => {
-    const f = gl(s), N = 48, Z = N * N, K = 2.4 / N, g = [], C = [], D = [...Array(Z).keys()];
-    let a = 0, b = 0;
-    for (const i of D) g.push(f((i % N + 0.5) * K - 1.2, 1.2 - ((i / N | 0) + 0.5) * K) < 0.1);
-    for (const i of D) { const q = g[i - i % N * 2 + N - 1]; a += g[i] && q; b += g[i] || q; }
-    const fill = (v, i, c) => { const o = [i]; v[i] = 1; for (let j = 0; j < o.length; j++) for (let k = 0; k < 9; k++) { const X = o[j] % N + k % 3 - 1, Y = (o[j] / N | 0) + (k / 3 | 0) - 1, q = Y * N + X; if (X >= 0 && Y >= 0 && X < N && Y < N && !v[q] && (c || k % 2)) v[q] = 1, o.push(q); } return o; }, z = g.slice(), v = g.map((c) => !c);
-    for (const i of D) if (i < N || i >= Z - N || i % N % (N - 1) < 1) z[i] || fill(z, i);
-    for (const i of D) if (!z[i] && fill(z, i).length > 5) return 0;
-    for (const i of D) if (!v[i]) { const o = fill(v, i, 1), n = o.length, u = o.map((p) => p % N), t = o.map((p) => p / N | 0), m = (l) => (l.reduce((p, q) => p + q) / n + 0.5) * K, e = (l) => (mx(...l) - mn(...l) + 1) * K; C.push({ a: n / Z, x: m(u) - 1.2, y: 1.2 - m(t), w: e(u), h: e(t) }); }
-    const B = C.filter((c) => c.a < 0.06 && c.w < 0.8 && c.h < 0.8 && c.y > 0.05); // two compact marks side by side over one wide low curve: a face
-    return a / b < 0.7 && C.length > 0 && C.length < 9 && !B.some((p) => B.some((q) => AB(p.y - q.y) < 0.2 && AB(p.x + q.x) < 0.25 && AB(p.x - q.x) > 0.3 && C.some((c) => c.y < mn(p.y, q.y) - 0.3 && c.w >= 0.6 && c.h <= 0.6 * c.w)));
-  };
 
 // Puts the room's sigil on a real wall: from the room centre rays go outward at eye height (fy + 1.7) in the four directions, the door wall first, at lateral offsets beside the threshold then the others; the first hit whose 1.2 x 1.2 m box is one flat rock face with air in front wins
 // (dens(x,y,z) < 0 = air, any density of the room: CPU twin or tests). Sets info.sigil.pos / n once (END keeps the ring on the court floor) and returns the sigil; null pos entries stay [0,0,0] with n [0,0,0] (nothing drawn) if no wall qualifies.

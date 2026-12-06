@@ -1,7 +1,7 @@
 // Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 standing slabs around the ring centre). No colour of its own: carved relief faintly lit where the moon grazes.
 import assert from 'node:assert/strict';
 import { gen } from '../src/gen.js';
-import { roomsOf, roomSector, placeSigil, gk } from '../src/rooms.js';
+import { roomsOf, roomSector, placeSigil } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { gridDens } from '../src/decor.js';
 import { mkDens } from './rooms.test.mjs';
@@ -143,10 +143,24 @@ export default async (t) => {
     }
     console.log(`     ${places.length} placed glyph seeds, worst mirror overlap ${worst.toFixed(2)}`);
   });
-  await t('sigil: the product skip rule (rooms.js gk, the JS twin the descriptor uses) agrees with this test\'s full criterion (not face-like, mirror < 0.7, no hole, 1-8 marks) on every glyph seed tried (SIGILALL=65521 tries all of them: ~5 min)', () => {
-    const n = +process.env.SIGILALL || (process.env.SWEEP ? 6000 : 600); let rej = 0, dis = 0;
-    for (let s = 0; s < n; s++) { const f = (x, y) => sgl(x, y, s), c = comps(raster(f)).length, ok = !bad(f) && mirrorIoU(f) < 0.7 && c >= 1 && c <= 8; rej += !ok; if (ok != !!gk(s)) { dis++; console.log('     disagree', s, ok, 'face', faceLike(comps(raster(f))), 'mirror', mirrorIoU(f).toFixed(3), 'holes', holes(f), 'centre', centreMark(f), 'marks', c); } }
-    console.log('     seeds', n, 'rejected by the criterion', rej, 'product disagreements', dis); assert.equal(dis, 0);
+  // The product draws sigil seeds only from two pre-verified arithmetic progressions (rooms.js, constants mirrored here): wall rooms (47406 + 7971 k) % 65521, k < 256; the END ring 8 consecutive seeds from (25530 + 13104 k) % 65521, k < 128.
+  const WALL = Array.from({ length: 256 }, (_, k) => (47406 + 7971 * k) % 65521), ENDB = Array.from({ length: 128 }, (_, k) => (25530 + 13104 * k) % 65521);
+  const pass = (s) => { const f = (x, y) => sgl(x, y, s), c = comps(raster(f)).length; return !bad(f) && mirrorIoU(f) < 0.7 && c >= 1 && c <= 8; };
+  await t('sigil: every seed of both progressions (256 wall seeds, 128 x 8 END stones) passes the full criterion (not face-like, mirror < 0.7, no hole, 1-8 marks); the wall progression covers all four constructions', () => {
+    const bad8 = [...WALL, ...ENDB.flatMap((b) => [...Array(8).keys()].map((i) => b + i))].filter((s) => !pass(s));
+    assert.deepEqual(bad8, [], 'failing progression seeds');
+    assert.equal(new Set(WALL).size, 256); assert.ok(ENDB.every((b) => b + 7 < 65521));
+    const kc = [0, 0, 0, 0]; WALL.forEach((s) => kc[kindOf(s)]++); console.log('     wall progression kinds', kc.join('/')); assert.ok(kc.every((c) => c >= 38), 'every construction at >= 15%');
+  });
+  await t('sigil: every sigil seed the mazes place is a member of a progression, distinct within its maze; the known bad seed 2258 fails the criterion and is in neither', () => {
+    const wall = new Set(WALL), endb = new Set(ENDB);
+    for (const m of MZ) {
+      const info = roomsOf(m).info, ws = info.filter((f) => !f.sigil.ring).map((f) => f.sigil.seed), rg = info.find((f) => f.sigil.ring).sigil;
+      assert.ok(ws.every((s) => wall.has(s)), 'wall seeds in the progression'); assert.equal(new Set(ws).size, ws.length, 'distinct wall slots in a maze');
+      assert.ok(endb.has(rg.seed) && rg.ring.every((r, i) => r[3] == rg.seed + i), 'END stones = base + i, base in the progression');
+      assert.equal(new Set([...ws, ...rg.ring.map((r) => r[3])]).size, ws.length + 8, 'no placed seed shared in a maze');
+    }
+    assert.ok(places.every(pass), 'all placed seeds pass'); assert.ok(!pass(2258), '2258 fails'); assert.ok(!wall.has(2258) && !ENDB.some((b) => b <= 2258 && 2258 <= b + 7));
   });
   await t('sigil: every wall sigil of a maze and all eight END stones get a different glyph (pairwise raster overlap < 0.85, 3 mazes)', () => {
     let worst = 0;
