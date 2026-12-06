@@ -10,10 +10,13 @@ import { fix } from './fixture.mjs';
 import { TOP } from '../src/rooms.js';
 
 let pass = 0, fail = 0;
+const failed = [];
 const t = async (name, fn) => {
   try { await fn(); pass++; console.log('ok   ' + name); }
-  catch (e) { fail++; console.log('FAIL ' + name + '\n' + e.message); }
+  catch (e) { fail++; failed.push(name + '\n    ' + String(e && e.message).split('\n')[0].slice(0, 300)); console.log('FAIL ' + name + '\n' + (e && e.message)); }
 };
+// a suite file that throws while loading or running counts as one failure; the remaining files still run
+const suite = async (file) => { try { await (await import(file)).default(t); } catch (e) { fail++; failed.push('[suite crashed] ' + file + '\n    ' + String(e && e.message).split('\n')[0].slice(0, 300)); console.log('FAIL suite ' + file + ' crashed\n' + (e && e.stack)); } };
 const build = (...x) => spawnSync(process.execPath, ['build.mjs', '--out', 'dist/.check.html', ...x], { encoding: 'utf8' });
 
 await t('util.rng is deterministic per seed', () => {
@@ -177,20 +180,23 @@ await t('timing (informational)', () => {
   console.log(`     room ${DIMS.join('x')} cpu field + surface nets ${tMesh.toFixed(0)} ms (${mesh.vcount} v, ${nt} t)`);
   console.log(`     synthetic ${SW.join('x')}: field build ${tw.toFixed(0)} ms, surface nets ${tws.toFixed(0)} ms (${wm.vcount} v, ${wm.idx.length / 3} t)`);
 });
-await (await import('./tools.test.mjs')).default(t);
-await (await import('./measure.test.mjs')).default(t);
-await (await import('./decor.test.mjs')).default(t);
-await (await import('./light.test.mjs')).default(t);
-await (await import('./flora.test.mjs')).default(t);
-await (await import('./walk.test.mjs')).default(t);
-await (await import('./menu.test.mjs')).default(t);
-await (await import('./sigil.test.mjs')).default(t);
-await (await import('./gpu.test.mjs')).default(t);
-await (await import('./gov.test.mjs')).default(t);
-await (await import('./shard.test.mjs')).default(t);
-await (await import('./gen.test.mjs')).default(t);
-await (await import('./rooms.test.mjs')).default(t);
-await (await import('./stream.test.mjs')).default(t);
-await (await import('./boot.test.mjs')).default(t);
+await suite('./tools.test.mjs');
+await suite('./measure.test.mjs');
+await suite('./decor.test.mjs');
+await suite('./light.test.mjs');
+await suite('./flora.test.mjs');
+await suite('./walk.test.mjs');
+await suite('./menu.test.mjs');
+await suite('./sigil.test.mjs');
+await suite('./gpu.test.mjs');
+await suite('./gov.test.mjs');
+await suite('./shard.test.mjs');
+await suite('./gen.test.mjs');
+await suite('./rooms.test.mjs');
+await suite('./stream.test.mjs');
+await suite('./boot.test.mjs');
 console.log(`${pass} passed, ${fail} failed`);
-process.exit(fail || !pass ? 1 : 0);
+if (failed.length) console.log(`\nFAILED TESTS (${failed.length}):\n` + failed.map((n) => '  - ' + n).join('\n'));
+if (!pass) console.log('NO TESTS PASSED');
+process.exitCode = fail || !pass ? 1 : 0;
+process.exit();
