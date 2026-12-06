@@ -18,7 +18,7 @@
 // RISE (P = 0..1 over TRISE s, driven through the KF knot tables): shudder, the columns draw in and plant one by one, the stele presses up, a catch and slight sink halfway, the feet draw in, the final lift, the slabs settle, the head lifts last.
 /* global DEV */
 const DV = typeof DEV > 'u' || DEV; // test-only exports (IKA, JLIM, the full I) exist in Node and dev builds, never in the release bundle
-const NM = 17, NE = 8, DT = 1 / 60, PI = Math.PI, E = 45 / 35, CX = 108, RC = 22, WR = 24, TRISE = 15.8, SAFE = 1.5, TAU = 2 * PI, mn = Math.min, mx = Math.max, { sqrt: sq, sin, cos, atan2: at2, abs, round: rnd, exp: ex, asin, pow: pw, ceil: cei } = Math;
+const NM = 17, NE = 8, DT = 1 / 60, PI = Math.PI, E = 45 / 35, CX = 108, WR = 24, TRISE = 15.8, SAFE = 1.5, TAU = 2 * PI, mn = Math.min, mx = Math.max, { sqrt: sq, sin, cos, atan2: at2, abs, round: rnd, exp: ex, asin, pow: pw, ceil: cei } = Math;
 const LL = 7.2, LH = 7.1, LA = 8, LG = 4.4, DMF = 0.985, AMIN = 0.5236, ORD = [2, 0, 3, 1], TS = 2, LIFT = [2.6, 2.4, 2.2, 2.2], SPH = [0.3, 0.9, 1.5], WY = 1.8, PY0 = 2.1, PY1 = 9.4;
 const HN = [9.5, 9.5, -2.6, -2.6], HM = [5.2, 5.4, 4.8, 4.8], SLOT = 2.1, RATE = 6 * PI / 180, DF = [-1, 4, -9, -8], DL = [11.5, -11.5, 4.8, -4.8]; // HN/HM standing homes (forward, left) per limb; DF/DL dormant forward, left offsets from the body origin (the toppled column sections lie at different angles)
 // rise knots (P, value) per channel: 0 torso pitch, 1 pelvis height, 2 pelvis forward, 3 lintel settle, 4 head, 5 shudder; flattened into KT at load. RS: limb, P window start, end
@@ -40,6 +40,7 @@ for (let i = 0; i < 4; i++) { // limbs: upper (wide at the shoulder / hip), lowe
   SD.push([r, hy, r * (a ? 1 : 1.1), t, a ? 1 : 0, 0, a ? 1 : 0], [r * t, hy, r * t * (a ? 1 : 1.1), a ? 0.78 : 0.9, a ? 1 : 0, i == 0 ? 0x40 : 0, 5 + 3 * i], [[1.9, 3.1, 2.7, 2.8][i], 1, [2.3, 3.4, 3.2, 3.1][i], 1, 0, i == 0 ? 1 : 0, 6 + 3 * i]);
 }
 SD.forEach((d, i) => SH.set([...d.slice(0, 5), i * 7919 + 13, d[5], d[6]], i * 8));
+const RK = [0, 1, 2, 3].map((i) => 3 + sq(SH[(7 + 3 * i) * 8] ** 2 + SH[(7 + 3 * i) * 8 + 2] ** 2)), RCL = RK.map((k) => 24.2 + 3 * E - E * k), MX = 84.4, MZ = -6.3; // RK: a plinth's radius + 3 m; RCL: the largest floor ring radius its contact may take so that the whole plinth disc stays on the flat floor (the real field is flat to +-6 cm out to r 24.4); (MX, MZ) = the arena respawn rs (quality.js): no plinth lands within RK of it (the stray stone beside it, and the walker's respawn)
 let G = arenaGround;
 const er = (x, z) => sq((x - CX) * (x - CX) + z * E * z * E); // the floor ring radius r (layout.js)
 export function arenaGround(x, z) { const r = er(x, z); return r <= 25 ? 5.8 : 5.8 + 0.33 * mn(18, cei((r - 25) / 1.01)); }
@@ -154,9 +155,15 @@ function plan(i, walk) { // landing spot of limb i: home at the predicted pose (
   let tx = S[4] + S[7] * 0.7 + fx * hn + lx * hm, tz = S[5] + S[8] * 0.7 + fz * hn + lz * hm;
   const rw = S[30] > 9.3 ? 12 : 3.6, dx = tx - S[24], dz = tz - S[25], dd = sq(dx * dx + dz * dz);
   if (dd < rw) { tx = S[24] + (dd ? dx / dd : 1) * rw; tz = S[25] + (dd ? dz / dd : 0) * rw; }
-  const rr = er(tx, tz); if (rr > RC) { tx = CX + (tx - CX) * RC / rr; tz = tz * RC / rr; }
+  const mx = tx - MX, mz = tz - MZ, md = sq(mx * mx + mz * mz); if (md < RK[i]) { tx = MX + (md ? mx / md : 1) * RK[i]; tz = MZ + (md ? mz / md : 0) * RK[i]; } // keep the respawn point clear
+  const rr = er(tx, tz), rc = RCL[i]; if (rr > rc) { tx = CX + (tx - CX) * rc / rr; tz = tz * rc / rr; }
   CT[o + 4] = tx; CT[o + 5] = tz; CT[o + 10] = hp;
   S[45] = sq((tx - CT[o]) * (tx - CT[o]) + (tz - CT[o + 1]) * (tz - CT[o + 1]));
+}
+function blk() { // 1 when the floor edge pulls a hand's stride target in by more than 2.8 (ring radius): the body cannot advance any further toward this walker
+  const fx = cos(S[6]), fz = sin(S[6]);
+  for (let i = 0; i < 2; i++) { const hm = i ? -HM[i] : HM[i], tx = S[4] + S[7] * 0.7 + fx * (HN[i] + 3.1) + fz * hm, tz = S[5] + S[8] * 0.7 + fz * (HN[i] + 3.1) - fx * hm; if (er(tx, tz) - RCL[i] > 2.8) return 1; }
+  return 0;
 }
 function plant(i) {
   const o = i * 12, n = S[29]++ % NE * 5, d = sq((CT[o + 4] - CT[o + 2]) * (CT[o + 4] - CT[o + 2]) + (CT[o + 5] - CT[o + 3]) * (CT[o + 5] - CT[o + 3])), st = 0.7 + 0.3 * mn(1, d / 4);
@@ -176,8 +183,8 @@ export function step(dt, wx, wy, wz) {
   const mode = S[1];
   let dm = dt;
   if (mode > 0 && cl()) dm = 0;
-  if (mode == 1) for (let k = 0; k < 4; k++) { const i = RS[k][0], o = i * 12; if (CT[o + 7] && CT[o + 6] >= 0.8 && (CT[o + 4] - wx) * (CT[o + 4] - wx) + (CT[o + 5] - wz) * (CT[o + 5] - wz) < 13.7) dm = 0; } // hover above a landing spot near the walker
-  S[28] = dm ? 0 : 1;
+  if (mode == 1) { let hv = 0; for (let k = 0; k < 4; k++) { const i = RS[k][0], o = i * 12; if (CT[o + 7] && CT[o + 6] >= 0.8 && (CT[o + 4] - wx) * (CT[o + 4] - wx) + (CT[o + 5] - wz) * (CT[o + 5] - wz) < 13.7) hv = 1; } S[55] = hv ? S[55] + dt : 0; if (hv && S[55] < 1.5) dm = 0; } // hover above a landing spot near the walker, at most 1.5 s
+  S[28] = dm ? 0 : 1; S[58] = dm ? mx(0, S[58] - dt * 0.25) : S[58] + dt; // S[58]: pressure = how long the safety rule has held it still (decays slowly): collide shoves the walker clear from 1 s on
   if (!dm) S[7] = S[8] = S[18] = S[19] = 0;
   if (mode == 0) { if (er(wx, wz) < WR) { S[1] = 1; DV && (S[2] = S[0]); } }
   else if (mode == 1) {
@@ -197,17 +204,19 @@ export function step(dt, wx, wy, wz) {
     // head: eased angular speed (yaw <= 22 deg/s, accel <= 30 deg/s^2; pitch slower), limits yaw +-75, pitch -35..+15 deg relative to the body
     const hr = hb - S[6];
     for (let k = 0; k < 2; k++) { const lo = k ? -0.61 : -1.309, hi = k ? 0.26 : 1.309, v = k ? 0.2 : 0.384, ac = k ? 0.3 : 0.52, ta = mn(hi, mx(lo, k ? at2(wy + 1.5 - S[39], dist) : hr - TAU * rnd(hr / TAU))); S[14 + k] += mn(ac * dm, mx(-ac * dm, mn(v, mx(-v, 1.2 * (ta - S[12 + k]))) - S[14 + k])); S[12 + k] = mn(hi, mx(lo, S[12 + k] + S[14 + k] * dm)); }
-    const turn = abs(err) > 0.05, fwd = S[30] > (S[1] == 3 ? 11.0 : 12.8) && abs(err) < 0.45, aw = S[27] > 2.5, a = S[26];
+    if (S[57] > 3 && abs(S[30] - S[59]) > 2.5) S[57] = 0; // S[57]: slots in a row that wanted to advance but could not move a limb (latched: hold, until the walker's distance changes by 2.5 m)
+    const turn = abs(err) > 0.05, fwd = S[30] > (S[1] == 3 ? 11.0 : 13.8) && abs(err) < 0.45 && S[57] < 4 && !blk(), aw = S[27] > 2.5, a = S[26];
     S[34] = aw && (turn || fwd) ? 1 : 0;
     if (a >= 0) {
       const o = a * 12;
-      if (!(CT[o + 6] >= 0.8 && sq((CT[o + 4] - wx) * (CT[o + 4] - wx) + (CT[o + 5] - wz) * (CT[o + 5] - wz)) < 3.7)) CT[o + 6] = mn(1, CT[o + 6] + dm / TS); // hover above a landing spot within 3.7 m of the walker (never plants < 3 m)
+      const hv = CT[o + 6] >= 0.8 && sq((CT[o + 4] - wx) * (CT[o + 4] - wx) + (CT[o + 5] - wz) * (CT[o + 5] - wz)) < 3.7; S[55] = hv ? S[55] + dt : 0;
+      if (!hv || S[55] > 1.5) CT[o + 6] = mn(1, CT[o + 6] + dm / TS); // hover above a landing spot within 3.7 m of the walker, at most 1.5 s, then set down (the safety rule keeps every mass 1.5 m off the walker)
       swing(a);
       if (CT[o + 6] >= 1) plant(a);
     } else if (S[34] && dm && S[32] >= SLOT && S[54] > 1.3) {
       const i = ORD[S[31]++ & 3]; // one limb per slot; a limb with nothing to do passes its slot (keeps the 4-slot cycle)
       S[32] = 0; plan(i, fwd);
-      if (S[45] > 0.35) lift(i);
+      if (S[45] > 0.35) lift(i), S[57] = 0; else if (fwd && ++S[57] > 3) S[59] = S[30];
     }
     S[32] += dm; S[54] = S[34] ? S[54] + dm : 0; // a lift needs the lean to have been on for 1.3 s
     S[1] = !aw ? 2 : S[26] >= 0 || S[34] ? 3 : 4;
@@ -234,12 +243,12 @@ export function step(dt, wx, wy, wz) {
 // collide: reg = Float64Array [cx, cz, semi x, semi z], the ground region the walker may be in. p = feet [x, y, z]. Returns 0 resolved / 1 unresolved.
 function ee(p, reg) { return ((p[0] - reg[0]) / reg[2]) * ((p[0] - reg[0]) / reg[2]) + ((p[2] - reg[1]) / reg[3]) * ((p[2] - reg[1]) / reg[3]); }
 export function collide(p, reg) {
-  const in0 = ee(p, reg) <= 1;
+  const in0 = ee(p, reg) <= 1, sh = 0.3 + mn(2, mx(0, (S[58] - 1) * 0.6)); // a giant held still by the safety rule for > 1 s widens its collider by 0.6 m/s (up to 2 m, 0.5 m past the 1.8 m safety rule) and shoves the walker clear
   for (let it = 0; it < 40; it++) {
     let mv = 0;
     for (let k = 0; k < 3; k++) for (let i = 0; i < NM; i++) {
       W[0] = p[0]; W[1] = p[1] + SPH[k]; W[2] = p[2]; bd(i);
-      const pen = 0.3 - W[9];
+      const pen = sh - W[9];
       if (pen <= 1e-4) continue;
       const hl = sq(W[6] * W[6] + W[8] * W[8]); mv = 1;
       if (hl > 0.3) { const s = (pen + 1e-3) / hl; p[0] += W[6] / hl * s; p[2] += W[8] / hl * s; } // prefer a horizontal push
@@ -251,6 +260,7 @@ export function collide(p, reg) {
     }
     if (!mv) return 0;
   }
+  S[58] = 0; // the shove found no way out (pinned between masses): give it up, the safety rule keeps holding the giant
   return 1; // 40 passes and still pushing: unresolved
 }
 // END HOT
