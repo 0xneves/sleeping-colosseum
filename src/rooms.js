@@ -12,11 +12,11 @@
 //                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2.6 m touches the box (raw rock distances up to there agree between sectors), in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
 //                           own = how many of them are the room's own (all of them).
-//   roomInfo(maze, id)   -> descriptor { id, arch, hash (uint32 of the own records), fy (floor y: 0 or .25), ch (ceiling y 3.25/3.5), ce (ceiling: 0 flat,
+//   roomInfo(maze, id)   -> descriptor { id, arch, hash (uint32 of the own records), fy (floor y: 0 or .25), ch (ceiling y 3.25/3.5), ce (ceiling: 0 flat, 5 flat on three beams,
 //                           1 vaulted bays + dome, 2 corbel / stepped, 3 collapsed, 4 open court), lk (light shape 0 blade, 1 collapse hole, 2 oculus),
 //                           hw, hd (half sizes of the hall, 0 if none), nl (how many of the last own records are the light well), cell:[x0,z0,x1,z1],
 //                           doors:[{ to, side, type, w, h, p:[x,fy,z] edge centre on the floor }],
-//                           lit:[x,fy,z] centre of the moonlit floor patch, litBox:[x0,z0,x1,z1] (area = its w*d >= 1.5 m2; test points = the centre
+//                           lit:[x,fy,z] centre of the moonlit floor patch (inside a 30 degree cone round EVERY door's inward axis, <= 1 m off it in a passage, half its width clear of any wall; main-path rooms get a longer patch, dead ends a shorter one), litBox:[x0,z0,x1,z1] (area = its w*d >= 1.5 m2; test points = the centre
 //                           and the centre +- a quarter of each side), open:[x,TOP,z] centre of the roof opening (on the moon ray above lit),
 //                           sigil:{ pos, n (unit normal), seed } first set beside the first door, then moved onto a real jamb / wall face by placeSigil (END: a court of a ring of
 //                           eight standing stones on a flush floor, ring:[[x,y,z,seed] x 8], pos = first of ring), rubble:[[x,y,z,r]], growth:{ seed, kind 0..4, density, anchors:[3 floor points] }, flies:[anchors] (few rooms,
