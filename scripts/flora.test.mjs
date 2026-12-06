@@ -40,6 +40,16 @@ export default async (t) => {
       tot.forEach((v, k) => assert.ok(v <= Math.floor(GCAP[k] * qf) , `global cap kind ${k}: ${v}`));
     }
   });
+  await t('flora.rooms: the nave (2-cell hall) grows lush: its own 1.5 share of the caps (END 2 + two naves 3 + nine rooms still <= the global caps), caps hold, >= 1.5x the plants of an ordinary room, its dominant kind differs from its door neighbours', () => {
+    for (let k = 0; k < 5; k++) assert.ok(roomCap(1, true)[k] + 2 * roomCap(1, false, true)[k] + 9 * roomCap(1)[k] <= GCAP[k], 'share budget kind ' + k);
+    for (const seed of [1, 42, 7]) for (const qf of [1, 0.4]) {
+      const m = gen(seed), nv = m.rooms.find((o) => o.arch == 'nave'), { o, dn, g } = room(m, nv.id, qf), cap = roomCap(qf, false, true), kinds = growKinds(roomsOf(m).info), [X0, Z0, X1, Z1] = o.cell;
+      g.draws.forEach((d, k) => assert.ok(d[2] <= cap[k], `seed ${seed} nave kind ${k}: ${d[2]} > ${cap[k]}`));
+      for (let i = 0; i < g.inst.length / 12; i++) { const [x, , z] = g.inst.subarray(i * 12, i * 12 + 3); assert.ok(x >= X0 && x <= X1 && z >= Z0 && z <= Z1, `seed ${seed}: plant outside the hall`); }
+      for (const d of nv.doors) assert.notEqual(kinds[nv.id], kinds[d.to], `seed ${seed}: nave and neighbour ${d.to} share a dominant kind`);
+      if (qf == 1) { const mean = [0, 1, 2, 3, 4, 5].map((id) => room(m, id).g.inst.length / 12).reduce((a, b) => a + b) / 6; assert.ok(g.inst.length / 12 >= 1.5 * mean, `seed ${seed} nave ${g.inst.length / 12} vs ordinary ${mean}`); }
+    }
+  });
   await t('flora.rooms: every instance sits inside its room cell box on a real surface (<= 0.1 m, air above; vines hang from a ceiling with air below), none inside a door corridor, fungi only in dead ends', () => {
     let n = 0;
     for (const seed of [1, 42]) { const m = gen(seed); for (const id of set12(m)) {

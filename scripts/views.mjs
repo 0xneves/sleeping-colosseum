@@ -6,12 +6,11 @@
 import { gen } from '../src/gen.js';
 import { roomsOf, roomInfo } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
-import { views as poses } from '../src/poses.js';
 
 const OUT = [[0, -1], [1, 0], [0, 1], [-1, 0]], E = 1.65, r4 = (v) => +v.toFixed(3);
 const args = process.argv.slice(2), label = args.includes('--label') ? args[args.indexOf('--label') + 1] : 'r1a', seamOnly = args.includes('--seam-only');
 const seeds = args.filter((a, i) => /^\d+$/.test(a) && args[i - 1] !== '--label').map(Number), S = seeds.length ? seeds : [7, 1, 22];
-const cam = (p, t) => [...p, Math.atan2(t[2] - p[2], t[0] - p[0]), Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), 0.8].map(r4).join(',');
+const cam = (p, t, fov = 0.8) => [...p, Math.atan2(t[2] - p[2], t[0] - p[0]), Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov].map(r4).join(',');
 
 export const extras = (seed) => {
   const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), air = (x, y, z) => dn(x, y, z) < -0.3, I = (id) => roomInfo(m, id), out = {};
@@ -35,13 +34,27 @@ export const extras = (seed) => {
   }
   const lw = R.find((f, i) => i > 0 && f.id != m.end && f.lit) || R[1], lp = [lw.lit[0], lw.fy + E, lw.lit[2]];
   out.seam3 = { room: lw.id, cam: cam(lp, [lw.open[0], lw.open[1] + 1, lw.open[2]]) }; // under the patch, looking up the moon ray through the roof opening
+  const spot = (f, T, C) => C.find((p) => clear(p, T) && air(p[0], f.fy + 0.4, p[2])) || C[0]; // the first standing spot with a clear line to T
+  const cs = m.rooms.find((o) => o.arch == 'cistern'); // rew: from outside the cistern's door looking in at its moon patch; rew1: from inside, across the water, 2.8-3.8 m from the patch
+  if (cs) {
+    const f = I(cs.id), D = f.doors[0], [ox, oz] = OUT[D.side], T = [f.lit[0], f.fy + 0.3, f.lit[2]], C = [3.4, 2.8, 3.8].flatMap((r) => [...Array(24)].map((_, i) => [f.lit[0] + r * Math.cos(i * Math.PI / 12), f.fy + E, f.lit[2] + r * Math.sin(i * Math.PI / 12)])).filter((p) => p[0] > f.cell[0] + 0.6 && p[0] < f.cell[2] - 0.6 && p[2] > f.cell[1] + 0.6 && p[2] < f.cell[3] - 0.6), O = [2.2, 1.6, 3].map((k) => [D.p[0] + ox * k, I(D.to).fy + E, D.p[2] + oz * k]);
+    out.rew = { room: cs.id, cam: cam(spot(f, T, O), T) }; // eye 1.65 m above the neighbour's floor
+    out.rew1 = { room: cs.id, cam: cam(spot(f, T, C), T, 0.85) };
+  }
+  const nv = m.rooms.find((o) => o.arch == 'nave'); // hall: from a doorway (an end door first; its axis is free of columns), down the aisle between the rows; hall1: inside, from the far end of the aisle (a little off its axis), across the moon shaft with the columns of both rows in frame
+  if (nv) {
+    const f = I(nv.id), [x0, z0, x1, z1] = f.cell, lg = nv.w > nv.d, [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2], T = [f.lit[0], f.fy + 1.6, f.lit[2]], D = f.doors.find((d) => (d.side & 1) == +lg) || f.doors[0], [ox, oz] = OUT[D.side], p = [D.p[0] - ox * 2.2, f.fy + E, D.p[2] - oz * 2.2], u0 = lg ? T[0] - cx : T[2] - cz, C = [];
+    out.hall = { room: nv.id, cam: cam(p, [x0 + x1 - p[0], f.fy + 1.5, z0 + z1 - p[2]], 0.85) };
+    for (const s of [-1, 1]) for (const d of [5.2, 4.4, 6]) for (const v of [0.9, -0.9]) if (Math.abs(u0 + s * d) < 6) C.push(lg ? [cx + u0 + s * d, f.fy + E, cz + v] : [cx + v, f.fy + E, cz + u0 + s * d]);
+    out.hall1 = { room: nv.id, cam: cam(spot(f, T, C), T, 0.85) };
+  }
   return { m, out };
 };
 
-const rewPoses = (seed, n) => { const m = gen(seed), c = roomsOf(m), v = poses(m, (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z))[n]; return [...v.position, v.yaw, v.pitch, v.fov].map(r4).join(','); };
+const rewPoses = (seed, n) => extras(seed).out[n].cam;
 const arch = (m) => { const c = {}; for (const id of m.path) { const a = roomInfo(m, id).arch; c[a] = (c[a] || 0) + 1; } return c; };
 if (import.meta.url === 'file://' + process.argv[1]) {
-  const V = 'spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3';
+  const V = 'spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3,hall,hall1'; // hall / hall1 (src/poses.js, every maze has a nave): from a doorway down the nave / inside across the moon shaft
   for (const s of S) { const e = extras(s); console.log(`# seed ${s}: main path ${JSON.stringify(arch(e.m))}; pass/cross/seam views: ${Object.keys(e.out).join(',')}`); }
   console.log(`# ONE run: every view of every seed -> shots/${label}/seed<N>-<view>.png (a view whose archetype is absent on the main path is skipped with a log line)`);
   console.log(`npm run shots -- --label ${label} --tier=High --seed=${S.join(',')} --views=${V}`);

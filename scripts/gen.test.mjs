@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gen, hash, ARCHS, MASK, rotMask, CELL, DX, DZ } from '../src/gen.js';
 
 const SEEDS = 1000, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const GOLD = [[1, 3892256831], [12345, 4172996234], [0xdeadbeef, 850770085]]; // the cistern assignment is part of the hash
+const GOLD = [[1, 1344503925], [12345, 2551500689], [0xdeadbeef, 34894577]]; // the cistern assignment is part of the hash; re-pinned (B2: the nave enters the layout and ARCHS, east-west only, doors on its short sides only)
 
 // every invariant; returns a list of failure strings (empty = valid)
 export const check = (m) => {
@@ -25,13 +25,15 @@ export const check = (m) => {
     for (let z = o.z; z < o.z + o.d; z++) for (let x = o.x; x < o.x + o.w; x++) { if (own[z * W + x] >= 0) e.push(`overlap at ${x},${z}`); own[z * W + x] = i; }
     o.doors.forEach((d) => door(o, d));
     const ms = o.doors.reduce((a, d) => a | 1 << d.side, 0);
-    if (!ARCHS.includes(o.arch) || rotMask(MASK[o.arch], o.rot) != ms || o.rot < 0 || o.rot > 3) e.push(`room ${i} arch/rot ${o.arch} ${o.rot} vs mask ${ms}`);
+    if (!ARCHS.includes(o.arch) || (o.arch != 'nave' && rotMask(MASK[o.arch], o.rot) != ms) || o.rot < 0 || o.rot > 3) e.push(`room ${i} arch/rot ${o.arch} ${o.rot} vs mask ${ms}`);
+    if ((o.arch == 'nave') != (!o.end && o.w * o.d == 2) || (o.arch == 'nave' && (o.rot != 0 || o.w != 2 || o.d != 1 || o.dead || o.main || o.doors.length < 1 || o.doors.some((d) => !(d.side & 1)) || !o.doors.some((d) => R[d.to].main && d.to != m.spawn && d.to != m.end)))) e.push(`room ${i} nave shape (2 cells, rot = long axis, not dead, hung on a main-path room)`);
     if (o.arch == 'chamber' && o.doors.length != 1 && !(o.spawn)) e.push(`room ${i} chamber door count`);
     if (o.arch == 'cistern' && !(o.dead && o.doors.length == 1 && R[o.doors[0].to].arch != 'cistern')) e.push(`room ${i} cistern must be a dead end`);
     if (o.end && (o.arch != 'end' || o.doors.length != 1 || o.w != 2 || o.d != 2)) e.push('end shape');
     if (o.spawn && o.doors.length != 1) e.push('spawn doors');
     if (o.spawn && o.doors[0].side == 1) e.push('spawn door east');
-    if (o.dead != (o.doors.length == 1 && !o.spawn && !o.end)) e.push(`room ${i} dead flag`);
+    if (o.dead != (o.doors.length == 1 && !o.spawn && !o.end && o.w * o.d < 2)) e.push(`room ${i} dead flag`);
+    if (o.end && o.doors.length == 1 && (R[o.doors[0].to].mi != m.path.length - 2 || o.doors[0].type != 2)) e.push('END socket: its one door must join the last main-path room and be the wide type (2)');
     if (o.doors.some((d) => d.type != (o.main && R[d.to].main && Math.abs(o.mi - R[d.to].mi) == 1 ? 2 : 1))) e.push(`room ${i} socket type`);
   });
   if (own.some((v, i) => v != m.cell[i])) e.push('cell map inconsistent');
@@ -57,6 +59,7 @@ export const check = (m) => {
   if (R.length < 20 || R.length > 40) e.push(`rooms ${R.length}`);
   if (edges.size <= R.length - 1) e.push('no loop');
   if (R.filter((o) => o.dead).length < 2) e.push('dead ends < 2');
+  if (!R.some((o) => o.arch == 'nave') || R.filter((o) => o.arch == 'nave').length > 2) e.push('1..2 naves per maze');
   // no identical adjacent rooms; unique seeds
   for (const o of R) for (const d of o.doors) { const t = R[d.to]; if (o.arch == t.arch && o.rot == t.rot && o.variant == t.variant) e.push(`identical neighbours ${o.id},${t.id}`); }
   if (new Set(R.map((o) => o.seed)).size != R.length) e.push('room seeds not unique');
@@ -90,6 +93,19 @@ const run = async (t) => {
     for (let i = 0; i < SEEDS; i++) none += gen(seedOf(i)).rooms.some((o) => o.arch == 'cistern') ? 0 : 1;
     assert.equal(none, 0);
     console.log(`     gen cistern: ${SEEDS - none}/${SEEDS} mazes contain one, ${none} cannot fit it`);
+  });
+  await t('gen: colonnade hall (nave, 2x1 cells, east-west): every maze has exactly one (a layout with no free spot for it is retried, so none cannot fit one), hung on the main path by a short end, doors matched on its footprint and only on the short sides', () => {
+    const cnt = [0, 0, 0], ori = {}, sides = [0, 0, 0, 0], ends = new Set();
+    for (let i = 0; i < SEEDS; i++) {
+      const m = gen(seedOf(i)), n = m.rooms.filter((o) => o.arch == 'nave');
+      cnt[n.length]++;
+      for (const o of n) { ori[o.w + 'x' + o.d] = (ori[o.w + 'x' + o.d] || 0) + 1; for (const d of o.doors) sides[d.side]++; }
+      const E = m.rooms[m.end]; ends.add(`${E.doors.length}/${E.doors[0].type}/${m.rooms[E.doors[0].to].main}`); // END socket
+    }
+    assert.equal(cnt[0], 0); assert.equal(cnt[1], SEEDS); assert.equal(cnt[2], 0);
+    assert.deepEqual(Object.keys(ori), ['2x1'], 'always east-west: the moon ray runs along the hall'); assert.ok(sides[1] > 0 && sides[3] > 0 && !sides[0] && !sides[2], 'doors only on the two short (east / west) sides: ' + sides);
+    assert.deepEqual([...ends], ['1/2/true'], 'the END room has exactly one door: the wide socket (type 2) onto the main path');
+    console.log(`     gen nave: ${SEEDS - cnt[0]}/${SEEDS} mazes contain one (${cnt[1]} one, ${cnt[2]} two, ${cnt[0]} cannot fit), orientations ${JSON.stringify(ori)}, door sides ${sides}; END door: 1 door, type 2 (wide)`);
   });
   await t('gen: mazes differ between seeds (>= 99% distinct) and every archetype appears', () => {
     assert.ok(hs.size >= SEEDS * 0.99, `${hs.size} distinct`);

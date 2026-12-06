@@ -57,7 +57,7 @@ export const plugsOf = (m, info, ids, built) => {
 };
 // SHELL SET: the rooms outside the live set that a doorway can see, for coarse far geometry (shellOf). Sorted ids. From every door of every live room the sightline runs straight out along the door axis, cell by cell (<= reach cells),
 // and continues only through a door in that same cell column on the next room's wall (2x2 END room: through its cells); every non-live room it enters is a shell. Every non-live neighbour of a live room is one too (so a live door never ends in a plug).
-export const shellsOf = (m, live, reach = 6) => {
+export const shellsOf = (m, live, reach = 6, x, z) => {
   const L = new Set(live), S = new Set();
   for (const id of L) for (const d of m.rooms[id].doors) {
     L.has(d.to) || S.add(d.to);
@@ -68,6 +68,7 @@ export const shellsOf = (m, live, reach = 6) => {
       x = a; z = b; c = n;
     }
   }
+  if (x != null) for (const id of S) for (const e of m.rooms[id].doors) L.has(e.to) || Math.hypot(...doorAt(e).map((c, i) => c - [x, z][i])) > 21 || S.add(e.to); // with a walker (x, z): no door within 21 m of him ends in a plug, the neighbour of a near shell door is a shell too
   return [...S].sort((a, b) => a - b);
 };
 // COARSE SHELL of room id: the room's own sector prims sampled on a 1 m lattice (origin = room cells - 1 m, y from BOT, 8 samples: 11 x 11 x 8 = 968 for a 1-cell room), surface-netted over the room's own cell box (coreOf: neighbours get complementary edges).
@@ -86,7 +87,7 @@ export const plugsShell = (m, info, ids, built, shells) => plugsOf(m, info, [...
 // Returns {build: the nearest wanted id without a shell, or -1 (at most ONE per call, never while busy or with SHC shells held: the caller builds it and sets ss.set(id, -1)), free: ids released now (already deleted from ss)}.
 export const SHC = 16, FADE = 0.45;
 export const shellTick = (m, ss, live, built, x, z, t, busy) => {
-  const w = shellsOf(m, live), free = [], d = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z); };
+  const w = shellsOf(m, live, 6, x, z), free = [], d = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z); };
   for (const id of live) built.has(id) || w.push(id);
   const near = new Set(w.sort((a, b) => d(a) - d(b) || a - b).slice(0, SHC));
   for (const [id, f] of ss) near.has(id) ? ss.set(id, -1) : !built.has(id) || f >= 0 && t - f >= FADE ? (ss.delete(id), free.push(id)) : f < 0 && ss.set(id, t);

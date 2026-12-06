@@ -21,10 +21,13 @@ import { collideG, collideAdd } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
 import { archViews } from '../tools/viewport.mjs';
+import { extras } from './views.mjs';
+// the capture-only views (rew, rew1, hall, hall1) live in scripts/views.mjs (Node only, zero release bytes): their ?cam= strings as { room, position, yaw }
+const pv = (m) => Object.fromEntries(Object.entries(extras(m.seed).out).filter(([, v]) => v?.cam).map(([k, v]) => { const a = v.cam.split(',').map(Number); return [k, { room: v.room, position: a.slice(0, 3), yaw: a[3] }]; }));
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 43837150], [12345, 773639737], [0xdeadbeef, 2818100981]]; // re-pinned (B1: the flooded cistern): sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
+const GOLD = [[1, 3500162891], [12345, 1015896094], [0xdeadbeef, 2489050865]]; // re-pinned (B2: the 2x1 colonnade hall changes every maze's layout); before: (B1: the flooded cistern): sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -268,7 +271,7 @@ const run = async (t) => {
       for (let i = 0; i < N_SIGHT; i++) {
         const m = mz(i), d = mkDens(m);
         for (const o of m.rooms) {
-          if (o.end) continue;
+          if (o.end || o.arch == 'nave') continue; // the nave has its own rule (see its test: a big pool, no sightline cone)
           const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox, h = Math.min(x1 - x0, z1 - z0) / 2 - 0.12, pas = o.arch == 'straight' || o.arch == 'pass';
           for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = a && b ? 0.7072 : 1, x = (x0 + x1) / 2 + a * ((x1 - x0) / 2 + h * q), z = (z0 + z1) / 2 + b * ((z1 - z0) / 2 + h * q); assert.ok(d(x, f.fy + 0.5, z) < 0 && d(x, f.fy + 1.5, z) < 0 && d(x, f.fy - 0.1, z) > 0, `seed ${i} room ${o.id}: floor at ${x.toFixed(2)},${z.toFixed(2)} (${h} m outside the patch, round) is not open`); }
           for (const D of f.doors) {
@@ -303,7 +306,7 @@ const run = async (t) => {
         assert.ok(wm >= ws + 0.3, `seed ${i}: main door ${wm} m vs side door ${ws} m`); nm++;
         if (i < 4) { const d = mkDens(m); for (const f of I) if (f.hw && d((f.cell[0] + f.cell[2]) / 2 + 1.25, f.fy - 0.1, (f.cell[1] + f.cell[3]) / 2) < 0) pits++; }
         if (i < 30) m.rooms.forEach((o) => { const q = plugsOf(m, (id) => I[id], [o.id], new Set()).quads; I[o.id].doors.forEach((d, n) => assert.ok(Math.abs(q[n * 8 + 3] - (d.w / 2 + 0.45)) < 1e-9, `seed ${i} room ${o.id}: fog plug width`)); });
-        m.rooms.forEach((o) => { if (!o.end) { const k = o.main ? 0 : o.dead ? 2 : 1, f = I[o.id]; pw[k] += (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]); pn[k]++; } });
+        m.rooms.forEach((o) => { if (!o.end && o.arch != 'nave') { const k = o.main ? 0 : o.dead ? 2 : 1, f = I[o.id]; pw[k] += (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]); pn[k]++; } });
       }
     });
     assert.ok(pits >= 2, 'rooms with a sunk paving: ' + pits);
@@ -313,8 +316,8 @@ const run = async (t) => {
   });
   // walkability
   const ST = 0.4; // BFS lattice step (<= .5 m; not a divisor of the .25 m face grid, so nodes rarely sit exactly on a carve face)
-  const bfs = (m, d) => {
-    const c = roomsOf(m), sp = c.info[m.spawn].spawn.pos, N = new Map(), key = (i, j) => i * 4096 + j, q = [];
+  const bfs = (m, d, s0) => { // s0: another start [x, y, z] (default: the spawn pose)
+    const c = roomsOf(m), sp = s0 || c.info[m.spawn].spawn.pos, N = new Map(), key = (i, j) => i * 4096 + j, q = [];
     const go = (i, j, y) => {
       const x = sp[0] + i * ST, z = sp[2] + j * ST;
       for (const dy of [0, 0.05, -0.05, 0.1, -0.1, 0.15, -0.15, 0.2, -0.2, 0.25, -0.25, 0.3, -0.3, 0.35, -0.35, 0.4, -0.4]) { const yy = Math.round((y + dy) * 20) / 20; if (stand(d, x, yy, z)) return yy; }
@@ -379,6 +382,44 @@ const run = async (t) => {
     assert.ok(cfg.size >= Math.min(4, n / 3), `column configurations (count, broken heights): ${cfg.size} over ${n}`);
     stats.cistern = `${n} cisterns ok, ${cfg.size} column configurations, ${ba} walkable basin nodes`;
   });
+  await t(`rooms: NAVE (colonnade hall), ${N_WALK} seeds: <= 255 records (own and sector), clear height >= 3.5 m, the moon pool is the largest lit floor of the maze (>= 6 m2, >= 90% of its floor lit: stands + ray to the moon), every door walks to every other door through the columns and round the fallen one (BFS sealed to the hall), the columns of a row all differ, the halls differ`, () => {
+    let n = 0, fell = 0, stump = 0, full = 0, miss = 0, minF = 9, minH = 9, maxR = 0, minA = 1e9, minL = 1, nd = 0; const hs = new Set();
+    T('nave', () => {
+      for (let i = 0; i < N_WALK; i++) {
+        const m = mz(i), d = mkDens(m), c = roomsOf(m), I = c.info, EN = I[m.end], other = Math.max(...m.rooms.filter((q) => !q.end && q.arch != 'nave').map((q) => areaOf(I[q.id])));
+        assert.ok(EN.doors.length == 1 && EN.doors[0].type == 2 && EN.doors[0].w == 4 && EN.doors[0].h == 3 && m.rooms[EN.doors[0].to].main, `seed ${i}: the END socket (the attach point of the later set-piece): one wide door (4 x 3 m) onto the main path`);
+        for (const q of m.rooms.filter((q) => q.arch == 'nave')) {
+          const f = I[q.id], r = c.own[q.id], [x0, z0, x1, z1] = f.cell, lg = q.w > q.d, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, at = `seed ${i} nave ${q.id}`, row = [{}, {}], fr = [0, 0];
+          assert.ok(r.length / 12 <= 255 && roomSector(m, q.id).n <= 255, `${at}: records`); maxR = Math.max(maxR, r.length / 12, roomSector(m, q.id).n);
+          assert.ok(f.ch - f.fy >= 3.5 && f.ce > 5 && f.hw * f.hd == 21, `${at}: clear height ${f.ch - f.fy}`); minH = Math.min(minH, f.ch - f.fy);
+          assert.ok(areaOf(f) >= 6 && areaOf(f) > other, `${at}: pool ${areaOf(f)} m2 vs the largest other ${other}`); minA = Math.min(minA, areaOf(f));
+          const [lx0, lz0, lx1, lz1] = f.litBox; let a = 0, b = 0;
+          for (let x = lx0 + 0.25; x < lx1; x += 0.5) for (let z = lz0 + 0.25; z < lz1; z += 0.5) { b++; if (stand(d, x, f.fy, z) && litRay(d, [x, f.fy, z])) a++; }
+          assert.ok(a >= 0.9 * b, `${at}: lit ${a}/${b}`); minL = Math.min(minL, a / b);
+          for (let k = 0; k < r.length / 12; k++) {
+            const e = r.subarray(k * 12, k * 12 + 12);
+            if (e[0] != 1 || e[1] != 0) continue;
+            if (e[3] != 1) { fell++; continue; } // a cylinder lying along x or z: the fallen column
+            const sd = (lg ? e[6] - cz : e[4] - cx) > 0 ? 1 : 0, rw = row[sd], key = e[8].toFixed(3) + '/' + e[10].toFixed(3);
+            assert.ok(!rw[key], `${at}: two columns of a row look alike (${key})`); rw[key] = 1;
+            const h = e[10] * 2 - 0.2; // shaft height above the floor
+            if (h > 2.5) (full++, fr[sd]++); else stump++;
+          }
+          assert.ok(fr[0] >= 3 && fr[1] >= 3, `${at}: full-height columns per row ${fr}`); minF = Math.min(minF, fr[0], fr[1]);
+          assert.ok([1.2, 2.6].every((h) => litRay(d, [(lx0 + lx1) / 2 + MX * h, f.fy + h, (lz0 + lz1) / 2 + MZ * h])), `${at}: the moon ray path is open (the beam's axis 1.2 m and 2.6 m above the patch reaches the sky)`);
+          miss += 12 - Object.keys(row[0]).length - Object.keys(row[1]).length;
+          const ds = (x, y, z) => x < x0 - 0.2 || x > x1 + 0.2 || z < z0 - 0.2 || z > z1 + 0.2 ? 1 : d(x, y, z), D = f.doors, pin = (p, k) => [p.p[0] - DXS[p.side] * k, p.p[2] - DZS[p.side] * k];
+          const [sx, sz] = pin(D[0], 1.3), B = bfs(m, ds, [sx, f.fy, sz]);
+          assert.ok(stand(ds, sx, f.fy, sz), `${at}: start stands`);
+          for (const p of D) { const [x, z] = pin(p, 1); assert.ok(reached(B, x, z), `${at}: door to ${p.to} not walked from door to ${D[0].to}`); nd++; }
+          hs.add(f.hash); n++;
+        }
+      }
+    });
+    assert.equal(hs.size, n, 'nave records differ per instance');
+    assert.ok(n >= 4 && fell >= n / 2 && stump > 0 && full > 0 && miss > 0, `nave variety: ${n} halls, ${fell} fallen, ${stump} stumps, ${full} full, ${miss} missing`);
+    stats.nave = `${n} naves ok (clear height >= ${minH} m, pool >= ${minA} m2 and >= ${(100 * minL).toFixed(0)}% lit, max ${maxR} records), ${nd} doors walked hall-sealed, >= ${minF} full columns per row, ${full} full / ${stump} stump shafts, ${miss} missing columns, ${fell} fallen columns`;
+  });
   await t(`rooms: walls >= 1 m of rock around every room (closed sides, 3 lateral lines at floor + .5 m: rock from the first air to the cell edge; floor + 1.2 m reported), ${N_WALK} seeds`, () => {
     let mnw = 1e9, mnu = 1e9;
     T('wall', () => {
@@ -392,9 +433,10 @@ const run = async (t) => {
             const dx = [0, 1, 0, -1][s], dz = [-1, 0, 1, 0][s];
             for (const lat of [-1, 0, 1]) for (const hy of [0.5, 1.2]) {
               const at = (t) => [cx + dx * t - dz * lat, f.fy + hy, cz + dz * t + dx * lat];
-              let t = 4; // the rock from the cell edge inward to the first air
+              let t = (s & 1 ? E - X : S - Z) / 2; // the rock from the room's outer edge inward to the first air (4 m from the centre of a 1-cell room, 8 / 4 m for a nave)
+              const h = t;
               while (d(...at(t)) >= 0 && t > 0) t -= 0.05;
-              if (hy == 0.5) { mnw = Math.min(mnw, 4 - t); assert.ok(4 - t >= 0.95, `seed ${i} room ${o.id} (${o.arch}) side ${s} lat ${lat}: rock ${(4 - t).toFixed(2)} m`); } else mnu = Math.min(mnu, 4 - t);
+              if (hy == 0.5) { mnw = Math.min(mnw, h - t); assert.ok(h - t >= 0.95, `seed ${i} room ${o.id} (${o.arch}) side ${s} lat ${lat}: rock ${(h - t).toFixed(2)} m`); } else mnu = Math.min(mnu, h - t);
             }
           }
         }
@@ -440,13 +482,26 @@ const run = async (t) => {
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
   await t('views: rew (outside the cistern door, looking in) and rew1 (inside, across the water) of seeds 1, 7, 22, 42: both in free air at 1.6 m, both look at the cistern patch, rew1 stands inside the cell, the two differ', () => {
     for (const seed of [1, 7, 22, 42]) {
-      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = views(m, d), cs = m.rooms.find((o) => o.arch == 'cistern'), f = c.info[cs.id], [x0, z0, x1, z1] = f.cell;
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = pv(m), cs = m.rooms.find((o) => o.arch == 'cistern'), f = c.info[cs.id], [x0, z0, x1, z1] = f.cell;
       for (const n of ['rew', 'rew1']) {
         const v = V[n], [x, y, z] = v.position;
-        assert.ok(v.name == n && v.room == cs.id && d(x, y, z) < -0.3 && d(x, y - 1.2, z) < -0.3 && Math.hypot(v.target[0] - f.lit[0], v.target[2] - f.lit[2]) < 1e-6, `${seed} ${n}: free air, looks at the patch`);
+        assert.ok(v.room == cs.id && d(x, y, z) < -0.3 && d(x, y - 1.2, z) < -0.3 && Math.abs(v.yaw - Math.atan2(f.lit[2] - z, f.lit[0] - x)) < 2e-3, `${seed} ${n}: free air, looks at the patch`);
       }
       const [x, , z] = V.rew1.position; assert.ok(x > x0 && x < x1 && z > z0 && z < z1, `${seed} rew1 inside the cell`);
       assert.notDeepEqual(V.rew.position, V.rew1.position);
+    }
+  });
+  await t('views: hall (from a nave doorway, down the nave) and hall1 (inside, across the shaft) of seeds 1, 7, 22, 42: both in free air at 1.6 m inside the hall, hall1 looks at the patch from 4-6.5 m, and at least 4 standing full-height columns lie in each frame (in front of the camera, within 0.6 rad of its axis), the two differ', () => {
+    for (const seed of [1, 7, 22, 42]) {
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = pv(m), nv = m.rooms.find((o) => o.arch == 'nave'), f = c.info[nv.id], [x0, z0, x1, z1] = f.cell, r = c.own[nv.id], cols = [];
+      for (let k = 0; k < r.length / 12; k++) { const e = r.subarray(k * 12, k * 12 + 12); if (e[0] == 1 && e[1] == 0 && e[3] == 1 && e[10] * 2 - 0.2 > 2.5) cols.push([e[4], e[6]]); }
+      for (const n of ['hall', 'hall1']) {
+        const v = V[n], [x, y, z] = v.position, inF = cols.filter(([a, b]) => { const q = Math.atan2(b - z, a - x) - v.yaw; return Math.abs(Math.atan2(Math.sin(q), Math.cos(q))) < 0.6; }).length;
+        assert.ok(v.room == nv.id && d(x, y, z) < -0.3 && d(x, y - 1.2, z) < -0.3 && x > x0 - 0.1 && x < x1 + 0.1 && z > z0 - 0.1 && z < z1 + 0.1 && inF >= 4, `${seed} ${n}: free air inside the hall, ${inF} columns in frame`);
+      }
+      const [x, , z] = V.hall1.position, q = Math.hypot(x - f.lit[0], z - f.lit[2]);
+      assert.ok(q >= 4 && q <= 6.5 && Math.abs(V.hall1.yaw - Math.atan2(f.lit[2] - z, f.lit[0] - x)) < 2e-3, `hall1 ${seed}: ${q.toFixed(2)} m from the patch, looking at it`);
+      assert.notDeepEqual(V.hall.position, V.hall1.position);
     }
   });
   await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {

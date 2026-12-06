@@ -69,7 +69,7 @@ export function govArg(A) {
 }
 // --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
 export const ARCH_VIEWS = ['straight', 'bend', 'tee', 'chamber'];
-export const EXTRA_VIEWS = ['pass', 'cross', 'seam1', 'seam2', 'seam3', 'rew', 'rew1']; // computed per seed by scripts/views.mjs extras() (Node only, zero release bytes)
+export const EXTRA_VIEWS = ['pass', 'cross', 'seam1', 'seam2', 'seam3', 'rew', 'rew1', 'hall', 'hall1']; // computed per seed by scripts/views.mjs extras() (Node only, zero release bytes)
 export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS, ...EXTRA_VIEWS];
 // END view: outside the ring on the moon side (east, 4-5 m from the court centre: the far stones' inner faces face the moon), eye 1.6 m, half-angle .55, aimed across the ring centre at 1.1 m; the lateral offset (>= 0, the +z side shows the +z faces of the north stones) with the most unoccluded stones (CPU twin).
 const look = (name, room, p, t, fov) => ({ name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov, target: t });

@@ -387,6 +387,33 @@ const run = async (t) => {
     assert.ok(sh.length && sh.every((v, k) => !u.live.includes(v) && (!k || sh[k - 1] < v)));
     console.log(`  shells: ${n} doors, ${neg.length} fail without shells`);
   });
+  await t(`stream: NAVE (2-cell room), ${Math.min(NS, 60)} seeds: roomAt answers the room on both cells and its neighbours across every door, doorAt sits on the footprint edge, shadowBox / coreOf / sector dims / plug quads match 2 cells, a walker inside it has every door neighbour live and the live set stays <= max(CAP, ring 1)`, () => {
+    let n = 0, worst = 0;
+    for (let i = 0; i < Math.min(NS, 60); i++) {
+      const m = gen(seedOf(i)), info = (id) => roomInfo(m, id);
+      for (const o of m.rooms.filter((q) => q.arch == 'nave')) {
+        const cells = [];
+        for (let a = 0; a < o.w; a++) for (let b = 0; b < o.d; b++) cells.push([o.x + a, o.z + b]);
+        for (const [cx, cz] of cells) assert.equal(roomAt(m, (cx + 0.5) * CELL, (cz + 0.5) * CELL), o.id);
+        assert.equal(roomAt(m, (o.x + o.w) * CELL + 0.01, (o.z + 0.5) * CELL) == o.id, false);
+        for (const d of o.doors) { const [x, z] = doorAt(d), s = d.side; assert.equal(roomAt(m, x + DX[s] * 0.5, z + DZ[s] * 0.5), d.to); assert.equal(roomAt(m, x - DX[s] * 0.5, z - DZ[s] * 0.5), o.id); }
+        const sb = shadowBox(m, [o.id]);
+        assert.deepEqual([sb[0][0], sb[0][2], sb[1][0], sb[1][2]], [(o.x - 1) * CELL, (o.z - 1) * CELL, (o.x + o.w + 1) * CELL, (o.z + o.d + 1) * CELL]);
+        const sc = roomSector(m, o.id), cr = coreOf(sc, o), long = o.w > o.d;
+        assert.deepEqual([sc.dims[0], sc.dims[1], sc.dims[2]], long ? [74, 30, 42] : [42, 30, 74]);
+        assert.equal((cr[1][0] - cr[0][0]) * sc.vox, o.w * CELL); assert.equal((cr[1][2] - cr[0][2]) * sc.vox, o.d * CELL);
+        const P = plugsOf(m, info, [o.id], new Set());
+        assert.equal(P.quads.length / 8, o.doors.length); assert.equal(P.boxes.length, o.doors.length);
+        o.doors.forEach((d, k) => { const [x, z] = doorAt(d); assert.ok(Math.abs(P.quads[k * 8] - x - DX[d.side] * 0.2) < 1e-9 && Math.abs(P.quads[k * 8 + 2] - z - DZ[d.side] * 0.2) < 1e-9, 'plug on the door'); });
+        const st = mk(), [wx, wz] = [(o.x + o.w / 2) * CELL, (o.z + o.d / 2) * CELL], u = update(st, m, wx, wz, new Set(), CAP);
+        assert.equal(u.cur, o.id); for (const to of nbrs(m, o.id)) assert.ok(u.live.includes(to), `seed ${i} nave ${o.id}: neighbour ${to} live`);
+        assert.ok(u.live.length <= Math.max(CAP, nbrs(m, o.id).length + 1) && new Set(u.live).size == u.live.length);
+        worst = Math.max(worst, u.live.reduce((a, id) => { const s = roomSector(m, id).dims; return a + s[0] * s[1] * s[2]; }, 0)); n++;
+      }
+    }
+    assert.ok(n >= 4, 'naves checked ' + n);
+    console.log(`  nave streaming: ${n} halls ok, CAP ${CAP}, worst live density samples with a nave as the current room ${worst} (f16 ${(worst * 2 / 1048576).toFixed(2)} MB)`);
+  });
   await t(`shells: scheduler (shellTick), ${Math.min(NS, 12)} seeds, scripted walk at 6 m/s, one room built per 20 frames: <= 1 shell build per frame and none while a room job runs, cap SHC holds, a shell goes when its room is live and built (after FADE) or leaves the set, a settled walker has every wanted shell, render plugs == plugsShell`, () => {
     let nb = 0, mx = 0;
     for (let i = 0; i < Math.min(NS, 12); i++) {
@@ -405,7 +432,7 @@ const run = async (t) => {
       };
       for (const [px, pz] of pts.slice(1)) for (let d = Math.hypot(px - x, pz - z); d > 0.1; d = Math.hypot(px - x, pz - z)) { x += (px - x) / d * 0.1; z += (pz - z) / d * 0.1; step(); }
       for (let q = 0; q < 400; q++) step();
-      const w = new Set(shellsOf(m, st.live)); for (const id of st.live) built.has(id) || w.add(id);
+      const w = new Set(shellsOf(m, st.live, 6, x, z)); for (const id of st.live) built.has(id) || w.add(id);
       const near = [...w].sort((a, b) => Math.hypot(...mid(m, a).map((v, j) => v - [x, z][j])) - Math.hypot(...mid(m, b).map((v, j) => v - [x, z][j])) || a - b).slice(0, SHC);
       for (const id of near) assert.ok(ss.has(id), `seed ${i}: settled walker lacks shell ${id}`);
       for (const [s, f] of ss) assert.ok(near.includes(s) && f < 0, `seed ${i}: stale shell ${s}`);
@@ -426,12 +453,13 @@ const run = async (t) => {
     assert.ok(n >= Math.min(NS, 20), 'cisterns checked: ' + n);
   });
   await t('shells: coarse shell of a 1-cell room <= 1000 samples, door openings open along the axis, roof opening and lit patch match the fine room, shell plugs only behind the farthest shell', () => {
-    let ms = 0, nsh = 0, mxs = 0;
+    let ms = 0, nsh = 0, mxs = 0, mxn = 0;
     for (let i = 0; i < Math.min(NS, 20); i++) {
       const m = gen(seedOf(i)), info = (id) => roomInfo(m, id), u = update(mk(), m, ...mid(m, 0), new Set(), CAP), sh = shellsOf(m, u.live);
       for (const o of m.rooms) {
         const t0 = performance.now(), h = shellOf(m, o.id); ms += performance.now() - t0; nsh++;
         if (o.w == 1 && o.d == 1) mxs = Math.max(mxs, h.dims[0] * h.dims[1] * h.dims[2]);
+        if (o.arch == 'nave') { mxn = Math.max(mxn, h.dims[0] * h.dims[1] * h.dims[2]); assert.ok(tri(h, ...info(o.id).lit.map((v, a) => a == 1 ? v + 1 : v)) < 0, `seed ${i} nave ${o.id}: shell lit patch open`); }
         assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16);
         for (const d of info(o.id).doors) for (const k of [-2, -1, 0, 1]) { // 2 m inside .. 1 m past the edge, on the door axis, mid height
           const s = o.doors.find((q) => q.to == d.to).side;
@@ -444,14 +472,15 @@ const run = async (t) => {
       assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
       assert.equal(plugsOf(m, info, u.live, new Set(u.live)).boxes.length, u.live.reduce((a, id) => a + info(id).doors.filter((d) => !u.live.includes(d.to)).length, 0)); // the collision boxes stay those of plugsOf
     }
-    console.log(`  shell: ${(ms / nsh).toFixed(2)} ms each (${nsh} rooms), samples of a 1-cell room ${mxs}`);
+    console.log(`  shell: ${(ms / nsh).toFixed(2)} ms each (${nsh} rooms), samples of a 1-cell room ${mxs}, of a nave ${mxn}`);
     assert.ok(mxs <= 1000, 'samples ' + mxs);
+    assert.ok(mxn > 0 && mxn <= 2000, 'nave shell samples ' + mxn); // 2 cells: 19 x 8 x 11 = 1672 (about 2 x 968 less the shared border)
   });
   await t('shells: settled doorway views (seeds 7, 22, 1; door, door1, door2): the capture / __ready state (ring 1 built, rest streaming in) has fading + unbuilt-live shells (negative control), and once every live room is built no shell of a built room is held or fading and no plug is nearer than 20 m', () => {
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), info = (m) => (id) => roomInfo(m, id);
     assert.ok(/\+\+ready >= 4 && sr && ok\)/.test(src), 'main.js: __ready waits for the settled flag');
-    let early = 0;
-    for (const s of [7, 22, 1]) for (const nm of ['door', 'door1', 'door2']) {
+    let early = 0, worst = 1e9, views_ = 0;
+    for (const s of new Set([7, 22, 1, 42, ...Array.from({ length: process.env.SWEEP ? Math.min(+process.env.SWEEP, 150) : 24 }, (_, i) => i + 1)])) for (const nm of ['door', 'door1', 'door2']) { // seed 7 door2 (a mandated review view) once settled with a plug 14.7 m away: shellTick now also shells the neighbour of every door within 21 m of the walker; the range of seeds covers the views that violated before (65 of 450 over seeds 1..150)
       const m = gen(s), v = views(m)[nm], [x, , z] = v.position, u = update(mk(), m, x, z, new Set(), CAP, v.yaw), ring = new Set([u.cur, ...nbrs(m, u.cur)]), built = new Set(ring), ss = new Map(), q = u.live.filter((id) => !ring.has(id));
       let fr = 0, fade = 0;
       const tick = () => { const r = shellTick(m, ss, u.live, built, x, z, fr / 60, false); r.build >= 0 && ss.set(r.build, -1); fr++; for (const f of ss.values()) fade += f >= 0; };
@@ -463,8 +492,10 @@ const run = async (t) => {
       for (const [id, f] of ss) assert.ok(!built.has(id) && f < 0, `${s} ${nm}: shell ${id} of a built room still held / fading (f ${f})`);
       assert.ok(u.live.every((id) => built.has(id)));
       const pq = plugsShell(m, info(m), built.keys(), built, [...ss.keys()]).quads;
-      for (let i = 0; i < pq.length; i += 8) assert.ok(Math.hypot(pq[i] - x, pq[i + 2] - z) > 20, `${s} ${nm}: plug ${Math.hypot(pq[i] - x, pq[i + 2] - z).toFixed(1)} m away`);
+      views_++;
+      for (let i = 0; i < pq.length; i += 8) { worst = Math.min(worst, Math.hypot(pq[i] - x, pq[i + 2] - z)); assert.ok(Math.hypot(pq[i] - x, pq[i + 2] - z) > 20, `${s} ${nm}: plug ${Math.hypot(pq[i] - x, pq[i + 2] - z).toFixed(1)} m away`); }
     }
+    console.log(`     settled views: ${views_}, nearest plug ${worst.toFixed(1)} m`);
     assert.ok(early > 0, 'negative control: at least one pose shows a fade while the live rooms stream in');
   });
 };

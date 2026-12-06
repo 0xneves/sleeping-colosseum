@@ -36,7 +36,7 @@ export default async (t) => {
     const m = gen(42), a = room(m, 0), b = room(m, 0), c = room(m, 1);
     assert.equal(sha(a.g.inst), sha(b.g.inst)); assert.notEqual(sha(a.g.inst), sha(c.g.inst));
     const used = new Set();
-    for (let id = 0; id < 12; id++) { const { o, g } = room(m, id); assert.ok(g.inst.length / 12 <= RCAP * (o.sigil.ring ? 2 : 1)); g.draws.forEach((d, k) => d[2] && used.add(k)); assert.ok(g.inst.length / 12 >= 8, `room ${id} has furniture: ${g.inst.length / 12}`); }
+    for (let id = 0; id < 12; id++) { const { o, g } = room(m, id); assert.ok(g.inst.length / 12 <= RCAP * (o.sigil.ring ? 2 : 1)); g.draws.forEach((d, k) => d[2] && used.add(k)); assert.ok(g.inst.length / 12 >= (m.rooms[id].doors.length > 3 ? 1 : 8), `room ${id} has furniture: ${g.inst.length / 12}`); } // a 4-door cross: its 6 door lanes cover the floor, so it keeps a corner piece (seed 42 room 9 had none before)
     assert.equal(used.size, 6);
   });
   await t('decor.rooms: every piece is finite, in its room box, resting on the floor (floorY slot = the surface), low, outside the door corridors', () => {

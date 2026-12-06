@@ -51,7 +51,8 @@ await t('normal build passes the gate', () => {
 });
 
 // The real-geometry fixture: one room of seed 1 as a mini-sector (rooms.js roomSector), its CPU density grid and surface-nets mesh. Rooms carry no weathering ZONE records.
-const F = fix(), room = { prims: F.prims, count: F.count }, DIMS = F.dims, ORIGIN = F.origin, VOX = F.vox, field = F.D;
+// The room: the first two-door room of the main path after the spawn's neighbour (a plain bend / pass / straight, the kind the boundary test was written for; the neighbour has two wide doors and vaulted bays, which open 31% of its side planes).
+const F = fix(1, (m) => m.path.slice(2).find((i) => m.rooms[i].doors.length == 2)), room = { prims: F.prims, count: F.count }, DIMS = F.dims, ORIGIN = F.origin, VOX = F.vox, field = F.D;
 const ms = (fn) => { const t0 = performance.now(); const r = fn(); return [r, performance.now() - t0]; };
 globalThis.__field = field;
 const [mesh, tMesh] = ms(() => surfaceNets(field, DIMS, ORIGIN, VOX));

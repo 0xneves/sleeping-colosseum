@@ -46,12 +46,12 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   hit = (a, b) => a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2],
   dp = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL],
   lookOf = (o, a) => // an east door shortens the well's room: the patch needs half its width of clear floor, so such a hall is >= 5 m wide
-   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: o.spawn ? 1 : [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: o.spawn ? 1 : r(3) }; }, // the spawn room is always vaulted with a collapse-hole well: the widest breach of the maze
+   { const s = mb((o.seed + M(a, 0x9e3779b1)) >>> 0), r = (n) => s() % n; return o.arch == 'nave' ? { ce: 6, ch: 3.75, fy: r(2) * 0.25, hw: 7, hd: 3, lk: 3 } : o.end ? { ce: 4, ch: 3.5, fy: r(2) * 0.25, hw: 6, hd: 6, lk: 0 } : { ce: o.spawn ? 1 : [1, 2, 3, 0, 1, 5][r(6)], ch: 3.25 + r(3) * 0.25, fy: r(2) * 0.25, hw: mx(2.25 + r(4) * 0.25, o.doors.some((d) => d.side == 1) ? 2.5 : 0), hd: 2.25 + r(4) * 0.25, lk: o.spawn ? 1 : r(3) }; }, // the spawn room is always vaulted with a collapse-hole well: the widest breach of the maze
   differ = (a, b) => a.ce != b.ce || (a.lk != b.lk && (a.ch != b.ch || a.hw != b.hw || a.hd != b.hd));
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k) => {
   const L = [[], [], []], [A, B, C] = L, R = mb(o.seed ^ 0x5bd1e995), r = (n) => R() % n, { fy, ch, ce, hw, hd } = k, hasD = (s) => o.doors.some((d) => d.side == s),
-    X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, cx = (X + E) / 2, cz = (Z + S) / 2, FR = [], BL = [], hub = o.arch != 'straight' && !o.end,
+    X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, cx = (X + E) / 2, cz = (Z + S) / 2, FR = [], BL = [], hub = o.arch != 'straight' && !o.end, nv = ce == 6, dc = (d) => [(d.cx + 0.5) * CELL, (d.cz + 0.5) * CELL],
     free = (x, z, m) => FR.some((q) => x >= q[0] + m && x <= q[1] - m && z >= q[2] + m && z <= q[3] - m), d0 = o.doors[0], ax = d0.side & 1 ? 0 : 2, aw0 = AW[d0.type];
   bx(A, 1, X - 1.5, E + 12, TOP, TOP + 10, Z - 1.5, S + 3, 0, 0); // sky: the uniform rock top (reaches 12 m east, where the light leaves)
   if (o.end) {
@@ -69,11 +69,11 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       else bx(A, 1, x0, x1, fy, ch, z0, z1);
     }
     for (const d of o.doors) {
-      const s = d.side, w = AW[d.type], q = rp(cx, cz, s, -0.5, 4.5, -w, w);
-      FR.push(rp(cx, cz, s, -0.5, 3, -w, w)); // patches keep 1 m from the door edge (the neighbour's floor may sit .25 lower over the first .5 m)
+      const s = d.side, w = AW[d.type], [px, pz] = dc(d), q = rp(px, pz, s, -0.5, 4.5, -w, w);
+      FR.push(rp(px, pz, s, -0.5, 3, -w, w)); // patches keep 1 m from the door edge (the neighbour's floor may sit .25 lower over the first .5 m)
       if (ce == 1) { bx(A, 1, q[0], q[1], fy, 2.25, q[2], q[3]); el(A, 1, [(q[0] + q[1]) / 2, 2.25, (q[2] + q[3]) / 2], s & 1 ? [2.5, ch - 2.25, w] : [w, ch - 2.25, 2.5]); } // vaulted bay (an ellipsoid: a half cylinder clipped at its axis plane leaves a thin-clearance band)
-      else if (ce == 2) { const t = rp(cx, cz, s, -0.5, 4.5, 0.4 - w, w - 0.4); bx(A, 1, q[0], q[1], fy, 2.75, q[2], q[3]); bx(A, 1, t[0], t[1], 2.5, ch, t[2], t[3]); }
-      else bx(A, 1, q[0], q[1], fy, ch, q[2], q[3]);
+      else if (ce == 2) { const t = rp(px, pz, s, -0.5, 4.5, 0.4 - w, w - 0.4); bx(A, 1, q[0], q[1], fy, 2.75, q[2], q[3]); bx(A, 1, t[0], t[1], 2.5, ch, t[2], t[3]); }
+      else bx(A, 1, q[0], q[1], fy, nv ? DT[d.type] : ch, q[2], q[3]); // the nave: door height only (a 3.75 m vestibule would cut the neighbour's wall), but it overlaps the hall (abutting carves leave a membrane)
     }
   }
   // doors: exact opening (own half, 1 m of vestibule + .5 over the edge), jambs and a heavy lintel (adds)
@@ -95,8 +95,8 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     // sightline rule: from EVERY doorway the patch centre lies >= 2 m inward inside a 30 degree cone round the door's inward axis (a passage: within 1 m of the axis, the east edge of the well keeps it off the middle), and the cross room's centre column does not stand in front of it
     sees = (px, pz) => o.doors.every((d, i) => { const [ex, ez] = dps[i], a = px - ex, b = pz - ez, u = -a * DX[d.side] - b * DZ[d.side]; return u >= 2 && !(o.spawn && (u > 3.8 || Math.abs(a * DZ[d.side] - b * DX[d.side]) > 0.6 * (4 + bk - u))) && Math.abs(a * DZ[d.side] - b * DX[d.side]) <= (pas ? 1.0001 : 0.577 * u) && !(o.arch == 'cross' && sd(cx, cz, ex, ez, px, pz) < 0.95); });
   let fb = [];
-  if (!o.end) for (const [wx, wz0] of o.spawn ? [[2, 2.25], [1.75, 2], ...PD[1]] : PD[k.lk && 1]) { // the spawn room: a big pool first (about 5 m2, the authored event), then the wide-pool sizes
-    const wz = wz0 + (o.main ? 0.5 : o.dead && wx * (wz0 - 0.25) >= 1.5 ? -0.25 : 0), m = mx(0.25, wx / 2 - o.spawn * 0.1), cand = []; // main-path rooms get a longer patch (more light), dead ends a shorter one (>= 1.5 m2); the floor around it keeps half its width clear of any wall
+  if (!o.end) for (const [wx, wz0] of nv ? [[3.5, 2], [3, 2]] : o.spawn ? [[2, 2.25], [1.75, 2], ...PD[1]] : PD[k.lk && 1]) { // the spawn room: a big pool first (about 5 m2, the authored event), then the wide-pool sizes; the nave: a 3.5 x 2 m pool (3 x 2 as a spare) 0.5 m off the axis, so the moon beam leans through the middle of the aisle between the two rows
+    const wz = wz0 + (o.main ? 0.5 : o.dead && wx * (wz0 - 0.25) >= 1.5 ? -0.25 : 0), m = nv ? 0.75 : mx(0.25, wx / 2 - o.spawn * 0.1), cand = []; // main-path rooms get a longer patch (more light), dead ends a shorter one (>= 1.5 m2); the floor around it keeps half its width clear of any wall
     for (let x0 = X; x0 < E; x0 += 0.25) for (let z0 = Z; z0 < S; z0 += 0.25) {
       const x1 = x0 + wx, z1 = z0 + wz;
       if (!(free(x0, z0, m) && free(x1, z0, m) && free(x0, z1, m) && free(x1, z1, m))) continue;
@@ -106,7 +106,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       if (c.slice(0, 3).some((b) => b[1] > E + (hasD(1) ? 0 : 0.75) || b[5] > S + (hasD(2) ? 0 : 0.75))) continue;
       cand.push([x0, z0, x1, z1]);
     }
-    const pool = cand.filter(([x0, z0, x1, z1]) => sees((x0 + x1) / 2, (z0 + z1) / 2));
+    const pool = nv ? cand.filter(([, a, , b]) => a + b == 2 * cz - 1) : cand.filter(([x0, z0, x1, z1]) => sees((x0 + x1) / 2, (z0 + z1) / 2));
     if (!fb.length) fb = cand;
     if (pool.length) { lit = pool[r(pool.length)]; if (o.spawn) lit = pool.reduce((a, b) => -(a[0] + a[2]) * DX[d0.side] - (a[1] + a[3]) * DZ[d0.side] > -(b[0] + b[2]) * DX[d0.side] - (b[1] + b[3]) * DZ[d0.side] ? b : a); break; } // spawn: the pool nearest the door (the walker stands behind it and looks across it)
   }
@@ -131,7 +131,24 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       if (r(3) && !nb(x, z, 0.6) && !cw.some((q) => hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], q))) cy(B, 1, [x, (fy - 0.45 + tp) / 2, z], 0.5, (tp - fy + 0.45) / 2);
     }
   }
-  if (!o.end) {
+  if (nv) { // COLONNADE HALL: 6 m x 14 m x 3.75 m, two rows of six columns each from a seeded run (full with plinth and capital, broken stump, leaning in two steps, missing), one fallen column in the aisle, a big breach (the carved ellipse over the well) with a heap beneath
+    el(C, 1, [lcx + MX * (4.5 - fy), 4.6, lcz + MZ * (4.5 - fy)], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]);
+    const P = (u, v) => [cx + u, cz + v], // (u along the hall, v across)
+      lane = (x, z, a) => o.doors.some((d, i) => sd(x, z, dps[i], dps[i][0] - DX[d.side] * 3.6, dps[i][1] - DZ[d.side] * 3.6) < HW[d.type] + a), // a body of half width a clear of the doorway's opening along its axis
+      lim = (x, z, a) => { const l = mx(0, (x - a - lx1) / MX, (z - a - lz1) / MZ); return l < mn(ch - fy, (x + a - lx0) / MX, (z + a - lz0) / MZ) ? fy + l - 0.1 : ch + 0.1; }, // the height up to which a body at (x, z) stays clear of the moon's beam (the pool's prism along the ray)
+      bad = (x, z, t, a) => lane(x, z, a) || lim(x, z, a) < t;
+    for (const s of [-1, 1]) for (let k = 0, dm = r(6), r0 = r(6); k < 6; k++) { // the beam threads between the rows (the pool sits 0.5 m off the axis), so every drum may stand: per row one is damaged (a stump or missing)
+      const [x, z] = P((k - 2.5) * 2.3 + (r(7) - 3) * 0.08, s * 2.15 + (r(3) - 1) * 0.03), rd = 0.38 + 0.02 * ((r0 + k) % 6), hb = rd + 0.06 + 0.01 * r(3), tp = k == dm ? fy + 0.6 + 0.15 * r(9) : ch + 0.1;
+      if (lane(x, z, hb) || lim(x, z, hb) < tp || k == dm && r(2)) continue;
+      bx(C, 0, x - hb, x + hb, fy - 0.2, fy + 0.3, z - hb, z + hb, 0.05); // added after the well's carves: a drum in their margin stays whole
+      cy(C, 1, [x, (fy - 0.2 + tp) / 2, z], rd, (tp - fy + 0.2) / 2);
+      if (k != dm) bx(C, 0, x - hb - 0.05, x + hb + 0.05, ch - 0.45, ch + 0.1, z - hb - 0.05, z + hb + 0.05, 0.05);
+    }
+    for (let i = 0, v = r(2) ? 0.75 : -0.75; i < 32; i++) { const [a, b] = P((r(25) - 12) * 0.5, v); if (!bad(a, b, fy + 1, 1.1)) { cy(B, 0, [a, fy + 0.45, b], 0.45, 1.1); break; } } // the fallen column lies along the aisle, off its axis
+    const hx = mx(cx - hw + 1.2, mn(cx + hw - 1.2, lcx + MX * (3.9 - fy))), hz = mx(cz - hd + 1.2, mn(cz + hd - 1.2, lcz + MZ * (3.9 - fy)));
+    [0, 1.3, -1.3].some((a) => !bad(hx + a, hz, fy + 0.4, 1.3) && (mound(hx + a, hz, 1.3, 0.5), 1)); // the big heap under the breach
+    for (let i = 0; i < 4; i++) mound(...P((r(13) - 6) * 1.1, (r(2) * 2 - 1) * 2.9), 0.5 + 0.1 * r(4), 0.35); // small heaps in the side aisles
+  } else if (!o.end) {
     const mx_ = lcx + MX * (4.5 - fy), mz_ = lcz + MZ * (4.5 - fy);
     if (k.lk == 1) el(C, 1, [mx_, 4.6, mz_], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]);
     if (k.lk == 2) C.push(rec(1, 1, 0.05, 1, [lcx + MX * (4.475 - fy), 4.7, lcz + MZ * (4.475 - fy)], 0, [1.1, 0, 0.5], 0));
@@ -187,14 +204,15 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   let hs = 2166136261;
   for (const v of u32) hs = M(hs ^ v, 16777619);
   const [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0;
+  let sk = sg; while (![...Array(o.end ? 8 : 1)].every((_, i) => gk(sk % 65521 + i))) sk++;
   for (let i = 0; i < 3; i++) an.push(hub || o.end ? [cx + (i & 1 ? 1 : -1) * (hw - 0.5 > 5 ? 5 : hw - 0.5), fy, cz + (i & 2 ? 1 : -1) * (hd - 0.5 > 5 ? 5 : hd - 0.5)] : [ax ? cx + (i - 1) * 2 : cx + (aw0 - 0.3), fy, ax ? cz + (aw0 - 0.3) : cz + (i - 1) * 2]);
   const ly = fy, OT = o.end ? 6.1 : TOP, info = {
     id: o.id, arch: o.arch, hash: hs >>> 0, fy, ch, ce, lk: k.lk, hw: o.end ? 0 : hub ? hw : 0, hd: o.end ? 0 : hub ? hd : 0, nl: C.length, cell: [X, Z, E, S],
     doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], fy, q[1]] }; }),
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
-    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
-    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: cis ? 4 : (sg >>> 5) % 5, density: o.spawn ? 0.9 : cis ? 0.7 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
+    sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sk, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sk % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sk },
+    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: cis ? 4 : nv ? 1 : (sg >>> 5) % 5, density: nv ? 1 : o.spawn ? 0.9 : cis ? 0.7 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
   if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };
@@ -233,6 +251,34 @@ export const roomSector = (m, id) => {
   const prims = new F(L);
   return c.sec[id] = { origin, dims, vox: VOX, prims, n: prims.length / 12, own: c.own[id].length / 12 };
 };
+
+// A glyph seed is drawn only if its figure (JS twin of the WGSL sgl, 48 x 48 raster) neither mirrors about the vertical axis (overlap < 0.7: a face, a helmet) nor encloses a hole (a ring, a visor); a seed that does is skipped (sk++ at the descriptor).
+const H = Math.hypot, AB = Math.abs, Fl = Math.floor, CO = Math.cos, SI = Math.sin, AT = Math.atan2, bt = (f) => new Uint32Array(new F([f]).buffer)[0],
+  hu = (x) => { let h = M(x, 747796405) + 2891336453 >>> 0; h = M(h >>> (h >>> 28) + 4 ^ h, 277803737); return (h >>> 22 ^ h) >>> 0; },
+  hr = (a, b, c) => (hu(hu((hu(bt(a)) ^ bt(b)) + bt(c))) >>> 8) / 16777216,
+  gl = (s) => {
+    const R = (a, b) => hr(s, a, b), w = R(9, 1) * 4 | 0, P = [0, 1, 2, 3].map((k) => { const a = 6.283 * (k * 0.22 + 0.1 * R(k, 6) + R(7, 6)), r = 0.35 + 0.55 * R(k, 7); return [r * CO(a), r * SI(a)]; });
+    return (x, y) => {
+      const e = H(x, y); let d;
+      if (w < 1) { const a = AT(y, x) / 1.2566 + R(3, 3), k = Fl(a), h = R(k, 1); d = h < 0.25 ? 9 : AB(e - 0.4 - 0.2 * R(0, 0) - 0.45 * (a - k) ** (0.7 + 0.8 * R(2, 2)) + 0.07 * h); }
+      else if (w < 2) { const r = 0.35 + 0.55 * R(1, 2), a = 6.283 * R(2, 2), t = 0.2 + 0.5 * R(4, 2), v = (AT(y, x) - a) / 6.2832 + 0.5, g = AB(v - Fl(v) - 0.5) * 6.2832, k = mx(g, 0.6 + 1.2 * R(3, 2)); d = mn(H(e * CO(g) - r * CO(k), e * SI(g) - r * SI(k)), H(x - CO(a) * r * t, y - SI(a) * r * t) - 0.1); }
+      else if (w < 3) { const o = R(1, 4) - 0.5, a = x - o - 0.3 * Math.sign(o), u = AB(a), L = a < 0 ? 0.5 : 0, v = (y - u * (0.5 + L)) / 0.46 + L, k = Fl(v + 0.5); d = mn(u < 0.2 + 0.9 * R(k, 5 + L) ? AB(v - k) * 0.35 : 9, y < R(3, 5) ? u : 9); }
+      else d = mn(...[0, 1, 2].map((i) => { const [ax, ay] = P[i], [bx, by] = P[i + 1], lx = bx - ax, ly = by - ay, h = mn(mx(((x - ax) * lx + (y - ay) * ly) / (lx * lx + ly * ly), 0), 1); return H(x - ax - lx * h, y - ay - ly * h); }), ...P.map((p) => H(x - p[0], y - p[1]) - 0.1));
+      return mx(d, 0.32 - e);
+    };
+  };
+export const gk = (s) => {
+    const f = gl(s), N = 48, Z = N * N, K = 2.4 / N, g = [], C = [], D = [...Array(Z).keys()];
+    let a = 0, b = 0;
+    for (const i of D) g.push(f((i % N + 0.5) * K - 1.2, 1.2 - ((i / N | 0) + 0.5) * K) < 0.1);
+    for (const i of D) { const q = g[i - i % N * 2 + N - 1]; a += g[i] && q; b += g[i] || q; }
+    const fill = (v, i, c) => { const o = [i]; v[i] = 1; for (let j = 0; j < o.length; j++) for (let k = 0; k < 9; k++) { const X = o[j] % N + k % 3 - 1, Y = (o[j] / N | 0) + (k / 3 | 0) - 1, q = Y * N + X; if (X >= 0 && Y >= 0 && X < N && Y < N && !v[q] && (c || k % 2)) v[q] = 1, o.push(q); } return o; }, z = g.slice(), v = g.map((c) => !c);
+    for (const i of D) if (i < N || i >= Z - N || i % N % (N - 1) < 1) z[i] || fill(z, i);
+    for (const i of D) if (!z[i] && fill(z, i).length > 5) return 0;
+    for (const i of D) if (!v[i]) { const o = fill(v, i, 1), n = o.length, u = o.map((p) => p % N), t = o.map((p) => p / N | 0), m = (l) => (l.reduce((p, q) => p + q) / n + 0.5) * K, e = (l) => (mx(...l) - mn(...l) + 1) * K; C.push({ a: n / Z, x: m(u) - 1.2, y: 1.2 - m(t), w: e(u), h: e(t) }); }
+    const B = C.filter((c) => c.a < 0.06 && c.w < 0.8 && c.h < 0.8 && c.y > 0.05); // two compact marks side by side over one wide low curve: a face
+    return a / b < 0.7 && C.length > 0 && C.length < 9 && !B.some((p) => B.some((q) => AB(p.y - q.y) < 0.2 && AB(p.x + q.x) < 0.25 && AB(p.x - q.x) > 0.3 && C.some((c) => c.y < mn(p.y, q.y) - 0.3 && c.w >= 0.6 && c.h <= 0.6 * c.w)));
+  };
 
 // Puts the room's sigil on a real wall: from the room centre rays go outward at eye height (fy + 1.7) in the four directions, the door wall first, at lateral offsets beside the threshold then the others; the first hit whose 1.2 x 1.2 m box is one flat rock face with air in front wins
 // (dens(x,y,z) < 0 = air, any density of the room: CPU twin or tests). Sets info.sigil.pos / n once (END keeps the ring on the court floor) and returns the sigil; null pos entries stay [0,0,0] with n [0,0,0] (nothing drawn) if no wall qualifies.

@@ -97,6 +97,7 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     const L = out[5].at(-1)[4], d = [mcos(2 * h), -msin(2 * h)];
     r() < 0.5 && add(x + d[0] * (L + 1.2) + d[1] * 0.15, z + d[1] * (L + 1.2) - d[0] * 0.15, s * 0.9, 5, 0, h + U(-0.2, 0.2));
   }
+  for (let i = 4; !n() && i--;) add(X0 + 1 + i % 2 * 6, Z0 + 1 + (i >> 1) * 6, sz(0)); // a cross (door lanes over its whole floor) still gets a piece in a corner
   const draws = [], inst = [];
   out.forEach((a, k) => { draws.push([G.v[k][0], G.v[k][1], a.length, inst.length / 12]); a.forEach((q) => inst.push(...q)); });
   return { inst: new F32(inst), draws };

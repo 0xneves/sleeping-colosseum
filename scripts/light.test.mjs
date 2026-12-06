@@ -44,7 +44,8 @@ export default async (t) => {
     assert.ok(c.every((v, i) => i % 4 != 3 || v == 0), 'violet channel untouched');
   });
   await t('light: sky ambient bake: under a roof opening the zenith openness is non-zero, in a far corner ~0 (samples above the rock top are air; the sector box reads rock beyond itself)', () => {
-    const m = gen(1), id = m.rooms.find((o) => !o.end && roomInfo(m, o.id).ce == 3).id, f = roomInfo(m, id), sc = roomSector(m, id), [nx, ny, nz] = sc.dims;
+    const probe = (m, id) => { // the room's zenith openness under the opening (under / oldMax) and far from it (far over fd cells)
+    const f = roomInfo(m, id), sc = roomSector(m, id), [nx, ny, nz] = sc.dims;
     const hi = sc.origin.map((v, a) => v + sc.dims[a] * sc.vox), dens = (x, y, z) => x < sc.origin[0] || y < sc.origin[1] || z < sc.origin[2] || x > hi[0] || y > hi[1] || z > hi[2] ? 1 : evalDensityCPU(sc.prims, sc.n, x, y, z);
     const size = [nx, ny, nz].map((d) => d * sc.vox), o = bakeOpen(dens, sc.origin, size, 0.5, TOP), old = bakeOpen(dens, sc.origin, size, 0.5), n = size.map((v) => Math.round(v / 0.5));
     const at = (O, x, y, z) => O[4 * (Math.floor((x - sc.origin[0]) / 0.5) + n[0] * (Math.floor((y - sc.origin[1]) / 0.5) + n[1] * Math.floor((z - sc.origin[2]) / 0.5)))];
@@ -52,6 +53,12 @@ export default async (t) => {
     for (let x = f.cell[0]; x < f.cell[2]; x += 0.5) for (let z = f.cell[1]; z < f.cell[3]; z += 0.5) for (let y = f.fy + 1; y <= f.ch - 0.25; y += 0.5) { const v = at(o, x, y, z); if (v > under) (under = v, ux = x, uz = z); oldMax = Math.max(oldMax, at(old, x, y, z)); }
     let far = 255, fd = 0;
     for (let x = f.cell[0]; x < f.cell[2]; x += 0.5) for (let z = f.cell[1]; z < f.cell[3]; z += 0.5) { const q = at(o, x, f.fy + 1, z), d = Math.hypot(x - ux, z - uz); if (d > 5 && at(old, x, f.fy + 1, z) == 0 && dens(x, f.fy + 1, z) < 0) { far = Math.min(far, q); fd++; } }
+    return { under, oldMax, far, fd };
+    };
+    let r, found = ''; // the first collapse room (ce 3) of seeds 1.. that has floor air more than 5 m from its opening: the precondition of the far-corner check (a 1x1 room often has none)
+    for (let s = 1; s < 9 && !found; s++) { const m = gen(s); for (const o of m.rooms) if (!o.end && roomInfo(m, o.id).ce == 3 && (r = probe(m, o.id)).fd > 0) { found = s + ':' + o.id; break; } }
+    assert.ok(found, 'no collapse room with a far corner in seeds 1-8 (the far-corner check would be vacuous)');
+    const { under, oldMax, far, fd } = r;
     assert.ok(under > 60, `zenith under the opening ${under} (unfixed ${oldMax})`);
     assert.ok(fd > 0 && far < 8, `zenith far from the opening ${far} (${fd} cells)`);
     assert.ok(under > oldMax, `fixed ${under} vs unfixed ${oldMax}`);

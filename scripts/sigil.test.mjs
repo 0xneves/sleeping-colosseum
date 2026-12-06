@@ -1,7 +1,7 @@
 // Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 standing slabs around the ring centre). No colour of its own: carved relief faintly lit where the moon grazes.
 import assert from 'node:assert/strict';
 import { gen } from '../src/gen.js';
-import { roomsOf, roomSector, placeSigil } from '../src/rooms.js';
+import { roomsOf, roomSector, placeSigil, gk } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { gridDens } from '../src/decor.js';
 import { mkDens } from './rooms.test.mjs';
@@ -10,8 +10,8 @@ import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const MZ = [...Array(8).keys()].map((i) => gen(seedOf(i + 1))); // sample re-drawn in slice 2 (spawn door never east changed every maze; the old sample holds a 0.73-mirror glyph, seed 57258)
-const places = MZ.flatMap((m) => roomsOf(m).info.slice(0, 3)).map((f) => ({ seed: f.sigil.seed % 65521 })).slice(0, 12); // folded like the RP block (light.js roomBlock)
+const MZ = [...Array(process.env.SWEEP ? 40 : 8).keys()].map((i) => gen(seedOf(i + 1))); // any sample will do: the glyph seeds asserted below are the ones roomsOf places in these mazes
+const places = MZ.flatMap((m) => roomsOf(m).info).flatMap((f) => f.sigil.ring ? f.sigil.ring.map((r) => r[3]) : [f.sigil.seed % 65521]); // folded like the RP block (light.js roomBlock); END stones as placed
 
 export default async (t) => {
   await t('sigil: every sigil position (placed with the page\'s coarse grid density: nearest in x/z at 0.25 m) sits within ~0.15 m of the true rock face with air on its facing side, the glyph box corners within 0.3 m of the face (the decal band); none is missing; END rings are 8 at radius 3 on the dais', () => {
@@ -134,13 +134,19 @@ export default async (t) => {
     assert.ok(bad(face), 'synthetic face must be rejected');
     assert.ok(bad((x, y) => sglOld(x, y, 7, 1)), 'the old seed-7 glyph must be rejected');
     assert.ok(bad((x, y) => sglOld(x, y, 186)), 'the old seed-186 glyph (ring + central mark, mirrored) must be rejected: mirror ' + mirrorIoU((x, y) => sglOld(x, y, 186)).toFixed(2) + ' holes ' + holes((x, y) => sglOld(x, y, 186)));
-    for (const { seed } of places) {
-      const f = (x, y) => sgl(x, y, seed), cs = comps(raster(f));
-      console.log(`     glyph seed ${seed}: ${cs.length} marks, mirror overlap ${mirrorIoU(f).toFixed(2)}, 5-fold overlap ${rotIoU(f, 1, 1.2566).toFixed(2)}, enclosed holes ${holes(f)}`);
+    let worst = 0;
+    for (const seed of places) { // every glyph seed the mazes really place (wall sigils and the 8 END stones), not an arbitrary sample
+      const f = (x, y) => sgl(x, y, seed), cs = comps(raster(f)); worst = Math.max(worst, mirrorIoU(f));
       assert.ok(!bad(f), 'chosen seed ' + seed + ' reads as a face / helmet: face ' + faceLike(cs) + ' mirror ' + mirrorIoU(f).toFixed(2) + ' holes ' + holes(f) + ' centre ' + centreMark(f));
       assert.ok(mirrorIoU(f) < 0.7, 'no mirror axis');
       assert.ok(cs.length >= 1 && cs.length <= 8, 'marks ' + cs.length);
     }
+    console.log(`     ${places.length} placed glyph seeds, worst mirror overlap ${worst.toFixed(2)}`);
+  });
+  await t('sigil: the product skip rule (rooms.js gk, the JS twin the descriptor uses) agrees with this test\'s full criterion (not face-like, mirror < 0.7, no hole, 1-8 marks) on every glyph seed tried (SIGILALL=65521 tries all of them: ~5 min)', () => {
+    const n = +process.env.SIGILALL || (process.env.SWEEP ? 6000 : 600); let rej = 0, dis = 0;
+    for (let s = 0; s < n; s++) { const f = (x, y) => sgl(x, y, s), c = comps(raster(f)).length, ok = !bad(f) && mirrorIoU(f) < 0.7 && c >= 1 && c <= 8; rej += !ok; if (ok != !!gk(s)) { dis++; console.log('     disagree', s, ok, 'face', faceLike(comps(raster(f))), 'mirror', mirrorIoU(f).toFixed(3), 'holes', holes(f), 'centre', centreMark(f), 'marks', c); } }
+    console.log('     seeds', n, 'rejected by the criterion', rej, 'product disagreements', dis); assert.equal(dis, 0);
   });
   await t('sigil: every wall sigil of a maze and all eight END stones get a different glyph (pairwise raster overlap < 0.85, 3 mazes)', () => {
     let worst = 0;
