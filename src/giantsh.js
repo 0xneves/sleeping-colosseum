@@ -9,6 +9,7 @@ struct GS{lm:mat4x4<f32>,on:V4}
 // TQ: stone-pattern position (mass-LOCAL, so the masonry never swims while the giant moves; w = 1 while a giant fragment is shaded), MX: extra moss (grew on what pointed up while it lay dormant)
 var<private> TQ:V4;
 var<private> MX:f32;
+var<private> HQ:f32;
 // Giant shadow: 10-tap rotated PCF (msh uses 6). Outside its map (or switched off) = lit.
 fn gsm(q:V3)->f32{
 if GU.on.x<.5{return 1.;}
@@ -28,7 +29,7 @@ let ls=i.l;let nl=normalize(i.o);let ky=i.k.x;let m=floor(ky/64.);let an=abs(nl)
 // masonry frame in local metres: block joints on every face (stele and slabs: running bond with courses, drums: around the ring), plus each stone's own groove along its end rings (ey); the joint distance is shrunk so the grooves read at 25-55 m
 var q=ls.xy;var fa=0.;var L=vec2(2.6,1.1);if an.x>an.y&&an.x>an.z{q=ls.zy;fa=1.;}else if an.y>an.z{q=ls.xz;fa=2.;}
 if kd>1.5{L=vec2(3.4,1.5);}else if kd>.5{q=vec2(atan2(ls.z,ls.x)*3.,ls.y);L=vec2(1.7,1e4);}
-L=L*(.8+.5*fract(ky*.618))*(1.+.7*step(3.5,m));var bd=bond(q,L,ky*3.7+fa);let hd=step(3.5,m)*step(m,4.5);let fl=hd*ss(.5,.9,nl.z);let av=mix(i.v.z,1.,.75*fl);let jx=select(min(bd.x,i.v.x),9.,hd>.5);bd.x=jx*.4;
+L=L*(.8+.5*fract(ky*.618))*(1.+.7*step(3.5,m));var bd=bond(q,L,ky*3.7+fa);let hd=step(3.5,m)*step(m,4.5);let fl=hd*ss(.5,.9,nl.z);let av=mix(i.v.z,1.,.75*fl);let jx=select(min(bd.x,i.v.x),9.,hd>.5);bd.x=jx*.4;HQ=hd;
 let tq=ls+m*3.7;
 // carved sigil seams on the two torso stones, the scene's own glyph function on the local front plane: carved relief only (no emissive, no graze: the shade's own moon light on the groove walls is all it gets)
 let gs=(1.-ss(.07,.13,sgl(vec3(ls.xy,0.),vec4(0.,.5-.5*m,0.,2.7-.3*m),vec4(0.,0.,1.,5.-2.*m))))*ss(.55,.85,nl.z)*step(m,1.5)*ss(.15,.4,tx(tq,.6).g);
@@ -43,9 +44,9 @@ var col=c.rgb+vec3(.07,.07,.065)*(.35+.65*av)*(vec3(dot(u.amb.rgb,vec3(.34)))*(.
 let tc=tx(tq,.33);var cr=(1.-ss(0.,.03,abs(tc.b-.5)))*ss(.45,.7,tc.a);cr=max(cr,(1.-ss(0.,.035,abs(tx(tq,.8).b-.5)))*ss(.5,.7,tc.g));cr=max(cr,(1.-ss(0.,.05,abs(tx(tq,.15).b-.5)))*ss(.5,.75,tc.a));
 let gr=ss(.55,.8,tx(vec3(tq.x*.9,tq.y*.04,tq.z*.9),1.).g)*(1.-ss(.5,.9,n.y));
 let lu=dot(col,vec3(.3,.45,.25));col=mix(vec3(lu),col,.45)*vec3(.9,.92,.84);
-col=col*(.35+.65*ss(.01,.15,jx))*(1.-.7*cr*(1.-fl))*(1.-.4*gs)*(1.-.75*gr)*(1.-.22*ss(.08,.3,1.-max(an.x,max(an.y,an.z))))*(.25+.75*ss(.2,.55,av));col=mix(col,col*vec3(.5,.7,.35),.6*(1.-ss(0.,1.6,p.y-5.8)));
+col=col*(.35+.65*ss(.01,.15,jx))*(1.-.7*cr*(1.-fl))*(1.-.4*gs)*(1.-.5*gr*(1.-hd))*(1.-.22*ss(.08,.3,1.-max(an.x,max(an.y,an.z))))*(.25+.75*ss(.2,.55,av));col=mix(col,col*vec3(.5,.7,.35),.6*(1.-ss(0.,1.6,p.y-5.8)));
 // grime and moss patches like the paving: dark streaks under the edges, olive patches on what looks up
-col=mix(col,col*vec3(.42,.58,.3),.55*ss(.5,.72,tx(tq,.16).g)*(.4+.6*n.y)*(1.-hd));col=col*(1.+fl*(.9+.5*ss(.3,.8,-nl.y)))+hd*ss(.25,.6,-nl.y)*ss(.1,.5,nl.z)*u.mc.rgb*.14;
+col=mix(col,col*vec3(.42,.58,.3),.55*ss(.5,.72,tx(tq,.16).g)*(.4+.6*n.y)*(1.-hd));col=col*(1.+fl*.7);col=mix(col,vec3(dot(col,vec3(.33))),.5*fl)+hd*ss(.25,.6,-nl.y)*ss(.1,.5,nl.z)*u.mc.rgb*.03;
 // rim light: the cold sky grazing the silhouette (more on faces that look up or toward the moon), so it reads against the night sky
 col=col+(u.amb.rgb*.3)*pow(1.-max(dot(n,-d/length(d)),0.),4.)*(.25+.75*ss(-.1,.7,n.y*.6+dot(n,u.moon.xyz)*.8));
 let fh=tx(ls*.6,1.).r;col=select(col,mix(vec3(.025,.05,.015),vec3(.09,.15,.04),fh)*(u.amb.rgb*(.6+.4*n.y)+u.mc.rgb*abs(dot(n,u.moon.xyz))*gsm(p)*.6)*.65,kd>2.5);
