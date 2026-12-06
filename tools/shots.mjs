@@ -1,3 +1,4 @@
+// --giant [--bench] [--only a,b] [--plan file.mjs] [--dry-run] (npm run shots:giant -- --label L): the stone giant's complete evidence set in ONE launch (release real-input shots R, dev free-camera shots D, contact sheets, manifest.json; --bench adds the v1 bench table and the giant's own frame cost, bench.json). Plan, camera and timing data: scripts/giantset.mjs (not tools/); executor: tools/giantset.mjs. --dry-run prints the plan and launches nothing (needs no stamp).
 // GATE (first thing, before build/launch): needs a fresh `npm run shots:quiet-test` pass stamp (shots/.quiet-stamp.json, <= 12 h, hash of tools/ must match); otherwise prints why + the remedy and exits 3 (distinct code). Only quiet-test.mjs's own child skips it (internal env token, see stamp.mjs).
 // Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--out name] [--menu[=start,pause,nave]] (PNGs land in shots/<label>/<name>.png)
 // --menu: start screen, pause menu and the nave pose, or only the states named in --menu=a,b. --cam is repeatable and ';'-separated: one camera -> <out>.png (default cam.png), several -> cam-1.png, cam-2.png ... (written after the menu shots, same invocation).
@@ -18,15 +19,23 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { POSES } from '../src/poses.js';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg } from './viewport.mjs';
+import { runGiantSet, giantBench, HC } from './giantset.mjs';
+import { optArg, parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
-{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
-const label = arg('--label', 'latest'), bench = flag('--bench');
+const giant = flag('--giant');
+let gplan; // the giant plan comes from scripts/giantset.mjs (or --plan file)
+if (giant) {
+  const P = await import('../scripts/giantset.mjs'), cfg = await P.loadCfg(arg('--plan', '') && resolve(arg('--plan')));
+  gplan = P.filterPlan(P.buildPlan(cfg), arg('--only', ''));
+  if (flag('--dry-run')) { console.log(P.planLines(gplan).join('\n')); process.exit(0); } // no stamp, no build, no browser
+}
+{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
+const label = arg('--label', 'latest'), bench = flag('--bench') && !giant, gbench = flag('--bench') && giant; // bench: v1 mode (every shot from the DEV page); gbench: the giant set's bench part (own pages)
 const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves
-const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : undefined), govs = bench ? govArg(A) : [];
-const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
+const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : giant ? gplan.tier : undefined), govs = bench ? govArg(A) : gbench ? (optArg(A, '--gov') ? govArg(A) : [gplan.bench.gov]) : [], bdsf = gbench ? +(optArg(A, '--bench-dsf') ?? gplan.bench.dsf) : dsf0; // v1 bench table: giant mode default dsf 2, governor on (scripts/giantset.mjs bench)
+const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : giant ? gplan.viewport.join('x') : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
 let [W, H] = vps[0];
 const plan = shotPlan({ menu: menuArg(A), cams: camsArg(A), out: arg('--out', 'cam'), poses: arg('--poses', '') ? arg('--poses').split(',') : POSES.map((p) => p.name) });
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -36,7 +45,7 @@ const html = bench ? devHtml : relHtml; // pages for the shots; the probe always
 
 if (!flag('--no-build')) {
   for (const dv of [false, true]) {
-    if (dv ? !(bench || probe) : bench) continue; // release for the shots (unless --bench), DEV for --bench / --probe
+    if (dv ? !(bench || probe || giant) : bench) continue; // release for the shots (unless --bench), DEV for --bench / --probe / --giant (both builds)
     const r = spawnSync(process.execPath, [resolve(root, 'build.mjs'), ...(dv ? ['--dev', '--out', 'dist/bench.html'] : [])], { cwd: root, stdio: 'inherit' });
     if (r.status) process.exit(r.status);
   }
@@ -50,7 +59,7 @@ if (flag('--server')) {
 }
 const out = resolve(root, 'shots', label);
 mkdirSync(out, { recursive: true });
-const HARD_MS = +(process.env.SHOTS_TIMEOUT_MS || 300000);
+const HARD_MS = +(process.env.SHOTS_TIMEOUT_MS || (giant ? 540000 : 300000));
 const profile = mkdtempSync(join(tmpdir(), `97kb-${process.env.SHOTS_MARK || ''}`));
 const marker = `--user-data-dir=${profile}`;
 const win = { width: W, height: H };
@@ -59,7 +68,7 @@ const args = [
   '--enable-unsafe-webgpu', '--enable-features=Vulkan,WebGPU', '--no-first-run', '--no-default-browser-check',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
   '--disable-features=CalculateNativeWinOcclusion', '--disable-session-crashed-bubble', '--noerrdialogs',
-  ...(bench ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
+  ...(bench || gbench ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
   '--no-startup-window', // a startup window makes Chrome activate itself; the one tab is created later with background:true
 ];
 const mine = () => chromeTree(psRows(), marker); // { main, tree }: only this run's profile marker
@@ -109,29 +118,54 @@ try {
   await setVp();
   let adapter = '';
   const benchRows = [];
+  const benchTable = () => { // the v1 bench table (also used by the giant set's bench part)
+    if (!benchRows.length) return;
+    const f = (x) => (x == null ? '     n/a' : x.toFixed(2).padStart(8)), ts = benchRows[0][govs[0]].ts;
+    console.log(`\nframe time at ${W}x${H} CSS px, device scale factor ${bdsf}, tier ${tier}: unpresented back-to-back GPU-complete time (120 frames after 10 warm-up, each awaited on onSubmittedWorkDone; independent of rAF)\nGPU timestamp-query signal: ${ts ? 'ACTIVE' : 'NOT active (governor would use the wall-clock signal)'}`);
+    for (const m of govs) {
+      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)`);
+      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * bdsf)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}`); }
+      console.log(`overall mean ${(benchRows.reduce((a, b) => a + b[m].mean, 0) / benchRows.length).toFixed(2)} ms`);
+    }
+  };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const shoot = async ({ name: n, kind, cam }) => {
+  const shoot = async ({ name: n, kind, cam }, bm = bench) => { // bm: this shot is a bench row (v1 --bench: every shot; giant --bench: the pose table after the set)
     const sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     // start / pause load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
-    await page.goto(`${base}${kind == 'start' || kind == 'pause' ? '' : '?' + (kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n))}`, { waitUntil: 'load' });
+    await page.goto(`${bm && !bench ? devBase : base}${kind == 'start' || kind == 'pause' ? '' : '?' + (kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : 'pose=' + encodeURIComponent(n))}`, { waitUntil: 'load' });
     try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 25 }); }
     catch (e) { if (/detached/i.test(e.message)) throw e; console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`); throw new Error('ready timeout'); }
     const load = Math.round(performance.now() - tl);
     if (kind == 'pause') { await page.evaluate(() => { __go('lock'); __go('unlock'); }); await sleep(500); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
-    await sleep(bench ? 2500 : 1500); // let the 60-frame average settle
+    await sleep(bm ? 2500 : 1500); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);
-    if (bench) { const r = { n: n + sx }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
-    const gen = bench && (await page.evaluate(() => { const d = window.__dbg; return d && `gen ${d.ms} ms, ${d.v} v, ${d.tris} t, ${d.cc} cull cells`; })); // DEV page only (the bench build)
+    if (bm) { const r = { n: n + sx }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
+    const gen = bm && (await page.evaluate(() => { const d = window.__dbg; return d && `gen ${d.ms} ms, ${d.v} v, ${d.tris} t, ${d.cc} cull cells`; })); // DEV page only (the bench build)
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
-    const file = join(out, `${n}${sx}.png`);
+    const file = join(out, `${bm && !bench ? 'bench-' : ''}${n}${sx}.png`);
     writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64')); // raw CDP: page.screenshot() calls bringToFront (steals focus)
-    console.log(bench ? `${n}: load ${load} ms | ${gen || 'no __dbg'} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
+    console.log(bm ? `${n}: load ${load} ms | ${gen || 'no __dbg'} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
-  for (const vp of vps) {
+  if (giant) { // the giant's evidence set (plan: scripts/giantset.mjs), then the optional bench part; the default shot plan is not used
+    if (vps.length != 1) throw new Error('--giant takes exactly one --viewport');
+    await page.evaluateOnNewDocument(HC); // harness game clock window.__hc (frame counter only)
+    [W, H] = vps[0]; await setVp();
+    const sx = sizeSuffix(vps, [W, H]), g = await runGiantSet({ page, cdp, out, plan: gplan, base, devBase, W, H, sx, sleep, logs, shoot, tier });
+    adapter ||= await page.evaluate(() => window.__gpu).catch(() => '');
+    if (gbench) { // B: (1) the v1 bench table exactly as `--bench` prints it (every pose, DEV page, governor per --gov, default on, dsf 2), (2) the giant's own frame cost
+      [W, H] = gplan.bench.viewport; dsf = bdsf; await setVp();
+      for (const n of POSES.map((p) => p.name)) await shoot({ name: n, kind: 'pose' }, true);
+      benchTable();
+      dsf = 1; await setVp();
+      const gb = await giantBench({ page, plan: gplan, devBase, out, sleep });
+      writeFileSync(join(out, 'bench.json'), JSON.stringify({ label, adapter, v1: { viewport: [W, H], dsf: bdsf, tier, govs, rows: benchRows.map(({ n, ...r }) => ({ pose: n, ...r })) }, giant: gb }, (k, v) => (k == 'ts' && typeof v == 'object' ? undefined : v), 1) + '\n');
+      console.log(`bench: ${join(out, 'bench.json')}`);
+    }
+  } else for (const vp of vps) {
     [W, H] = vp; await setVp();
     for (const n of plan) {
       try { await shoot(n); } catch (e) { if (!/detached|Execution context|Target closed/i.test(e.message)) throw e; console.error(`retry ${n.name}: ${e.message}`); await shoot(n); } // one bounded retry
@@ -161,15 +195,7 @@ try {
     }
     }
   } catch (e) { console.log(`PROBE FAILED (screenshots are unaffected): ${e.message}`); }
-  if (bench && benchRows.length) {
-    const f = (x) => (x == null ? '     n/a' : x.toFixed(2).padStart(8)), ts = benchRows[0][govs[0]].ts;
-    console.log(`\nframe time at ${W}x${H} CSS px, device scale factor ${dsf0}, tier ${tier}: unpresented back-to-back GPU-complete time (120 frames after 10 warm-up, each awaited on onSubmittedWorkDone; independent of rAF)\nGPU timestamp-query signal: ${ts ? 'ACTIVE' : 'NOT active (governor would use the wall-clock signal)'}`);
-    for (const m of govs) {
-      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)`);
-      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * dsf0)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}`); }
-      console.log(`overall mean ${(benchRows.reduce((a, b) => a + b[m].mean, 0) / benchRows.length).toFixed(2)} ms`);
-    }
-  }
+  if (bench) benchTable();
   console.log(`adapter: ${adapter}\nviewports ${vps.map((v) => v.join('x')).join(', ')} dsf ${dsf0}`);
   console.log(`chrome: 1 launch, hidden (open -g -j), profile ${profile}`);
 } catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
