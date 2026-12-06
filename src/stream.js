@@ -1,4 +1,4 @@
-// Room streaming logic (pure: integers and graph walks, no DOM / GPU, imports only gen.js; Node-tested by scripts/stream.test.mjs).
+// Room streaming logic (pure: integers and graph walks, no DOM / GPU, imports gen / light / rooms / field / mesh; Node-tested by scripts/stream.test.mjs).
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
@@ -81,6 +81,17 @@ export const shellOf = (m, id) => {
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).
 // Collision / sdf keep using plugsOf(...).boxes over the built rooms: an unbuilt room stays solid for the walker, shells have no collision.
 export const plugsShell = (m, info, ids, built, shells) => plugsOf(m, info, [...ids, ...shells], new Set([...built, ...shells]));
+// SHELL SCHEDULER (pure; main.js does the GPU side). ss = Map shell id -> -1 (drawn) or the time (s) its room became built (cross-fade running); `built` = Set / Map of built room ids, t = seconds, busy = a room build job is pumped this frame.
+// Wanted = shellsOf(live) plus every live room that is not built yet, the SHC nearest to (x, z). A wanted shell leaves ss only through `free`: at once when it is no longer wanted and its room is not built, FADE s after its room became built.
+// Returns {build: the nearest wanted id without a shell, or -1 (at most ONE per call, never while busy or with SHC shells held: the caller builds it and sets ss.set(id, -1)), free: ids released now (already deleted from ss)}.
+export const SHC = 16, FADE = 0.45;
+export const shellTick = (m, ss, live, built, x, z, t, busy) => {
+  const w = shellsOf(m, live), free = [], d = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z); };
+  for (const id of live) built.has(id) || w.push(id);
+  const near = new Set(w.sort((a, b) => d(a) - d(b) || a - b).slice(0, SHC));
+  for (const [id, f] of ss) near.has(id) ? ss.set(id, -1) : !built.has(id) || f >= 0 && t - f >= FADE ? (ss.delete(id), free.push(id)) : f < 0 && ss.set(id, t);
+  return { build: busy || ss.size >= SHC ? -1 : [...near].find((id) => !ss.has(id)) ?? -1, free };
+};
 // Time-sliced job runner. job = {g: generator, wait, done, out, err}; the generator yields undefined (a slice boundary) or a Promise (wait for it, no CPU). pump runs it for about `ms`.
 export const job = (g) => ({ g, wait: 0, done: 0, out: 0, err: 0 });
 export function pump(j, ms, now = () => performance.now()) {

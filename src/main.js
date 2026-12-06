@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from './stream.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, FADE, job, pump, bakeOpenG } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -31,7 +31,7 @@ async function main() {
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0;
-  const refresh = () => { const { quads, boxes } = plugsOf(maze, (id) => roomInfo(maze, id), rooms.keys(), rooms); draw.plugs(quads); sdfPlugs(boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs + moon shadow window for the drawable set
+  const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + moon shadow window for the drawable set; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
   function* build(id, tm) {
@@ -181,6 +181,7 @@ async function main() {
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14
       if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); if (walk) walk.pms.push(d), walk.pw.push({ ms: d, stage: dbg.s0 ? dbg.s0[1] + (dbg.stage[1] != dbg.s0[1] ? '>' + dbg.stage[1] : '') : 'idle', room: jb ? jb.id : null}); }
+      { const s = shellTick(maze, sh, SS.live, rooms, fx[0], fx[2], now / 1e3, jb && !jb.j.done); s.free.forEach((id) => draw.sh.del(id)); if (s.build >= 0) draw.sh.add(s.build, shellOf(maze, s.build)), sh.set(s.build, -1); (s.free.length || s.build >= 0) && refresh(); for (const [id, f] of sh) f >= 0 && draw.sh.fade(id, mmin(1, (now / 1e3 - f) / FADE + 0.01)); } // far-room shells: one build per frame, only while no room job runs; the full room takes over by a dither fade
       sr = [cur, ...nbrs(maze, cur)].every((id) => rooms.has(id));
       if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
     }

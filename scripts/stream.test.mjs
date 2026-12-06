@@ -5,7 +5,7 @@ import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell } from '../src/stream.js';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
 import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
@@ -386,6 +386,34 @@ const run = async (t) => {
     const m = gen(seedOf(0)), u = update(mk(), m, ...mid(m, 0), new Set(), CAP), sh = shellsOf(m, u.live);
     assert.ok(sh.length && sh.every((v, k) => !u.live.includes(v) && (!k || sh[k - 1] < v)));
     console.log(`  shells: ${n} doors, ${neg.length} fail without shells`);
+  });
+  await t(`shells: scheduler (shellTick), ${Math.min(NS, 12)} seeds, scripted walk at 6 m/s, one room built per 20 frames: <= 1 shell build per frame and none while a room job runs, cap SHC holds, a shell goes when its room is live and built (after FADE) or leaves the set, a settled walker has every wanted shell, render plugs == plugsShell`, () => {
+    let nb = 0, mx = 0;
+    for (let i = 0; i < Math.min(NS, 12); i++) {
+      const m = gen(seedOf(i)), info = (id) => roomInfo(m, id), st = mk(), built = new Set(), ss = new Map(), pts = route(m);
+      let x = pts[0][0], z = pts[0][1], k = 0, cnt = 0, id0 = -1, fr = 0;
+      const step = (busyOk = 1) => {
+        const u = update(st, m, x, z, new Set([...built, ...(id0 >= 0 ? [id0] : [])]), CAP, 0.3); for (const e of u.evict) built.delete(e);
+        if (id0 < 0 && u.queue.length) id0 = u.queue[0], cnt = 20;
+        const busy = id0 >= 0; id0 >= 0 && !--cnt && (st.live.includes(id0) && built.add(id0), id0 = -1);
+        const r = shellTick(m, ss, st.live, built, x, z, fr / 60, busy && busyOk); fr++;
+        assert.ok(r.build < 0 || !busy, 'no shell build while a room job runs'); for (const f of r.free) assert.ok(!ss.has(f));
+        if (r.build >= 0) { assert.ok(!ss.has(r.build) && !built.has(r.build), 'a built room gets no shell'); ss.set(r.build, -1); nb++; }
+        mx = Math.max(mx, ss.size); assert.ok(ss.size <= SHC, 'cap ' + ss.size);
+        for (const [s, f] of ss) assert.ok(!built.has(s) || f < 0 || fr / 60 - f < FADE + 0.02, 'a built room keeps its shell only during the fade');
+        return u;
+      };
+      for (const [px, pz] of pts.slice(1)) for (let d = Math.hypot(px - x, pz - z); d > 0.1; d = Math.hypot(px - x, pz - z)) { x += (px - x) / d * 0.1; z += (pz - z) / d * 0.1; step(); }
+      for (let q = 0; q < 400; q++) step();
+      const w = new Set(shellsOf(m, st.live)); for (const id of st.live) built.has(id) || w.add(id);
+      const near = [...w].sort((a, b) => Math.hypot(...mid(m, a).map((v, j) => v - [x, z][j])) - Math.hypot(...mid(m, b).map((v, j) => v - [x, z][j])) || a - b).slice(0, SHC);
+      for (const id of near) assert.ok(ss.has(id), `seed ${i}: settled walker lacks shell ${id}`);
+      for (const [s, f] of ss) assert.ok(near.includes(s) && f < 0, `seed ${i}: stale shell ${s}`);
+      const sl = [...ss.keys()].filter((id) => !built.has(id)), q =plugsShell(m, info, built, built, sl).quads.length / 8; let want = 0;
+      for (const id of [...built, ...sl]) for (const d of info(id).doors) want += !built.has(d.to) && !ss.has(d.to);
+      assert.equal(q, want, 'plugs only where the neighbour is neither built nor a shell');
+    }
+    assert.ok(nb > 20 && mx > 2, `builds ${nb} max held ${mx}`); console.log(`  shell scheduler: ${nb} shell builds, max held ${mx} (cap ${SHC})`);
   });
   await t('shells: coarse shell of a 1-cell room <= 1000 samples, door openings open along the axis, roof opening and lit patch match the fine room, shell plugs only behind the farthest shell', () => {
     let ms = 0, nsh = 0, mxs = 0;

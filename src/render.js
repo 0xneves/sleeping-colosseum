@@ -32,6 +32,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: ds('depth16unorm') };
   const pipe = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format: HDR }] } });
   const ppl = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBias: 4 }, vertex: { module: mod, entryPoint: 'vl' }, fragment: { module: mod, entryPoint: 'fv', targets: [{ format: HDR }] } }); // door plugs
+  const psh = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBias: 6 }, vertex: { module: mod, entryPoint: 'vs' }, fragment: { module: mod, entryPoint: 'fh', targets: [{ format: HDR }] } }); // far-room shells: the room vertex stage, flat stone + moon well
   const pi = rp({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format: HDR }] } }); // rubble: instanced chipped blocks and drums
   const pfl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
   const pk = rp({ ...base, depthStencil: ds('depth16unorm', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
@@ -72,6 +73,13 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     dirty = 1;
   };
   const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), slots.push(r.slot), (dirty = 1); };
+  // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
+  const SH = new Map(), F1 = new Float32Array(4);
+  const shs = {
+    add: (id, s) => { const [vb, ib] = [s.vbuf, s.idx].map(sb), wb = mkBuf(device, 48, BU.STORAGE | BU.COPY_DST, new Float32Array([...s.well.p, s.well.size[0] / 2, ...s.well.open, s.well.size[1] / 2, 0, 0, 0, 0])); SH.set(id, { n: s.idx.length, bg: bg1(psh, [0, ub], [4, ib], [5, vb], [6, wb]), kill: [vb, ib, wb], wb }); },
+    del: (id) => { const r = SH.get(id); r && (r.kill.forEach((b) => b.destroy()), SH.delete(id)); },
+    fade: (id, f) => { F1[0] = f; device.queue.writeBuffer(SH.get(id).wb, 32, F1); },
+  };
   let depth, msaa, hdr, sht, bgp, bgs, shv, bl = [], bgd = [], bgu = [];
   const clamp = lin, t0 = performance.now();
   const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14, 15][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
@@ -126,6 +134,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     for (const r of R.values()) pass.setBindGroup(0, r.bgi), dr(pass, r.dec.draws);
     pass.setPipeline(pfl);
     for (const r of R.values()) pass.setBindGroup(0, r.bgl), dr(pass, r.fl.draws);
+    pass.setPipeline(psh); for (const { bg, n } of SH.values()) pass.setBindGroup(0, bg), pass.draw(n); // far-room shells (no culling: a few hundred triangles each)
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR)); // sprites last, depth-tested against the rooms
@@ -144,7 +153,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     return k;
   };
   // Streaming interface. plugs: flat list of 8 floats each (centre xyz, half width | tangent x, z, half height, 0), at most 64.
-  draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
+  draw.sh = shs; draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
   draw.plugs = (l) => { np = Math.min(64, l.length >> 3); np && device.queue.writeBuffer(pbuf, 0, new Float32Array(l.slice(0, np * 8))); };
   draw.win = (box) => { const k = box.join(); if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (dirty = 1); }; // the window moves in whole 8 m steps (stream.js shadowBox)
   draw.geo = { PG, DG }; // shared geometry (vertex ranges for growG / rubbleG)

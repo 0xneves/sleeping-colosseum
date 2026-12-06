@@ -451,6 +451,15 @@ let m=.6+.2*(sin(q.x*2.3+q.z*1.7+sin(q.y*3.1+q.z*2.))+sin(q.z*1.9-q.y*2.6+sin(q.
 let pl=exp(-q.x*q.x*.35-(q.z-pz)*(q.z-pz)*.09)*step(q.y,.01);let w2=V2(s.x,s.z-pz);let d2=V2(d.x,d.z);
 let ce=length(w2+d2*clamp(-dot(w2,d2)/dot(d2,d2),0.,tz));let e=exp(-tz*.3);let ao=.3+.7*ss(0.,1.6,select(min(min(3.4-abs(q.x),4.2-q.y),q.y),2.,fr>0.));let st=V3(.042,.059,.084)*m*ao*(.4+.6*select(1.,pb,abs(q.x)>3.3||fr>0.))*(1.+fr*.5);let mo=V3(.6,.76,1.);
 let c=mix(V3(.005,.011,.018),st+mo*pl*.1,e)+mo*.012*exp(-ce*ce*.8)*clamp(tz*.3,0.,1.);return vec4(c,length(p-u.cam.xyz)+min(tz,16.));}
+// Far-room shell (render.js; vertex stage = vs): a coarse unprojected room mesh in dark coursed masonry, lit only by its moon well. IN = 3 vec4: (lit patch centre, half x | roof opening centre, half z | dither fade-out, 0): while it runs (the full room is drawn), shell pixels nearer than 6-14 m go first, so the swap shows only far away in fog.
+// Fog is the post pass (alpha = view distance). The patch is a bright pool on the floor, walls near it take bounce, and a hazy shaft (analytic: closest approach of the view ray to the well axis) rises from it to the opening.
+@fragment fn fh(i:V)->@location(0) V4{
+let p=i.w;let n=normalize(i.n);let a=IN[0];let b=IN[1];let d=p-u.cam.xyz;let L=length(d);let f=IN[2].x;if hr(floor(i.p.x),floor(i.p.y),3.)<select(0.,max(f,1.-ss(6.,14.,L)),f>0.){discard;}
+let m=.6+.2*(sin(p.x*2.3+p.z*1.7+sin(p.y*3.1+p.z*2.))+sin(p.z*1.9-p.y*2.6+sin(p.x*3.7)));let g=p-a.xyz-V3(0.,1.5,0.);let mo=V3(.6,.76,1.);
+let pt=ss(.7,.9,n.y)*(1.-ss(.8,1.,abs(p.x-a.x)/max(a.w,.5)))*(1.-ss(.8,1.,abs(p.z-a.z)/max(b.w,.5)));
+let o=(a.xz+b.xz)*.5;let r=d/L;let q=u.cam.xyz+r*clamp(dot(o-u.cam.xz,r.xz)/max(dot(r.xz,r.xz),1e-4),0.,L);let e=length(q.xz-o);
+let c=V3(.042,.059,.084)*m*(.5+.5*(1.-ss(.12,.26,abs(fract(p.y*.4)-.5))))*(.6+.4*n.y+3.*exp(-dot(g,g)*.05))+mo*pt*.22*(.6+.4*m)+mo*.04*exp(-e*e*.6)*ss(a.y-.5,a.y+.5,q.y)*(1.-ss(b.y-1.,b.y,q.y))*clamp(L*.05,0.,1.);
+return vec4(c,L);}
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
