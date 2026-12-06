@@ -10,10 +10,10 @@ export const minifyWGSL = (s) => s
 // esbuild plugin: minify every template literal in src/shaders.js (WGSL only lives there; no ${} allowed).
 const wgslPlugin = {
   name: 'wgsl-min',
-  setup: (b) => b.onLoad({ filter: /src[\\/]shaders\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
+  setup: (b) => b.onLoad({ filter: /src[\\/](shaders|giantsh)\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
 };
 
-const LIMIT = 97000;
+const WARN = 160000; // v2: the 97 KB limit is lifted; release size is only reported, and warned about above this
 const a = process.argv.slice(2);
 const arg = (k) => { const i = a.indexOf(k); return i < 0 ? null : a[i + 1]; };
 const dev = a.includes('--dev');
@@ -35,7 +35,7 @@ if (pad) html += '<!--' + 'x'.repeat(pad) + '-->';
 const size = Buffer.byteLength(html);
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, html);
-console.log(`total ${out}: ${size} bytes (${dev ? `dev, not gated; release limit ${LIMIT}` : `limit ${LIMIT}, release`})`);
-if (!dev && size > LIMIT) { console.error(`SIZE GATE FAILED: ${size} > ${LIMIT}`); process.exit(1); }
+console.log(`total ${out}: ${size} bytes (${dev ? 'dev' : 'release'}, no size limit, warns above ${WARN})`);
+if (!dev && size > WARN) console.warn(`WARN: release ${size} bytes is above ${WARN}`);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run();

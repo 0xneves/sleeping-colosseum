@@ -1,4 +1,6 @@
 import { SOLID_WGSL, POST_WGSL } from './shaders.js';
+import { GIANT_WGSL } from './giantsh.js'; // GIANT>
+import { makeGiantGfx } from './giantgfx.js'; // <GIANT
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
@@ -16,7 +18,8 @@ const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c
 
 export async function makeRenderer({ device, ctx, format, ts }, canvas, secs, q) { // secs = one record per sector {sec, hall, mesh, vb, D, dec}; q = quality tier row (steps, nmt)
   const rp = (d) => device.createRenderPipeline(d), TU = GPUTextureUsage, BU = GPUBufferUsage;
-  const mod = device.createShaderModule({ code: SOLID_WGSL });
+  const mod = device.createShaderModule({ code: SOLID_WGSL + GIANT_WGSL }); // GIANT: + giant entries
+  DEV && mod.getCompilationInfo().then((r) => r.messages.forEach((m) => console.error(`WGSL ${m.type} ${m.lineNum}:${m.linePos} ${m.message}`))); // GIANT: dev only, the exact shader error reaches the harness log
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const post = device.createShaderModule({ code: POST_WGSL.replace('STEPS=24', 'STEPS=' + q.steps) });
@@ -43,6 +46,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, secs, q)
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+  const gx = makeGiantGfx(device, mod, HDR); // GIANT: pipelines, shadow map, mesh (its bindings 16/17 join every scene bind group below)
   const U = new Float32Array(64), lm = lightMatrix();
   U.set([...MOON, 0, ...MC, 0, ...AMB, ...POOL, BOUNCE], 20);
   U.set(lm, 36);
@@ -55,18 +59,19 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, secs, q)
     device.queue.writeTexture({ texture: dt }, new Float16Array(D), { bytesPerRow: sec.dims[0] * 2, rowsPerImage: sec.dims[1] }, sec.dims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, dec.op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
-    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [15, sg]]; // bindings shared by every scene pipeline
+    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [15, sg], ...gx.res]; // bindings shared by every scene pipeline (GIANT: + giant shadow)
     const ibuf = sb(dec.inst), gbuf = sb(dec.geo), fl = dec.fl, fib = sb(fl.inst), fgb = sb(fl.geo), pick = (...n) => ce.filter((c) => n.includes(c[0]));
     return {
-      mesh, dec, fl, ot, sg, ib, vb, ibuf, gbuf,
+      mesh, dec, fl, ot, sg, ib, vb, ibuf, gbuf, ce, // GIANT: ce
       bg: bg1(pipe, ...ce, [4, ib], [5, vb]),
       bgi: bg1(pi, ...ce, [6, ibuf], [7, gbuf]),
-      bgl: bg1(pfl, [0, ub], [6, fib], [7, fgb], ...pick(8, 9, 11, 12, 15)),
-      bgq: bg1(psp, [0, ub], ...pick(8, 9, 10, 11, 15), [13, sb(fl.anch)]),
+      bgl: bg1(pfl, [0, ub], [6, fib], [7, fgb], ...pick(8, 9, 11, 12, 15, 16, 17)),
+      bgq: bg1(psp, [0, ub], ...pick(8, 9, 10, 11, 15, 16, 17), [13, sb(fl.anch)]),
       sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, gbuf]),
     };
   });
   const bgk = bg1(pk, [0, ub]);
+  gx.bind(S[2].ce); // GIANT: the arena sector's bindings (sector 2)
   // Bake the moon shadow map once: ortho from the moon, depth only, every sector's mesh and rubble.
   {
     const sh = new Float32Array(U); sh.set(lm, 0);
@@ -110,6 +115,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, secs, q)
     const [r0, r1, r2, r3] = [0, 1, 2, 3].map(row);
     const pl = [r3.map((x, i) => x + r0[i]), r3.map((x, i) => x - r0[i]), r3.map((x, i) => x + r1[i]), r3.map((x, i) => x - r1[i]), r2, r3.map((x, i) => x - r2[i])];
     const enc = device.createCommandEncoder();
+    gx.pre(enc, p[0]); // GIANT: its shadow map (only when a mass moved, nothing while the camera is far west)
     const pass = enc.beginRenderPass({
       ...tw({ beginningOfPassWriteIndex: 0 }),
       colorAttachments: [{ view: msaa.createView(), resolveTarget: hdr.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'discard' }],
@@ -126,8 +132,10 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, secs, q)
     for (const s of S) { pass.setBindGroup(0, s.bgi); dr(pass, s.dec.draws); }
     pass.setPipeline(pfl); // foliage: one draw per plant kind
     for (const s of S) { pass.setBindGroup(0, s.bgl); dr(pass, s.fl.draws); }
+    gx.draw(pass); // GIANT: the stone giant (writes depth like the rest)
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.setPipeline(psp); pass.setBindGroup(0, S[0].bgq); pass.draw(6, NFF + q.nmt); // fireflies, then motes (hall sector only; over the sky too; depth-tested, not depth-written)
+    gx.dust(pass); // GIANT: grit + footfall puffs (additive, after the sky)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

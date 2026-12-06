@@ -185,7 +185,7 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:V3,n:V3,d:f32,nz:V2,o:f32,j:f32)->f32{
 let top=ss(.5,.95,n.y);let fl=top*(1.-ss(.1,.4,p.y));let vt=1.-top;
-let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl)+.25*fl*ss(.48,.62,nz.x);
+let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+.5*j*(1.-.5*fl)+.25*fl*ss(.48,.62,nz.x)+MX; // GIANT: MX = moss that grew while the giant lay dormant
 return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
@@ -203,7 +203,8 @@ var<private> PX:V2;
 fn msh(q:V3)->f32{
 let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(52.98*fract(dot(PX,vec2(.0671,.00583))));var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0013,c.z-.0009);}
-return s/6.;}
+// GIANT: above / outside the baked box the static map has nothing valid for a giant fragment (lit); combined by min with the giant's own shadow map
+return min(select(s/6.,1.,TQ.w>.5&&(c.z<0.||any(abs(c.xy)>vec2(1.)))),gsm(q));}
 // Density field (r16f copy of the hall field, grid = quality.js S1_*): negative = air, magnitude ~ distance to rock.
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:V4; // the last occ() texel: zenith, moon, teal glow, violet glow
@@ -273,7 +274,8 @@ return vec4(mix(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*gs*sw*.06,vec3(.034,.046,.076),fe
 fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V4{
 var n=n0;let dist=length(d);
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
-let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
+// GIANT: pt = pattern position (mass-local for the giant, the world position otherwise)
+let pt=select(p,TQ.xyz,TQ.w>.5);let sA=tx(pt,.09);let pw=pt+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
 let sB=tx(pw,.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-ss(.6,1.,mr);
@@ -296,7 +298,8 @@ let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width come
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z);
+let ng=n0;var oc=occ(p,ng);if TQ.w>.5{oc=vec3(1.25*sqrt(ao),.85,1.);} // GIANT: its occlusion is the mesh ao channel, open sky
+let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
@@ -326,7 +329,7 @@ al=mix(al,mc*select(1.,.75,sg.o.x>60.),ss(0.,.6,mo)*.9);
 al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
-let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),sg.h.w);
+let sh=msh(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),max(sg.h.w,TQ.w)); // GIANT: TQ.w = it is the giant (open sky, the static cone bake does not know it)
 let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w)*select(1.,.34,sg.o.x>60.);
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));

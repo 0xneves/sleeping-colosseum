@@ -24,21 +24,25 @@ await t('util.rng is deterministic per seed', () => {
   assert.notDeepEqual(sa, Array.from({ length: 8 }, c));
   assert.ok(sa.every((x) => x >= 0 && x < 1));
 });
-await t('size gate fails when padded over budget', () => {
+await t('size gate never fails: a release padded over 160000 B exits 0, reports its bytes and prints a WARN line', () => {
   const r = build('--pad', '100000');
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /SIZE GATE FAILED/);
-});
-await t('dev build over 97000 B exits 0 and reports its size', () => {
-  const r = build('--dev', '--pad', '100000');
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stderr, /SIZE GATE FAILED/);
   const m = r.stdout.match(/total \S+: (\d+) bytes/);
-  assert.ok(m && +m[1] > 97000, r.stdout);
+  assert.ok(m && +m[1] > 160000, r.stdout);
+  assert.match(r.stderr, /WARN: release \d+ bytes is above 160000/);
 });
-await t('normal build passes the gate', () => {
+await t('dev build over 160000 B exits 0, reports its size and does not warn', () => {
+  const r = build('--dev', '--pad', '100000');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /SIZE GATE FAILED|WARN/);
+  const m = r.stdout.match(/total \S+: (\d+) bytes/);
+  assert.ok(m && +m[1] > 160000, r.stdout);
+});
+await t('normal build passes the gate without a WARN', () => {
   const r = build();
   assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /WARN/);
 });
 
 const hall = testHall(1);
@@ -236,5 +240,6 @@ await (await import('./sigil.test.mjs')).default(t);
 await (await import('./gpu.test.mjs')).default(t);
 await (await import('./arena.test.mjs')).default(t);
 await (await import('./gov.test.mjs')).default(t);
+await (await import('./giant.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

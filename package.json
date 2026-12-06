@@ -8,7 +8,9 @@
     "build:dev": "node build.mjs --dev",
     "check": "node scripts/check.mjs",
     "shots": "node tools/shots.mjs",
-    "shots:quiet-test": "node tools/quiet-test.mjs"
+    "shots:quiet-test": "node tools/quiet-test.mjs",
+    "shots:giant": "node tools/shots.mjs --giant",
+    "giant:preview": "node tools/giant-preview.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
