@@ -73,7 +73,7 @@ export function buildPlan(cfg = CFG) {
   rel('R1', 'title', 'title', 'no URL param: v1 start screen, nothing pressed');
   rel('R2', 'dormant-mouth', 'dormant', '?giant=1, click on the start screen (click-to-enter), nothing else: walker at the arena mouth, eye height, facing the sleeper');
   const rf = [...Array(n)].map((_, k) => `rel-rise-${k}`);
-  rf.forEach((name, k) => rel('R3', name, 'frame', `W held ${R.walkS} s onto the floor; frame ${k + 1}/${n}, evenly over the ${T.rise} s rise (wake + ${ev(0, T.rise, k).toFixed(2)} s)`, { at: +(R.wakeLag + ev(0, T.rise, k)).toFixed(3), label: `${k + 1}/${n}  wake+${ev(0, T.rise, k).toFixed(1)}s` }));
+  rf.forEach((name, k) => rel('R3', name, 'frame', `W held ${R.walkS} s onto the floor; frame ${k + 1}/${n}, evenly over the ${T.rise} s rise (wake + ${ev(0, T.rise, k).toFixed(2)} s)`, { at: +(R.wakeLag + ev(0, T.rise, k)).toFixed(3), label: `${k + 1}/${n}  game time: see manifest.json` }));
   rel('R3', 'rel-rise-sheet', 'sheet', `contact sheet of ${rf.join(', ')}`, { of: rf });
   rel('R5', 'rel-pause-a', 'pause', `giant mid-walk (wake + ${R.pauseAt} s): __go('unlock') opens the pause menu, capture A`, { at: +(R.wakeLag + R.pauseAt).toFixed(3), pair: 'a' });
   rel('R5', 'rel-pause-b', 'pause', `same pause menu ${R.pauseGapMs} ms later, capture B; pixels differing by more than ${R.pauseDelta}/255 between A and B must be <= ${R.pauseTol}`, { pair: 'b', tol: R.pauseTol });
