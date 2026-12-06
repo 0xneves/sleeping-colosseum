@@ -41,7 +41,7 @@ function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6],
       if (w > lim) { const m = (w - lim) / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); P = P.map((v, i) => v - n[i] * m); bt = 1; g = n; }
     }
     let ao = 1, ey = 9;
-    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 2; ao -= 0.55 * q; } // the hood's dark hollow in front
+    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 1.5; ao -= 0.55 * q; } // the hood's dark hollow in front
     let d = fb(P[0] + c[0] + seed * 3.1, P[1] + c[1], P[2] + c[2] - seed, seed) - 0.55;
     d *= A * (d > 0 ? 0.35 : 1) * (bt ? 0.3 : 1); // mostly inward: the arrises and faces wear away, little grows outward (the collider box + 0.45 m holds)
     ao -= min(0.5, max(0, -d) * 1.2); P = P.map((v, i) => v + g[i] * d); const gl = hypot(...g) || 1;
@@ -75,9 +75,9 @@ function flora() {
       const u = (k + 1 + (r() < 0.5)) % 3; if (vine) B[u] = (r() < 0.5 ? -1 : 1) * h[u] * 0.9;
       const out = [0, 0, 0]; out[u] = B[u] < 0 ? -1 : 1;
       for (let b = 0; b < (vine ? 1 : 3); b++) {
-        const L = vine ? 2.5 + 2.5 * r() : (0.9 + 1.1 * r()) * (sk ? 0.55 : 1), S = vine ? 6 : 4, w0 = vine ? 0.2 : 0.34, d = nrm(vine ? dn.map((v, i) => v + 0.3 * out[i]) : n.map((v, i) => v * 0.7 + (sk ? du[i] : up[i]) * 0.3 + (r() - 0.5) * 1.3)), wv = nrm([d[1] * n[2] - d[2] * n[1] + 1e-3, d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]), g = vine ? [0, 0, 0] : dn.map((v) => v * 0.45), base = V.length / NV;
+        const L = vine ? 2 + 1.6 * r() : (0.9 + 1.1 * r()) * (sk ? 0.55 : 1), S = vine ? 6 : 4, w0 = vine ? 0.26 : 0.4, d = nrm(vine ? dn.map((v, i) => v + 0.3 * out[i]) : n.map((v, i) => v * 0.7 + (sk ? du[i] : up[i]) * 0.3 + (r() - 0.5) * 1.3)), wv = nrm([d[1] * n[2] - d[2] * n[1] + 1e-3, d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]), g = vine ? [0, 0, 0] : dn.map((v) => v * 0.45), base = V.length / NV;
         for (let i = 0; i <= S; i++) {
-          const t = i / S, w = w0 * (1 - t) ** 0.8, tg = nrm(d.map((v, j) => v + 2 * g[j] * t)), nv = nrm([wv[1] * tg[2] - wv[2] * tg[1], wv[2] * tg[0] - wv[0] * tg[2], wv[0] * tg[1] - wv[1] * tg[0]]);
+          const t = i / S, w = w0 * (1 - t ** 1.5), tg = nrm(d.map((v, j) => v + 2 * g[j] * t)), nv = nrm([wv[1] * tg[2] - wv[2] * tg[1], wv[2] * tg[0] - wv[0] * tg[2], wv[0] * tg[1] - wv[1] * tg[0]]);
           for (const sd of [-1, 1]) V.push(...B.map((v, j) => v + d[j] * L * t + g[j] * L * t * t + wv[j] * w * sd), ...nv, m * 64 + 40 + (b + f * 3) % 20, 9, 0, 3, 1);
           if (i) for (const [x, y, z] of [[0, 1, 2], [1, 3, 2]]) { const q = base + 2 * i - 2; F.push(q + x, q + y, q + z, q + x, q + z, q + y); }
         }
