@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '228382/121596/e1e64271', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
+const REF = { mesh: '247082/131220/4163da23', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -492,6 +492,11 @@ export default async (t) => {
     assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('0x30301 >> c[0] & 1'), 'the dust bind group carries the shadow bindings its vertex shader samples (0, 8, 9, 16, 17 + GX 19)'); assert.ok(js.includes('pass.draw(6, 388)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
     const pre = js.slice(js.indexOf('    pre(enc, camX) {'), js.indexOf('    draw(pass)')) + js.slice(js.indexOf('    dust(pass)'));
     assert.ok(!/\bnew\b|=>|\.map\(|\.slice\(|\.filter\(|\[\.\.\./.test(pre), 'allocation in the frame code');
+  });
+  await t('giantgfx.genMesh: the head has a brow overhang over a recessed face plane (front z of the brow exceeds the face, no crown spike)', () => {
+    g.reset(); const m = gx.genMesh(); const hy = SH[4 * 8 + 1], hx = SH[4 * 8]; let brow = -9, face = -9, top = -9;
+    for (let i = 0; i < m.nv; i++) { const o = i * 11; if (Math.floor(m.vb[o + 6] / 64) != 4 || m.vb[o + 6] % 64 != 0 || m.vb[o + 5] < 0.5) continue; const y = m.vb[o + 1], z = m.vb[o + 2]; if (Math.abs(m.vb[o]) < hx * 0.3) { if (y > hy * 0.22 + 0.5 * hy && y < hy * 0.22 + 0.7 * hy) brow = Math.max(brow, z); if (y < hy * 0.22 - 0.1 * hy && y > hy * 0.22 - 0.4 * hy) face = Math.max(face, z); } top = Math.max(top, y); }
+    assert.ok(brow - face > 1, 'brow ' + brow + ' face ' + face); g.reset();
   });
   await t('reference: genMesh output (vertices + indices) is bit-identical to the recorded hash', () => {
     g.reset(); const m = gx.genMesh(); const h = fnv(fnv(2166136261, m.vb), m.ib);

@@ -41,7 +41,7 @@ function piece(pc, [hx, hy, hz], [sa, sb], r = 0.3, f = 0, A = 1, N = [6, 6, 6],
       if (w > lim) { const m = (w - lim) / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); P = P.map((v, i) => v - n[i] * m); bt = 1; g = n; }
     }
     let ao = 1, ey = 9;
-    if (f & 4 && P[2] > 0) { const q = max(0, 1 - hypot(P[0] / (h[0] * 0.6), (P[1] + h[1] * 0.1) / (h[1] * 0.4))); P[2] -= q * 1.5; ao -= 0.55 * q; } // the hood's dark hollow in front
+    if (f & 4 && P[2] > 0) { const yn = P[1] / h[1], q = (1 - ss(0.45, 0.68, abs(P[0]) / h[0])) * ss(-0.62, -0.42, yn) * (1 - ss(0.12, 0.22, yn)); P[2] -= q * 2.2; ao -= 0.5 * q * ss(-0.3, 0.1, yn); } // the hood: a brow overhang (above yn 0.17) over a recessed face plane; the dark is only the brow's shade
     let d = fb(P[0] + c[0] + seed * 3.1, P[1] + c[1], P[2] + c[2] - seed, seed) - 0.55;
     d *= A * (d > 0 ? 0.35 : 1) * (bt ? 0.3 : 1); // mostly inward: the arrises and faces wear away, little grows outward (the collider box + 0.45 m holds)
     ao -= min(0.5, max(0, -d) * 1.2); P = P.map((v, i) => v + g[i] * d); const gl = hypot(...g) || 1;
@@ -72,10 +72,11 @@ function flora() {
     for (let f = 0; f < FN[m] + FV[m] + FS[m]; f++) { // tops, vines, then the skirt: tufts on the faces that touch the floor while it lies (its contact lines)
       const vine = f >= FN[m] && f < FN[m] + FV[m], sk = f >= FN[m] + FV[m]; let k, sg, n, B;
       for (let a = 0; a < 60; a++) { k = floor(r() * 3); sg = r() < 0.5 ? -1 : 1; n = [0, 0, 0]; n[k] = sg; B = [0, 0, 0].map((_, i) => i == k ? sg * (h[i] - 0.3) : (r() * 2 - 1) * h[i] * 0.8); const nu = n[0] * du[0] + n[1] * du[1] + n[2] * du[2]; if (sk ? nu < 0.5 && B[0] * du[0] + B[1] * du[1] + B[2] * du[2] + sup < 1.3 : nu + n[0] * DD[m][0] + n[1] * DD[m][1] + n[2] * DD[m][2] > 0.9) break; }
-      const u = (k + 1 + (r() < 0.5)) % 3; if (vine) B[u] = (r() < 0.5 ? -1 : 1) * h[u] * 0.9;
+      { const tp = SH[m * 8 + 3], y = (B[1] + h[1]) / (2 * h[1]), sc = min(1, tp < 1 ? 1 + (tp - 1) * y : 1 + (1 / tp - 1) * (1 - y)), cy = m > 4 && (m - 5) % 3 < 2 && SH[m * 8 + 4] == 1, rr = cy ? max(1, hypot(B[0] / h[0], B[2] / h[2]) / 0.6) : 1; B[0] *= sc / rr; B[2] *= sc / rr; } // roots stay inside the tapered / round stone: a tip never hangs in the air
+      const u = (k + 1 + (r() < 0.5)) % 3; if (vine) B[u] = (r() < 0.5 ? -1 : 1) * h[u] * 0.72;
       const out = [0, 0, 0]; out[u] = B[u] < 0 ? -1 : 1;
       for (let b = 0; b < (vine ? 1 : 3); b++) {
-        const L = vine ? 2 + 1.6 * r() : (0.9 + 1.1 * r()) * (sk ? 0.55 : 1), S = vine ? 6 : 4, w0 = vine ? 0.26 : 0.4, d = nrm(vine ? dn.map((v, i) => v + 0.3 * out[i]) : n.map((v, i) => v * 0.7 + (sk ? du[i] : up[i]) * 0.3 + (r() - 0.5) * 1.3)), wv = nrm([d[1] * n[2] - d[2] * n[1] + 1e-3, d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]), g = vine ? [0, 0, 0] : dn.map((v) => v * 0.45), base = V.length / NV;
+        const L = vine ? 2 + 1.2 * r() : (0.9 + 0.9 * r()) * (sk ? 0.55 : 1), S = vine ? 6 : 4, w0 = vine ? 0.26 : 0.4, d = nrm(vine ? dn.map((v, i) => v + 0.3 * out[i]) : n.map((v, i) => v * 0.7 + (sk ? du[i] : up[i]) * 0.3 + (r() - 0.5) * 0.8)), wv = nrm([d[1] * n[2] - d[2] * n[1] + 1e-3, d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]), g = vine ? [0, 0, 0] : dn.map((v) => v * 0.45), base = V.length / NV;
         for (let i = 0; i <= S; i++) {
           const t = i / S, w = w0 * (1 - t ** 1.5), tg = nrm(d.map((v, j) => v + 2 * g[j] * t)), nv = nrm([wv[1] * tg[2] - wv[2] * tg[1], wv[2] * tg[0] - wv[0] * tg[2], wv[0] * tg[1] - wv[1] * tg[0]]);
           for (const sd of [-1, 1]) V.push(...B.map((v, j) => v + d[j] * L * t + g[j] * L * t * t + wv[j] * w * sd), ...nv, m * 64 + 40 + (b + f * 3) % 20, 9, 0, 3, 1);
@@ -96,7 +97,7 @@ export function genMesh() {
     KD = m < 2 ? 2 : kd == 1 && bone ? 1 : 0; SEED = sd;
     if (m < 2 || bone) { // a stack of separate stones: courses (stele, legs) or drums (arms), different widths, offsets and tilts, open joints between them
       const N = m < 2 ? 3 : kd == 1 ? 4 : 2, cy = KD == 1, gp = [], hs = [], limb = m > 4; // gp: the gap under each stone (the core shows there: a bearing)
-      let sum = 0; for (let j = 0; j < N; j++) { sum += hs[j] = (limb ? 0.6 + 0.9 * r() : 0.75 + 0.5 * r()) + (m == 1 && !j ? 0.8 : 0); gp[j] = m < 2 ? 0.22 : limb ? 0.08 + 0.3 * r() : 0.14; }
+      let sum = 0; for (let j = 0; j < N; j++) { sum += hs[j] = (limb ? 0.6 + 0.9 * r() : 0.75 + 0.5 * r()) + (m == 1 && !j ? 0.8 : 0) + (limb && j == (kd == 1 ? 1 + (m & 1) : m & 1) ? 1.7 : 0); gp[j] = m < 2 ? 0.22 : limb ? 0.08 + 0.3 * r() : 0.14; }
       const hmax = 2 * hy - gp.reduce((a, b) => a + b, 0) + gp[N - 1]; let y = -hy;
       piece(0, [hx * 0.7, hy, hz * 0.7], [ta(-hy), ta(hy)], 0.1, cy, 0.5, [3, 8, 3]);
       for (let j = 0; j < N; j++) {
@@ -108,13 +109,17 @@ export function genMesh() {
       }
     } else if (m > 4) piece(1, [hx, hy, hz], [1, 1], 0.4, 0, 1.3, [res(hx), 5, res(hz)], 0, 0, br & 0xcc, 1.3); // hand / foot: one broad plinth slab where the column bears
     else if (kd == 3) { // the head: a neck stone socketed into the chest, the hooded block on it (its overhang is the brow over the face hollow)
-      piece(0, [hx, hy * 0.78, hz], [1, ta(hy)], 0.9 * min(hx, hz), 4, 1.6, [12, 12, 12], [0, hy * 0.22, 0], 0, br);
-      piece(1, [hx * 0.6, hy * 0.3, hz * 0.55], [1, 0.9], 0.35, 0, 1, [5, 4, 5], [0, -0.7 * hy, -0.1 * hz]);
+      piece(0, [hx, hy * 0.78, hz], [1, ta(hy)], 0.4 * min(hx, hz), 4, 1, [14, 14, 14], [0, hy * 0.22, 0], 0, br);
+      piece(1, [hx * 0.66, hy * 0.3, hz * 0.6], [1, 0.9], 0.35, 0, 1, [5, 4, 5], [0, -0.7 * hy, -0.1 * hz]);
     }
     else piece(0, [hx, hy, hz], [1, 1], 0.45, 0, 1.5, [res(hx), 5, res(hz)], 0, 0, br); // lintel: a huge slab, one end broken off (the R one slips lower and tilts: giant.js)
     if (m == 2 || m == 3) { // two bearing stones under each shoulder slab (on the face that looks down when standing), pressed into the chest and arm top: the slab rests on something
       const h = [hx, hy, hz], dd = DD[m].map(abs), k = dd.indexOf(max(...dd)), o = (k + 1) % 3, sg = DD[m][k] > 0 ? -1 : 1;
       for (const e of [-1, 1]) { const w = h.map((v) => v * 0.35), c = [0, 0, 0]; w[k] = 0.42; c[k] = sg * h[k]; c[o] = e * h[o] * 0.5; piece(1 + (e > 0), w, [1, 1], 0.3, 0, 1, [4, 3, 4], c, 0, e > 0 ? 0x3 : 0, 0.8); }
+    }
+    if (m != 4) { // rubble: broken lumps on the face that lies on the floor while it is dormant (a heap at the contact line), chipped masonry still clinging when it stands
+      const h = [hx, hy, hz], du = DU[m].map(abs), k = du.indexOf(max(...du)), sg = DU[m][k] > 0 ? -1 : 1, o = (k + 1) % 3, o2 = (k + 2) % 3; KD = 0;
+      for (let i = 0; i < 3; i++) { const w = [0, 0, 0].map(() => (0.5 + 0.5 * r()) * (m < 5 ? 1.1 : 0.8)), c = [0, 0, 0]; c[k] = sg * (h[k] + 0.3 - w[k]); c[o] = (r() * 2 - 1) * max(0, h[o] - w[o]) * 0.9; c[o2] = (r() * 2 - 1) * max(0, h[o2] - w[o2]) * 0.9; piece(8 + i, w, [1, 1], 0.2, 0, 1, [2, 2, 2], c, 0, 0x81 << (i & 1), 0.6); }
     }
   }
   flora();
