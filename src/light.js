@@ -19,7 +19,7 @@ export function lightMatrix(L, b) {
 // Room-params block of a rooms.js descriptor (32 floats = 8 vec4, uploaded to RP by render.js; the layout is documented in shaders.js SOLID_WGSL). main = the room is on the main path. Seeds are folded below 65521 (exact in f32).
 export const roomBlock = (i, main) => {
   const h = (v) => (v >>> 0) % 65521, e = !!i.sigil.ring, fl = i.flies, lb = i.litBox, fm = [0, 1, 2].map((a) => fl.reduce((t, f) => t + f[a], 0) / (fl.length || 1));
-  return [...i.lit, (lb[2] - lb[0]) / 2, ...i.open, (lb[3] - lb[1]) / 2, i.fy, i.ch, h(i.hash), 1 + 2 * e + 4 * !!main, ...i.sigil.pos, h(i.sigil.seed), ...i.sigil.n, e ? 0.5 : i.sigil.size ?? 0.5, ...fm,
+  return [...i.lit, (lb[2] - lb[0]) / 2, ...i.open, (lb[3] - lb[1]) / 2, i.fy, i.ch, h(i.hash), 1 + 2 * e + 4 * !!main + 8 * (i.arch == 'cistern'), ...i.sigil.pos, h(i.sigil.seed), ...i.sigil.n, e ? 0.5 : i.sigil.size ?? 0.5, ...fm,
     fl.length ? 1.3 + mmax(0, ...fl.map((f) => mhypot(f[0] - fm[0], f[2] - fm[2]))) : 0, ...i.cell, h(i.growth.seed), i.growth.kind, i.growth.density, 0];
 };
 // CPU twin of the shader's occ() (tests and tools only; tree-shaken from the page): [contact occlusion factor, sky openness], from a density sampler dens(x,y,z) (negative = air).

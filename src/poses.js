@@ -38,5 +38,12 @@ export const views = (m, dens) => {
   for (const k of [3, 4, 5, 2]) { const D = EN.doors[0], [ox, oz] = OUT[D.side], p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k]; if (!ep && clear(p, rc)) ep = p; }
   const D0 = EN.doors[0], [qx, qz] = OUT[D0.side];
   V.end = look('end', m.end, ep || [D0.p[0] - qx * 3, D0.p[1] + E, D0.p[2] - qz * 3], [rc[0], rc[1] - 0.4, rc[2]], 0.9); // aims at the stones' mid height: ring, raking light and floor fill the frame, little sky
+  const cs = m.rooms.find((o) => o.arch == 'cistern'); // rew: from outside the cistern's door looking in at its moon patch; rew1: from inside, across the water, 2.8-3.8 m from the patch
+  if (cs) {
+    const f = I(cs.id), D = f.doors[0], [ox, oz] = OUT[D.side], [lx, , lz] = f.lit, [x0, z0, x1, z1] = f.cell, T = [lx, f.fy + 0.3, lz], q = [];
+    for (const r of [3.4, 2.8, 3.8]) for (let i = 0; i < 24; i++) q.push([lx + r * Math.cos(i * Math.PI / 12), f.fy + E, lz + r * Math.sin(i * Math.PI / 12)]);
+    V.rew = look('rew', cs.id, [2.2, 1.6, 3].map((k) => [D.p[0] + ox * k, I(D.to).fy + E, D.p[2] + oz * k]).find((p) => clear(p, T)) || [D.p[0] + ox * 2.2, I(D.to).fy + E, D.p[2] + oz * 2.2], T, 0.8); // eye 1.6 m above the neighbour's floor
+    V.rew1 = look('rew1', cs.id, q.find((p) => p[0] > x0 + 0.6 && p[0] < x1 - 0.6 && p[2] > z0 + 0.6 && p[2] < z1 - 0.6 && clear(p, T)) || q[0], T, 0.85);
+  }
   return V;
 };

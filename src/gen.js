@@ -20,8 +20,8 @@
 // Consumer: for (const r of maze.rooms) for (const d of r.doors) -> door on cell (d.cx,d.cz), side d.side, world
 //   centre of the edge = ((d.cx+.5+DX[d.side]/2)*CELL, (d.cz+.5+DZ[d.side]/2)*CELL). Each door appears in both rooms.
 // Ids: path rooms are 0..end (spawn = 0, end = path.length-1), branch rooms follow.
-export const CELL = 8, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], ARCHS = ['chamber', 'pass', 'straight', 'bend', 'tee', 'cross', 'end'];
-export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1 };
+export const CELL = 8, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], ARCHS = ['chamber', 'pass', 'straight', 'bend', 'tee', 'cross', 'end', 'cistern'];
+export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1, cistern: 1 };
 export const rotMask = (m, r) => ((m << r) | (m >> (4 - r))) & 15;
 const M = Math.imul, mix = (s) => (s = M(s ^ (s >>> 16), 0x85ebca6b), s = M(s ^ (s >>> 13), 0xc2b2ae35), (s ^ (s >>> 16)) >>> 0);
 
@@ -110,5 +110,6 @@ const attempt = (seed, S, W, H) => {
     for (let i = 0, s = r(5); i < 5; i++) { o.variant = (s + i) % 5; if (!nb.some((p) => p.arch == o.arch && p.rot == o.rot && p.variant == o.variant)) break; }
     do o.seed = R(); while (used.has(o.seed)); used.add(o.seed);
   }
+  const dn = rooms.filter((o) => o.dead); dn[r(dn.length)].arch = 'cistern'; // the reward: one dead end is a flooded cistern (mask 1 like the chamber; its only neighbour has >= 2 doors, so never the same archetype)
   return { seed, W, H, tries: 0, spawn: 0, end: E, path: rooms.slice(0, E + 1).map((o) => o.id), cell, rooms };
 };

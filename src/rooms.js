@@ -120,6 +120,17 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     c.slice(0, -1).forEach((b) => bx(C, 1, b[0], b[1], b[2], b[3], b[4], b[5], 0.1, 0.1));
     bx(C, 1, c.at(-1)[0], c.at(-1)[1], c.at(-1)[2], top, c.at(-1)[4], c.at(-1)[5], 0.1, 0.1);
   }
+  const cis = o.arch == 'cistern';
+  if (cis) { // flooded cistern: the hall floor sinks .25 m inside a .5 m rim (the shader floods the sunk floor: flag 8), a causeway from the door to the moon patch stays dry, 0-4 columns rise from the water, each different
+    const [ex, ez] = dp(d0), s = d0.side, u = -(lcx - ex) * DX[s] - (lcz - ez) * DZ[s], la = s & 1 ? lcz - ez : lcx - ex;
+    bx(A, 1, cx - hw + 0.5, cx + hw - 0.5, fy - 0.25, fy + 1.7, cz - hd + 0.5, cz + hd - 0.5);
+    const cw = [rp(ex, ez, s, -u - 0.7, 0, -0.8, 0.8), rp(ex, ez, s, -u - 0.8, -u + 0.8, mn(0, la) - 0.8, mx(0, la) + 0.8), [lx0 - 0.6, lx1 + 0.6, lz0 - 0.6, lz1 + 0.6]];
+    for (const q of cw) bx(B, 0, q[0], q[1], fy - 0.4, fy, q[2], q[3], 0.03, 0.02);
+    for (let i = 0; i < 4; i++) {
+      const x = cx + (i & 1 ? 1 : -1) * (hw - 1.15) + (r(5) - 2) * 0.08, z = cz + (i & 2 ? 1 : -1) * (hd - 1.15) + (r(5) - 2) * 0.08, tp = r(2) ? ch + 0.1 : fy + 0.5 + 0.3 * r(5);
+      if (r(3) && !nb(x, z, 0.6) && !cw.some((q) => hit([x - 0.6, x + 0.6, z - 0.6, z + 0.6], q))) cy(B, 1, [x, (fy - 0.45 + tp) / 2, z], 0.5, (tp - fy + 0.45) / 2);
+    }
+  }
   if (!o.end) {
     const mx_ = lcx + MX * (4.5 - fy), mz_ = lcz + MZ * (4.5 - fy);
     if (k.lk == 1) el(C, 1, [mx_, 4.6, mz_], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]);
@@ -137,7 +148,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
       [[x0, z0, 1, 1], [x1, z0, -1, 1], [x0, z1, 1, -1], [x1, z1, -1, -1]].forEach(([x, z, u, v], i) => {
         if (m >> i & 1 && !nb(x + u / 4, z + v / 4, 0.35)) bx(B, 0, mn(x, x + u / 2), mx(x, x + u / 2), fy - 0.2, fy + 2 + 0.25 * r(6), mn(z, z + v / 2), mx(z, z + v / 2), 0.04);
       });
-      if (r(3)) {
+      if (r(3) && !cis) {
         const cc = o.arch == 'cross' ? [cx, cz] : [cx + (r(2) * 2 - 1) * (hw - 1.2), cz + (r(2) * 2 - 1) * (hd - 1.2)], tp = r(3) ? ch + 0.1 : fy + 1.2 + 0.4 * r(4);
         if (!nb(cc[0], cc[1], 0.6)) col = cc, cy(B, 1, [cc[0], (fy - 0.2 + tp) / 2, cc[1]], 0.5, (tp - fy + 0.2) / 2);
       }
@@ -183,7 +194,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     lit: [lcx, ly, lcz], litBox: [lx0, lz0, lx1, lz1],
     open: [lcx + MX * (OT - ly), OT, lcz + MZ * (OT - ly)],
     sigil: o.end ? { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sg, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sg % 65521 + i]) } : { pos: [ex + nx * 0.78, DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sg },
-    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: (sg >>> 5) % 5, density: o.spawn ? 0.9 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
+    rubble: rb, growth: { seed: M(sg, 0x2545f491) >>> 0, kind: cis ? 4 : (sg >>> 5) % 5, density: o.spawn ? 0.9 : cis ? 0.7 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
     flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
   if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };

@@ -297,7 +297,7 @@ const run = async (t) => {
       const m = gen(seedOf(s)), c = roomsOf(m);
       for (const f of c.info) {
         const b = roomBlock(f, m.path.includes(f.id));
-        assert.equal(b.length, 32); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id));
+        assert.equal(b.length, 32); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id) + 8 * (f.arch == 'cistern')); // flag 8 = the flooded cistern (shaders.js wetM)
         assert.ok(b[3] > 0.2 && b[7] > 0.2, 'patch half extents'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] > 3, 'ceiling');
         assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
       }
@@ -414,6 +414,16 @@ const run = async (t) => {
       assert.equal(q, want, 'plugs only where the neighbour is neither built nor a shell');
     }
     assert.ok(nb > 20 && mx > 2, `builds ${nb} max held ${mx}`); console.log(`  shell scheduler: ${nb} shell builds, max held ${mx} (cap ${SHC})`);
+  });
+  await t('shells: every cistern (flooded dead-end reward) has a coarse shell (its lit patch open), and plugsShell takes a Map or a Set or an array of built ids alike', () => {
+    let n = 0;
+    for (let i = 0; i < Math.min(NS, 20); i++) {
+      const m = gen(seedOf(i)), info = (id) => roomInfo(m, id), u = update(mk(), m, ...mid(m, 0), new Set(), CAP), sh = shellsOf(m, u.live);
+      for (const o of m.rooms.filter((q) => q.arch == 'cistern')) { const h = shellOf(m, o.id), f = info(o.id); assert.ok(h.vcount > 0 && h.idx.length > 0 && tri(h, f.lit[0], f.fy + 1, f.lit[2]) < 0, `seed ${i} cistern ${o.id} shell`); n++; }
+      const ids = u.live, b = [...ids].slice(0, 3), A = plugsShell(m, info, ids, new Map(b.map((id) => [id, 1])), sh), B = plugsShell(m, info, ids, new Set(b), sh), C = plugsShell(m, info, ids, b, sh);
+      assert.deepEqual(A.quads, B.quads); assert.deepEqual(C.quads, B.quads);
+    }
+    assert.ok(n >= Math.min(NS, 20), 'cisterns checked: ' + n);
   });
   await t('shells: coarse shell of a 1-cell room <= 1000 samples, door openings open along the axis, roof opening and lit patch match the fine room, shell plugs only behind the farthest shell', () => {
     let ms = 0, nsh = 0, mxs = 0;

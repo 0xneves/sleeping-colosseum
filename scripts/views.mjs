@@ -6,6 +6,7 @@
 import { gen } from '../src/gen.js';
 import { roomsOf, roomInfo } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
+import { views as poses } from '../src/poses.js';
 
 const OUT = [[0, -1], [1, 0], [0, 1], [-1, 0]], E = 1.65, r4 = (v) => +v.toFixed(3);
 const args = process.argv.slice(2), label = args.includes('--label') ? args[args.indexOf('--label') + 1] : 'r1a', seamOnly = args.includes('--seam-only');
@@ -37,10 +38,13 @@ export const extras = (seed) => {
   return { m, out };
 };
 
+const rewPoses = (seed, n) => { const m = gen(seed), c = roomsOf(m), v = poses(m, (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z))[n]; return [...v.position, v.yaw, v.pitch, v.fov].map(r4).join(','); };
 const arch = (m) => { const c = {}; for (const id of m.path) { const a = roomInfo(m, id).arch; c[a] = (c[a] || 0) + 1; } return c; };
 if (import.meta.url === 'file://' + process.argv[1]) {
   const V = 'spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3';
   for (const s of S) { const e = extras(s); console.log(`# seed ${s}: main path ${JSON.stringify(arch(e.m))}; pass/cross/seam views: ${Object.keys(e.out).join(',')}`); }
   console.log(`# ONE run: every view of every seed -> shots/${label}/seed<N>-<view>.png (a view whose archetype is absent on the main path is skipped with a log line)`);
   console.log(`npm run shots -- --label ${label} --tier=High --seed=${S.join(',')} --views=${V}`);
+  const rw = [rewPoses(S[0], 'rew'), rewPoses(S[0], 'rew1')]; // the cistern views (src/poses.js rew, rew1): tools/viewport.mjs VIEW_NAMES does not list them yet, so they go through --cam (taken on the FIRST seed)
+  console.log(`# cistern views on seed ${S[0]}: add to the same run: --cam "${rw.join(';')}" -> cam-1.png (rew: from the door, looking in), cam-2.png (rew1: from inside, across the water)`);
 }

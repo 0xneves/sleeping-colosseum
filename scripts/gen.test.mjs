@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gen, hash, ARCHS, MASK, rotMask, CELL, DX, DZ } from '../src/gen.js';
 
 const SEEDS = 1000, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const GOLD = [[1, 248851888], [12345, 3522356519], [0xdeadbeef, 522279010]];
+const GOLD = [[1, 3892256831], [12345, 4172996234], [0xdeadbeef, 850770085]]; // the cistern assignment is part of the hash
 
 // every invariant; returns a list of failure strings (empty = valid)
 export const check = (m) => {
@@ -27,6 +27,7 @@ export const check = (m) => {
     const ms = o.doors.reduce((a, d) => a | 1 << d.side, 0);
     if (!ARCHS.includes(o.arch) || rotMask(MASK[o.arch], o.rot) != ms || o.rot < 0 || o.rot > 3) e.push(`room ${i} arch/rot ${o.arch} ${o.rot} vs mask ${ms}`);
     if (o.arch == 'chamber' && o.doors.length != 1 && !(o.spawn)) e.push(`room ${i} chamber door count`);
+    if (o.arch == 'cistern' && !(o.dead && o.doors.length == 1 && R[o.doors[0].to].arch != 'cistern')) e.push(`room ${i} cistern must be a dead end`);
     if (o.end && (o.arch != 'end' || o.doors.length != 1 || o.w != 2 || o.d != 2)) e.push('end shape');
     if (o.spawn && o.doors.length != 1) e.push('spawn doors');
     if (o.spawn && o.doors[0].side == 1) e.push('spawn door east');
@@ -83,6 +84,12 @@ const run = async (t) => {
   });
   await t('gen: golden hashes for fixed seeds (cross-machine drift guard)', () => {
     for (const [s, h] of GOLD) assert.equal(hash(gen(s)), h, `seed ${s}`);
+  });
+  await t('gen: every maze has a cistern (a dead end reward; every maze has >= 2 dead ends so none cannot fit it)', () => {
+    let none = 0;
+    for (let i = 0; i < SEEDS; i++) none += gen(seedOf(i)).rooms.some((o) => o.arch == 'cistern') ? 0 : 1;
+    assert.equal(none, 0);
+    console.log(`     gen cistern: ${SEEDS - none}/${SEEDS} mazes contain one, ${none} cannot fit it`);
   });
   await t('gen: mazes differ between seeds (>= 99% distinct) and every archetype appears', () => {
     assert.ok(hs.size >= SEEDS * 0.99, `${hs.size} distinct`);

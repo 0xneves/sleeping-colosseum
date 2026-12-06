@@ -193,8 +193,8 @@ let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+
 return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
-let u0=sg.h.w*step(sg.h.w,.5);let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0)); // the undercroft floor (lift .45) lies at 1.5 m: wetter there
-let th=.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo); // moonlit floor stays dry
+let u0=sg.h.w*step(sg.h.w,.5);let k8=(u32(RP[rb()+2u].w)&8u)>0u;let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0))*select(1.,step(p.y,RP[rb()+2u].x-.1),k8); // the undercroft floor (lift .45) lies at 1.5 m: wetter there; flag 8 (the cistern): the sunk basin floor is all water, its causeway and rim dry
+let th=select(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo),-1.,k8); // moonlit floor stays dry
 return vec2(ss(th-.04,th+.24,nz),ss(th-.24,th,nz))*fl;}
 fn bump(n:V3,p:V3,g:V2)->V3{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);

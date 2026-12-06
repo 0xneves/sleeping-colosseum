@@ -100,7 +100,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     if (k == 1 && lw(x, z) > 0.99 && r() < 0.7) return 0; // ferns thin out on the moonlit patch itself (they hid it)
     if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
     const g = ground(x, z);
-    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
+    if (!(g === g) || g < fy - 0.1 || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
     out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };

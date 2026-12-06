@@ -80,7 +80,7 @@ export const shellOf = (m, id) => {
 };
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).
 // Collision / sdf keep using plugsOf(...).boxes over the built rooms: an unbuilt room stays solid for the walker, shells have no collision.
-export const plugsShell = (m, info, ids, built, shells) => plugsOf(m, info, [...ids, ...shells], new Set([...built, ...shells]));
+export const plugsShell = (m, info, ids, built, shells) => plugsOf(m, info, [...ids, ...shells], new Set([...(built instanceof Map ? built.keys() : built), ...shells]));
 // SHELL SCHEDULER (pure; main.js does the GPU side). ss = Map shell id -> -1 (drawn) or the time (s) its room became built (cross-fade running); `built` = Set / Map of built room ids, t = seconds, busy = a room build job is pumped this frame.
 // Wanted = shellsOf(live) plus every live room that is not built yet, the SHC nearest to (x, z). A wanted shell leaves ss only through `free`: at once when it is no longer wanted and its room is not built, FADE s after its room became built.
 // Returns {build: the nearest wanted id without a shell, or -1 (at most ONE per call, never while busy or with SHC shells held: the caller builds it and sets ss.set(id, -1)), free: ids released now (already deleted from ss)}.

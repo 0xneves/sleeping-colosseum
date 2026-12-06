@@ -24,7 +24,7 @@ import { archViews } from '../tools/viewport.mjs';
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 59293413], [12345, 516241441], [0xdeadbeef, 1566012215]]; // re-pinned: sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
+const GOLD = [[1, 43837150], [12345, 773639737], [0xdeadbeef, 2818100981]]; // re-pinned (B1: the flooded cistern): sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -355,6 +355,30 @@ const run = async (t) => {
     });
     stats.walk = `${N_WALK} seeds, ${nr} rooms, ${nodes} walkable nodes`;
   });
+  await t(`rooms: CISTERN (flooded dead-end reward), ${N_WALK} seeds: <= 255 records, the causeway walks from the door to the moon patch (lit floor + ray to the moon), the sunk basin (.25 m below the rim) is walkable too (shallow water neither strands nor kills), columns differ, no two cisterns alike`, () => {
+    let n = 0, ba = 0; const cfg = new Set(), hs = new Set();
+    T('cis', () => {
+      for (let i = 0; i < N_WALK; i++) {
+        const m = mz(i), d = mkDens(m), c = roomsOf(m), B = bfs(m, d);
+        assert.ok(m.rooms.some((q) => q.arch == 'cistern'), `seed ${i}: no cistern`);
+        for (const q of m.rooms.filter((q) => q.arch == 'cistern')) {
+          const f = c.info[q.id], r = c.own[q.id], [x0, z0, x1, z1] = f.cell, cl = [];
+          assert.ok(q.dead && q.doors.length == 1 && r.length / 12 <= 255 && roomSector(m, q.id).n <= 255, `seed ${i} cistern ${q.id}: shape / records`);
+          assert.ok(reached(B, f.doors[0].p[0], f.doors[0].p[2]) && reached(B, f.lit[0], f.lit[2]), `seed ${i} cistern ${q.id}: causeway door -> patch not walked`);
+          assert.ok(stand(d, f.lit[0], f.fy, f.lit[2]) && litRay(d, [f.lit[0], f.fy, f.lit[2]]), `seed ${i} cistern ${q.id}: patch centre not lit floor`);
+          let b = 0;
+          for (let x = x0; x < x1; x += ST) for (let z = z0; z < z1; z += ST) { const y = B.N.get(B.key(Math.round((x - B.sp[0]) / ST), Math.round((z - B.sp[2]) / ST))); if (y != null && y < f.fy - 0.1) b++; }
+          assert.ok(b >= 3, `seed ${i} cistern ${q.id}: the sunk floor is not walkable (${b} nodes)`); ba += b;
+          for (let k = 0; k < r.length / 12; k++) if (r[k * 12] == 1) cl.push([r[k * 12 + 4], r[k * 12 + 6], r[k * 12 + 5] + r[k * 12 + 10]]);
+          cl.forEach((a, k) => cl.forEach((e, j) => assert.ok(k >= j || a[0] != e[0] || a[1] != e[1], `seed ${i}: two columns in one place`)));
+          cfg.add(cl.map((a) => (a[2] - f.fy).toFixed(1)).join('/')); hs.add(f.hash); n++;
+        }
+      }
+    });
+    assert.equal(hs.size, n, 'cistern records differ per instance');
+    assert.ok(cfg.size >= Math.min(4, n / 3), `column configurations (count, broken heights): ${cfg.size} over ${n}`);
+    stats.cistern = `${n} cisterns ok, ${cfg.size} column configurations, ${ba} walkable basin nodes`;
+  });
   await t(`rooms: walls >= 1 m of rock around every room (closed sides, 3 lateral lines at floor + .5 m: rock from the first air to the cell edge; floor + 1.2 m reported), ${N_WALK} seeds`, () => {
     let mnw = 1e9, mnu = 1e9;
     T('wall', () => {
@@ -414,6 +438,17 @@ const run = async (t) => {
   console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}\n     rooms: END view ${stats.endView}`);
   console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: variety ${stats.var2}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
+  await t('views: rew (outside the cistern door, looking in) and rew1 (inside, across the water) of seeds 1, 7, 22, 42: both in free air at 1.6 m, both look at the cistern patch, rew1 stands inside the cell, the two differ', () => {
+    for (const seed of [1, 7, 22, 42]) {
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = views(m, d), cs = m.rooms.find((o) => o.arch == 'cistern'), f = c.info[cs.id], [x0, z0, x1, z1] = f.cell;
+      for (const n of ['rew', 'rew1']) {
+        const v = V[n], [x, y, z] = v.position;
+        assert.ok(v.name == n && v.room == cs.id && d(x, y, z) < -0.3 && d(x, y - 1.2, z) < -0.3 && Math.hypot(v.target[0] - f.lit[0], v.target[2] - f.lit[2]) < 1e-6, `${seed} ${n}: free air, looks at the patch`);
+      }
+      const [x, , z] = V.rew1.position; assert.ok(x > x0 && x < x1 && z > z0 && z < z1, `${seed} rew1 inside the cell`);
+      assert.notDeepEqual(V.rew.position, V.rew1.position);
+    }
+  });
   await t('views: harness views (straight, bend, tee, chamber, door1, door2, end) of seeds 1 and 42: camera in free air (eye, knees) inside its room, looks at the lit patch / the beam (arch views) or through a doorway of its room (door views) / at the END ring, and no door view repeats a place', () => {
     for (const seed of [1, 42]) {
       const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...views(m, d), ...archViews(m, d) }, seen = new Set();
