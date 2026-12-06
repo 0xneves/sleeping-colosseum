@@ -241,5 +241,6 @@ await (await import('./gpu.test.mjs')).default(t);
 await (await import('./arena.test.mjs')).default(t);
 await (await import('./gov.test.mjs')).default(t);
 await (await import('./giant.test.mjs')).default(t);
+await (await import('./giantflow.test.mjs')).default(t);
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail || !pass ? 1 : 0);

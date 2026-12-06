@@ -71,7 +71,7 @@ async function main() {
   // GIANT> ?giant=1 starts at the arena mouth facing the sleeper; DEV ?t=<s> freezes its clock (seek once, walker at the wake point, or &w=x,z); gok = 0: the last resolve failed, the giant stays frozen
   const gq = qs.has('giant'), gt = DEV ? qs.get('t') : null, GW = new Float64Array(3), GP = new Float64Array(3), GR = new Float64Array([108, 0, 25, 25 * 0.7777777777777778]), TR = new Float64Array(3);
   let gok = 1;
-  if (gt != null) { const w = (qs.get('w') || '86.5,-6.3').split(',').map(Number); gseek(+gt, w[0], 5.8, w[1]); }
+  if (DEV && gt != null) { const w = (qs.get('w') || '86.5,-6.3').split(',').map(Number); gseek(+gt, w[0], 5.8, w[1]); }
   // <GIANT
   let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
