@@ -57,7 +57,7 @@ export default async (t) => {
     assert.ok(under > oldMax, `fixed ${under} vs unfixed ${oldMax}`);
   });
   await t('light: L2 look: a door plug (hit point outside every live room cell) loses its shaft in-scatter, rubble keeps an ambient fill, shafts keep far reach, a noise floor and fade near the lens, the moon edge is wide', () => {
-    assert.match(POST_WGSL, /shf\(px,a\)\*\(1\.-\.85\*plg\(u\.cam\.xyz\+e\*a,\.1\+a\*a\*1e-4\)\*step\(a,100\.\)\)/);
+    assert.match(POST_WGSL, /shf\(px,a\)\*\(1\.-\.55\*plg\(u\.cam\.xyz\+e\*a,\.1\+a\*a\*1e-4\)\*step\(a,100\.\)\)/);
     assert.doesNotMatch(SOLID_WGSL, /fn fv[^\n]*-1\./);
     assert.match(POST_WGSL, /l\*\(\.3\+2\.4\*nz\*nz\)/);
     assert.match(SOLID_WGSL, /sqrt\(\(f32\(k\)\+\.5\)\/6\.\)\*\.0052/);
