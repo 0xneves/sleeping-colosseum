@@ -34,11 +34,11 @@ export default async (t) => {
     console.log(`     sigils placed: ${n} rooms, ${big} at full size, worst corner ${worst.toFixed(2)} m from the face`);
     assert.ok(n > 100 && big > n * 0.4);
   });
-  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 1,320 B minified (build minifier)', () => {
+  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 1,850 B minified (build minifier)', () => {
     const parts = [W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/fn sgr\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
     assert.ok(parts.every(Boolean), 'sigil pieces missing');
     const n = parts.join('').length; console.log(`     sigil WGSL: ${n} B minified`);
-    assert.ok(n <= 1320, 'sigil WGSL ' + n);
+    assert.ok(n <= 1850, 'sigil WGSL ' + n);
     assert.ok(!W.includes('SGP'));
   });
   await t('sigil: every module-scope name and every function of the stone WGSL is declared once (a clash kills the whole page at pipeline creation)', () => {
@@ -86,9 +86,16 @@ export default async (t) => {
     }
     return d;
   };
-  const sgl = (qx, qy, s) => { // the WGSL glyph: five open spiral arms, a quarter of them missing (turn, start radius, pitch, hook and chirality from the seed), no ring, no centre mark
+  const sgl = (qx, qy, s) => { // the WGSL glyph: seed mod 4 picks the construction (spiral arms; nested broken rings; a leaning-branch stem; notched parallel bars), seeded parameters inside each
     let d = 9;
-    if (Math.max(Math.abs(qx), Math.abs(qy)) < 1.2) { const g0 = Math.atan2(qy * (hr(s, 7, 3) > 0.5 ? -1 : 1), qx) / 1.2566 + hr(s, 3, 3), k = Math.floor(g0), g = Math.pow(g0 - k, 0.7 + 0.8 * hr(s, 2, 2)), b = 0.4 + 0.2 * hr(s, 0, 0); const h = hr(s, k, 1); d = h < 0.25 ? 9 : Math.abs(Math.hypot(qx, qy) - b - (1 - b) * (0.5 + 0.45 * hr(s, 8, 3)) * g + 0.07 * h); }
+    if (Math.max(Math.abs(qx), Math.abs(qy)) < 1.2) {
+      const w = s % 4, e = Math.hypot(qx, qy), g = Math.atan2(qy, qx);
+      if (w < 1) { const a = g / 1.2566 + hr(s, 3, 3), k = Math.floor(a), h = hr(s, k, 1); d = h < 0.25 ? 9 : Math.abs(e - 0.4 - 0.2 * hr(s, 0, 0) - 0.45 * Math.pow(a - k, 0.7 + 0.8 * hr(s, 2, 2)) + 0.07 * h); }
+      else if (w < 2) { const k = Math.floor(e / 0.38 + 0.5); d = k < 1 || k > 3 || Math.abs(fr(g / 6.283 - hr(s, k, 6) + 0.5) - 0.5) < 0.34 ? 9 : Math.abs(e - k * 0.38); }
+      else if (w < 3) { const o = hr(s, 1, 4) - 0.5, a = qx - o - 0.3 * Math.sign(o), u = Math.abs(a), L = a < 0 ? 0.5 : 0, v = (qy - u * (0.5 + L)) / 0.46 + L, k = Math.floor(v + 0.5); d = Math.min(u < 0.2 + 0.9 * hr(s, k, 5 + L) ? Math.abs(v - k) * 0.35 : 9, qy < hr(s, 3, 5) ? u : 9); }
+      else { const t = hr(s, 1, 5) - 0.5, v = qy - qx * (t + 0.2 * Math.sign(t)), k = Math.floor(v / 0.7); d = hr(s, k, 5) > 0.15 && Math.abs(qx - hr(s, k, 6) + 0.5) < 0.7 && Math.abs(qx - hr(s, k, 8) + 0.5) > 0.35 ? Math.abs(v - k * 0.7 - 0.35) : 9; }
+      if (e < 0.3) d = 9;
+    }
     return d;
   };
   const N = 48, raster = (fn) => Array.from({ length: N }, (_, j) => Array.from({ length: N }, (_, i) => +(fn((i + 0.5) / N * 2.4 - 1.2, 1.2 - (j + 0.5) / N * 2.4) < 0.1))); // mask where the carved line is (gs > 0.5)
@@ -126,7 +133,7 @@ export default async (t) => {
     for (const { seed } of places) {
       const f = (x, y) => sgl(x, y, seed), cs = comps(raster(f));
       console.log(`     glyph seed ${seed}: ${cs.length} marks, mirror overlap ${mirrorIoU(f).toFixed(2)}, 5-fold overlap ${rotIoU(f, 1, 1.2566).toFixed(2)}, enclosed holes ${holes(f)}`);
-      assert.ok(!bad(f), 'chosen seed ' + seed + ' reads as a face / helmet');
+      assert.ok(!bad(f), 'chosen seed ' + seed + ' reads as a face / helmet: face ' + faceLike(cs) + ' mirror ' + mirrorIoU(f).toFixed(2) + ' holes ' + holes(f) + ' centre ' + centreMark(f));
       assert.ok(mirrorIoU(f) < 0.7, 'no mirror axis');
       assert.ok(cs.length >= 1 && cs.length <= 8, 'marks ' + cs.length);
     }
@@ -137,6 +144,9 @@ export default async (t) => {
       const ent = [];
       for (const f of roomsOf(m).info) { if (f.sigil.ring) f.sigil.ring.forEach((r, i) => ent.push([`room ${f.id} stone ${i}`, r[3]])); else ent.push([`room ${f.id}`, f.sigil.seed % 65521]); }
       assert.ok(ent.length >= m.rooms.length + 7, 'ring + walls');
+      const kinds = (l) => new Set(l.map(([, sd]) => sd % 4)).size; // construction = seed mod 4 (WGSL sgl)
+      assert.ok(kinds(ent.filter(([n]) => / stone /.test(n))) >= 3, 'END stones use at least three constructions');
+      assert.ok(kinds(ent.filter(([n]) => !/ stone /.test(n))) >= 3, 'wall sigils use at least three constructions');
       const R = ent.map(([, sd]) => raster((x, y) => sgl(x, y, sd)).flat());
       for (let a = 0; a < R.length; a++) for (let b = a + 1; b < R.length; b++) { let i = 0, u = 0; for (let q = 0; q < R[a].length; q++) { i += R[a][q] & R[b][q]; u += R[a][q] | R[b][q]; } worst = Math.max(worst, i / u); assert.ok(i / u < 0.85, `${ent[a][0]} and ${ent[b][0]} share a glyph (overlap ${(i / u).toFixed(2)})`); }
     }

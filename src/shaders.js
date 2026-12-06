@@ -218,17 +218,20 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(1.-.85*a,max(o.x,o.y),o.y);}
-// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed: five open spiral arms, a quarter of them missing (turn, start radius, pitch, hook and handedness from the seed), five-fold rotational symmetry (no ring, no mirror axis, no centre mark, no dots: a ring or a mirrored pair reads as a face or helmet). sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
+// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed. The seed picks one of four constructions (seed mod 4, so the eight consecutive END seeds use all four): five open spiral arms with a quarter missing; three nested broken rings; a stem with branches leaning outward, different on each side; parallel bars at a seeded angle, each with a notch. Seeded parameters inside each; no letters, no mirror axis, no centre mark. sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
 fn sgl(p:V3,c:V4,f:V4,n:V3)->f32{
 let r=p-c.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f.xyz)))/max(c.w,.001);var d=9.;
 if c.w>0.&&abs(dot(r,f.xyz))<.3&&dot(n,f.xyz)>.85&&max(abs(q.x),abs(q.y))<1.2{
-let s=f.w;var g=atan2(q.y*select(1.,-1.,hr(s,7.,3.)>.5),q.x)/1.2566+hr(s,3.,3.);let k=floor(g);g=pow(g-k,.7+.8*hr(s,2.,2.));
-let b=.4+.2*hr(s,0.,0.);let h=hr(s,k,1.);d=select(abs(length(q)-b-(1.-b)*(.5+.45*hr(s,8.,3.))*g+.07*h),9.,h<.25);}
+let s=f.w;let w=s%4.;let e=length(q);let g=atan2(q.y,q.x);
+if w<1.{let a=g/1.2566+hr(s,3.,3.);let k=floor(a);let h=hr(s,k,1.);d=select(abs(e-.4-.2*hr(s,0.,0.)-.45*pow(a-k,.7+.8*hr(s,2.,2.))+.07*h),9.,h<.25);}
+else if w<2.{let k=floor(e/.38+.5);d=select(abs(e-k*.38),9.,k<1.||k>3.||abs(fract(g/6.283-hr(s,k,6.)+.5)-.5)<.34);}
+else if w<3.{let o=hr(s,1.,4.)-.5;let a=q.x-o-.3*sign(o);let u=abs(a);let L=select(0.,.5,a<0.);let v=(q.y-u*(.5+L))/.46+L;let k=floor(v+.5);d=min(select(9.,abs(v-k)*.35,u<.2+.9*hr(s,k,5.+L)),select(9.,u,q.y<hr(s,3.,5.)));}
+else{let t=hr(s,1.,5.)-.5;let v=q.y-q.x*(t+.2*sign(t));let k=floor(v/.7);d=select(9.,abs(v-k*.7-.35),hr(s,k,5.)>.15&&abs(q.x-hr(s,k,6.)+.5)<.7&&abs(q.x-hr(s,k,8.)+.5)>.35);}d=select(d,9.,e<.3);}
 return d;}
 fn sgr(p:V3,m:V3)->f32{
-let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);var d=sgl(p,c,vec4(n.xyz,a.w),m);
-if (u32(RP[B+2u].w)&2u)>0u&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;let cs=vec2(cos(t),sin(t));let ct=select(3.4*round(cs),2.4*sign(cs),od);let an=(f32(i)+select(4.,3.,od))*.7854;let nn=round(vec2(cos(an),sin(an)));d=min(d,sgl(p,vec4(a.x-3.2+ct.x+.2*nn.x,a.y-select(0.,.5,i==6),a.z+ct.y+.2*nn.y,n.w),vec4(nn.x,0.,nn.y,a.w+f32(i)),m));}}
-d=d*select(1.,.7,(u32(RP[B+2u].w)&2u)>0u);return d;}
+let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);let E=(u32(RP[B+2u].w)&2u)>0u;var d=sgl(p,c,vec4(n.xyz,a.w),m);
+if E&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;let cs=vec2(cos(t),sin(t));let ct=select(3.4*round(cs),2.4*sign(cs),od);let an=(f32(i)+select(4.,3.,od))*.7854;let nn=round(vec2(cos(an),sin(an)));d=min(d,sgl(p,vec4(a.x-3.2+ct.x+.2*nn.x,a.y-select(0.,.5,i==6),a.z+ct.y+.2*nn.y,n.w),vec4(nn.x,0.,nn.y,a.w+f32(i)),m));}}
+d=d*select(1.,.7,E);return d;}
 @fragment fn fs(i:V)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
