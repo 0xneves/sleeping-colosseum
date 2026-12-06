@@ -13,20 +13,20 @@ export const CFG = {
   eyeH: 1.7,
   tl: { rise: 15.8, gait0: 19.6, gaitLen: 8.5, mid: 8.7, stand: 17.4, stride: 22.9, hold: 46 }, // game seconds after the wake: rise length, one full gait cycle, example mid-states (src/giant.js TRISE; footfalls 2.12 s apart, 4 limbs)
   sheet: { frames: 8, cols: 4, cw: 640, ch: 360, bar: 30 }, // contact sheet: 2 rows of 4, cw x ch per cell + a label bar above each cell, labels burned in by the harness
-  // RELEASE flow (seconds are the harness's own game clock: sum of min(frame dt, 0.05) while unpaused, counted from the W key going down; wakeLag = time until the feet are inside r < 24)
-  rel: { enterWaitMs: 1200, walkMs: 900, wakeLag: 0.4, pauseAt: 24, pauseGapMs: 1200, pauseTol: 0, holdAt: 46, lookUpPx: 280, lookStepPx: 20, lookSettleMs: 700 },
+  // RELEASE flow (seconds are the harness's own game clock: sum of min(frame dt, 0.05) while unpaused, counted from the W key going down; walkS = how long W stays down; wakeLag = time until the feet are inside r < 24; pauseDelta = a pixel counts as changed above this max channel delta)
+  rel: { enterWaitMs: 1200, walkS: 1.5, wakeLag: 0.8, pauseAt: 24, pauseGapMs: 1200, pauseDelta: 8, pauseTol: 0, holdAt: 46, lookUpPx: 280, lookStepPx: 20, lookSettleMs: 700 },
   // DEV stills and strips. t = seconds after the wake (the dev seek). Poses by name come from src/poses.js.
   dev: {
     stills: [
-      { id: 'D1', name: 'mid-rise', t: 8.7, eye: [82, -26, 2.5], target: 'figure', fov: 'fit', margin: 0.12, note: 'three-quarter from the north-west tier, whole figure' },
+      { id: 'D1', name: 'mid-rise', t: 8.7, eye: [82, -26, 2.5], target: 'figure', fov: 'fit', margin: 0.3, note: 'three-quarter from the north-west tier, whole figure' },
       { id: 'D2', name: 'standing', t: 17.4, eye: [80, 22, 2.5], target: 'figure', fov: 'fit', margin: 0.5, note: 'three-quarter from the south-west tier, tiers around it for scale' },
-      { id: 'D3', name: 'stride-60', t: 22.9, eyePose: 'toptier', eyeUp: 1.2, target: 'figure', fov: 'fit', margin: 0.2, note: 'mid-stride from the west top tier (the farthest playable tier, ~50 m; the arena is only ~66 m across)' },
+      { id: 'D3', name: 'stride-60', t: 22.9, eyePose: 'toptier', eyeUp: 1.2, target: 'figure', fov: 'fit', margin: 0.7, note: 'mid-stride from the west top tier (the farthest playable tier, ~50 m; the arena is only ~66 m across)' },
       { id: 'D4', name: 'stride-25', t: 22.9, eye: 'walker', target: 'figure', fov: 'fit', margin: 0.05, note: 'mid-stride from the walker eye on the floor, ~27 m to the body centre' },
-      { id: 'D5', name: 'lookup-10', t: 46, eye: 'walker', target: 'head', fov: 0.9, note: 'holding giant (nearest mass ~9.4 m), walker eye looking up at the bowed head' },
+      { id: 'D5', name: 'lookup-10', t: 46, eye: 'walker', target: 'head', targetDy: -5, fov: 0.8, note: 'holding giant (nearest mass ~9.4 m), walker eye looking up at head and shoulders' },
     ],
     strips: [
-      { id: 'D6', name: 'rise', t0: 0, t1: 15.8, eye: ['cx', 31, 2], target: 'figure', fov: 'fit', margin: 0.08, note: 'fixed side-on camera from the north tier, dormant to standing' },
-      { id: 'D7', name: 'stride', t0: 19.6, len: 8.5, eye: ['cx', 31, 2], target: 'figure', fov: 'fit', margin: 0.08, note: 'fixed side-on camera, exactly one gait cycle (the closing frame would equal the first)' },
+      { id: 'D6', name: 'rise', t0: 0, t1: 15.8, eye: ['cx', 31, 2], target: 'figure', fov: 'fit', margin: 0.22, note: 'fixed side-on camera from the north tier, dormant to standing' },
+      { id: 'D7', name: 'stride', t0: 19.6, len: 8.5, eye: ['cx', 31, 2], target: 'figure', fov: 'fit', margin: 0.22, note: 'fixed side-on camera, exactly one gait cycle (the closing frame would equal the first)' },
     ],
   },
   bench: { viewport: [2560, 1440], dsf: 2, gov: 'on', still: 'standing', frames: 200, warm: 20, rounds: 3 }, // v1 table: all POSES at the dsf, governor on; giant cost: the named D still's camera + time, giant on / off / walking, governor off, native size
@@ -61,7 +61,7 @@ export function resolveCam(s, times, cfg = CFG) {
   const eye = s.eye === 'walker' ? [cfg.walker[0], cfg.walker[1] + cfg.eyeH, cfg.walker[2]]
     : s.eyePose ? (([x, y, z]) => [x, y + (s.eyeUp || 0), z])(POSES.find((o) => o.name === s.eyePose).position)
       : [ex, G.arenaGround(ex, s.eye[1]) + s.eye[2], s.eye[1]];
-  const tgt = s.target === 'figure' ? bb.c : s.target === 'head' ? fig[0].head : s.target, [yaw, pitch] = aim(eye, tgt);
+  const tgt = s.target === 'figure' ? bb.c : s.target === 'head' ? fig[0].head.map((v, k) => v + (k == 1 ? s.targetDy || 0 : 0)) : s.target, [yaw, pitch] = aim(eye, tgt);
   const fov = s.fov === 'fit' ? fit(eye, tgt, pts, s.margin ?? cfg.margin, asp) : s.fov, cam = [...eye.map(r4), r4(yaw), r4(pitch), fov];
   return { cam, dist: +Math.hypot(...bb.c.map((v, k) => v - eye[k])).toFixed(1), los: losClear(eye, bb.c), framing: framing(cam, pts, asp), top: Math.max(...fig.map((f) => f.top)) };
 }
@@ -73,10 +73,10 @@ export function buildPlan(cfg = CFG) {
   rel('R1', 'title', 'title', 'no URL param: v1 start screen, nothing pressed');
   rel('R2', 'dormant-mouth', 'dormant', '?giant=1, click on the start screen (click-to-enter), nothing else: walker at the arena mouth, eye height, facing the sleeper');
   const rf = [...Array(n)].map((_, k) => `rel-rise-${k}`);
-  rf.forEach((name, k) => rel('R3', name, 'frame', `W held ${R.walkMs} ms onto the floor; frame ${k + 1}/${n}, evenly over the ${T.rise} s rise (wake + ${ev(0, T.rise, k).toFixed(2)} s)`, { at: +(R.wakeLag + ev(0, T.rise, k)).toFixed(3), label: `${k + 1}/${n}  wake+${ev(0, T.rise, k).toFixed(1)}s` }));
+  rf.forEach((name, k) => rel('R3', name, 'frame', `W held ${R.walkS} s onto the floor; frame ${k + 1}/${n}, evenly over the ${T.rise} s rise (wake + ${ev(0, T.rise, k).toFixed(2)} s)`, { at: +(R.wakeLag + ev(0, T.rise, k)).toFixed(3), label: `${k + 1}/${n}  wake+${ev(0, T.rise, k).toFixed(1)}s` }));
   rel('R3', 'rel-rise-sheet', 'sheet', `contact sheet of ${rf.join(', ')}`, { of: rf });
   rel('R5', 'rel-pause-a', 'pause', `giant mid-walk (wake + ${R.pauseAt} s): __go('unlock') opens the pause menu, capture A`, { at: +(R.wakeLag + R.pauseAt).toFixed(3), pair: 'a' });
-  rel('R5', 'rel-pause-b', 'pause', `same pause menu ${R.pauseGapMs} ms later, capture B; pixel difference A vs B must be <= ${R.pauseTol} px`, { pair: 'b', tol: R.pauseTol });
+  rel('R5', 'rel-pause-b', 'pause', `same pause menu ${R.pauseGapMs} ms later, capture B; pixels differing by more than ${R.pauseDelta}/255 between A and B must be <= ${R.pauseTol}`, { pair: 'b', tol: R.pauseTol });
   rel('R4', 'rel-hold-up', 'holdup', `resumed (__go lock); standing still until wake + ${R.holdAt} s (giant holds); mouse look up ${R.lookUpPx} px (real mouse moves, ${R.lookStepPx} px steps)`, { at: +(R.wakeLag + R.holdAt).toFixed(3) });
   const dev = (id, name, kind, recipe, extra) => S.push({ id, name, build: 'dev', kind, recipe, ...extra });
   const stillCam = {};

@@ -12,7 +12,7 @@ export const HC = () => { // evaluateOnNewDocument: the harness game clock (neve
 const b64 = async (blob) => { const u = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
 const bmp = (s) => createImageBitmap(new Blob([Uint8Array.from(atob(s), (c) => c.charCodeAt(0))]));
 // in-page image helpers (OffscreenCanvas; they never touch the DOM or the game)
-export const diffPx = async (a, b, bmp) => { const px = async (s) => { const m = await bmp(s), c = new OffscreenCanvas(m.width, m.height), x = c.getContext('2d'); x.drawImage(m, 0, 0); return x.getImageData(0, 0, m.width, m.height).data; }, A = await px(a), B = await px(b); let n = 0, mx = 0, sum = 0; for (let i = 0; i < A.length; i += 4) { const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (d) n++; if (d > mx) mx = d; sum += d; } return { px: n, total: A.length / 4, max: mx, mean: sum / (A.length / 4) }; };
+export const diffPx = async (a, b, bmp, thr) => { const px = async (s) => { const m = await bmp(s), c = new OffscreenCanvas(m.width, m.height), x = c.getContext('2d'); x.drawImage(m, 0, 0); return x.getImageData(0, 0, m.width, m.height).data; }, A = await px(a), B = await px(b); let n = 0, big = 0, mx = 0, sum = 0; for (let i = 0; i < A.length; i += 4) { const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (d) n++; if (d > thr) big++; if (d > mx) mx = d; sum += d; } return { px: n, big, thr, total: A.length / 4, max: mx, mean: sum / (A.length / 4) }; }; // px: any difference, big: max channel delta > thr
 export const sheetPng = async (frames, labels, o, bmp, b64) => {
   const rows = Math.ceil(frames.length / o.cols), W = o.cols * o.cw, H = rows * (o.ch + o.bar), c = new OffscreenCanvas(W, H), x = c.getContext('2d');
   x.fillStyle = '#05070a'; x.fillRect(0, 0, W, H); x.textBaseline = 'middle'; x.font = `bold ${Math.round(o.bar * 0.62)}px monospace`;
@@ -41,7 +41,7 @@ export async function runGiantSet({ page, cdp, out, plan, base, devBase, W, H, s
     const data = await page.evaluate(`(async () => { const bmp = ${bmp}, b64 = ${b64}; return (${sheetPng})(${JSON.stringify(fr.map((x) => x.toString('base64')))}, ${JSON.stringify(lab.map((l, i) => `${s.build == 'dev' ? 'DEV' : 'REL'} ${l}`))}, ${JSON.stringify(plan.sheet)}, bmp, b64); })()`);
     rec(s, Buffer.from(data, 'base64'), { frames: s.of.map(fn), viewport: [plan.sheet.cols * plan.sheet.cw, Math.ceil(s.of.length / plan.sheet.cols) * (plan.sheet.ch + plan.sheet.bar)] });
   };
-  const diff = (a, b) => page.evaluate(`(async () => { const bmp = ${bmp}; return (${diffPx})(${JSON.stringify(a.toString('base64'))}, ${JSON.stringify(b.toString('base64'))}, bmp); })()`);
+  const diff = (a, b, thr) => page.evaluate(`(async () => { const bmp = ${bmp}; return (${diffPx})(${JSON.stringify(a.toString('base64'))}, ${JSON.stringify(b.toString('base64'))}, bmp, ${thr}); })()`);
   const rel = plan.shots.filter((s) => s.build == 'release'), dev = plan.shots.filter((s) => s.build == 'dev'), R = plan.rel, dbgOk = [];
   const relCheck = async (n) => { // R6: the dev debug overlay (DOM <pre id=dbg>, dev only) and every dev hook are absent from what the release capture shows
     const r = await page.evaluate(() => ({ el: !!document.getElementById('dbg'), hooks: ['__dbg', '__shot', '__bench', '__gx', '__off'].filter((k) => k in window), txt: /sector \d|cull cells|rubble|plants|gen \d+ ms|maxdiff/i.test(document.body.innerText) }));
@@ -63,34 +63,42 @@ export async function runGiantSet({ page, cdp, out, plan, base, devBase, W, H, s
       if (c1 != 'a1') throw new Error('could not enter the game (overlay class ' + c1 + ')');
       await sleep(R.enterWaitMs);
       if (want.has('dormant-mouth')) { rec(by('dormant-mouth'), await snap(), { input: how }); await relCheck('dormant-mouth'); }
-      // walk onto the floor: W down (game clock zero), W up after walkMs; the giant wakes when the feet are inside r < 24
-      const t0 = await hc(); await page.keyboard.down('KeyW'); await sleep(R.walkMs); await page.keyboard.up('KeyW');
-      const g = async (s, extra = {}) => { await waitHc(t0 + s.at); const buf = await snap(), now = (await hc()) - t0; rec(s, buf, { gameTime: now, targetGameTime: s.at, input: 'W key' + (extra.input ? '; ' + extra.input : '') }); await relCheck(s.name); return buf; };
+      // walk onto the floor: W down (game clock zero) until walkS game seconds, then W up; the giant wakes when the feet are inside r < 24
+      const t0 = await hc(); await page.keyboard.down('KeyW'); let wDown = true;
+      const until = async (x) => { if (wDown && x >= t0 + R.walkS) { await waitHc(t0 + R.walkS); wDown = false; await page.keyboard.up('KeyW'); } await waitHc(x); }; // every wait lets go of W on time
+      const g = async (s, extra = {}) => { await until(t0 + s.at); const buf = await snap(), now = (await hc()) - t0; rec(s, buf, { gameTime: now, targetGameTime: s.at, input: 'W key down until ' + R.walkS + ' s' + (extra.input ? '; ' + extra.input : '') }); await relCheck(s.name); return buf; };
       for (const s of relNames('frame')) await g(s);
       for (const s of relNames('sheet')) await sheet(s);
       const pa = by('rel-pause-a'), pb = by('rel-pause-b');
       if (pa && pb) {
-        await waitHc(t0 + pa.at);
+        await until(t0 + pa.at);
         await page.evaluate(() => { window.__hcOn = false; window.__go('unlock'); }); await sleep(500);
         const menu = await cls(), a = await snap(); rec(pa, a, { gameTime: (await hc()) - t0, input: `__go('unlock') at game ${pa.at} s; overlay class ${menu} (a2 = pause menu)` }); await relCheck(pa.name);
         await sleep(R.pauseGapMs);
         const b = await snap(); rec(pb, b, { gameTime: (await hc()) - t0, input: `__go('unlock'), ${R.pauseGapMs} ms after A` }); await relCheck(pb.name);
-        const d = await diff(a, b), ok = d.px <= pb.tol && menu == 'a2';
-        checks.push({ name: 'pause-freeze', ok, ...d, tol: pb.tol, overlay: menu }); console.log(`PAUSE CHECK ${ok ? 'PASS' : 'FAIL'}: pause menu open (overlay ${menu}), A vs B ${R.pauseGapMs} ms apart: ${d.px} of ${d.total} pixels differ (max channel delta ${d.max}, mean ${d.mean.toFixed(4)}); tolerance ${pb.tol} px`);
-        await page.evaluate(() => { window.__go('lock'); window.__hcOn = true; }); await sleep(600);
+        const d = await diff(a, b, R.pauseDelta), ok = d.big <= pb.tol && menu == 'a2';
+        const rb = await page.evaluate(() => { const r = document.querySelector('.r').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+        await page.mouse.click(rb[0], rb[1]); await sleep(700); let resume = 'real click on Resume';
+        if ((await cls()) != 'a1') { await page.evaluate(() => window.__go('lock')); await sleep(500); resume = 'click refused (no pointer lock) -> page __go(lock)'; }
+        await page.evaluate(() => { window.__hcOn = true; }); await sleep(400);
+        const c1 = await snap(); await sleep(R.pauseGapMs); const cd = await diff(c1, await snap(), R.pauseDelta); // control: the same two captures while the game runs, to show the metric sees the giant move
+        checks.push({ name: 'pause-freeze', ok, ...d, tol: pb.tol, overlay: menu, control: cd, resume });
+        console.log(`PAUSE CHECK ${ok ? 'PASS' : 'FAIL'}: pause menu open (overlay ${menu}), captures A and B ${R.pauseGapMs} ms apart: ${d.big} of ${d.total} pixels differ by more than ${d.thr}/255 (tolerance ${pb.tol}); any difference ${d.px} px, max channel delta ${d.max}/255, mean ${d.mean.toFixed(3)} (backdrop sky / dust shimmer under the blur).\n  control, same ${R.pauseGapMs} ms while PLAYING: ${cd.big} px above ${cd.thr}/255, max delta ${cd.max}. resume: ${resume}`);
       }
       const hu = by('rel-hold-up');
       if (hu) {
-        await waitHc(t0 + hu.at); const before = await snap(); let how2 = 'mouse moves (CDP Input.dispatchMouseEvent)';
-        const look = async () => { for (let y = H / 2 - R.lookStepPx, k = 0; k * R.lookStepPx < R.lookUpPx; k++, y -= R.lookStepPx) { await page.mouse.move(W / 2, y); await sleep(40); } await sleep(R.lookSettleMs); };
-        await look(); let after = await snap(), d = await diff(before, after);
-        if (d.px / d.total < 0.05) { // the pointer-lock-gated look did not move the view: send the same movement as page mousemove events with the lock element asserted
-          how2 = 'CDP mouse moves had no effect (no pointer lock); fallback: page mousemove events (movementY) with document.pointerLockElement = canvas'; console.log(`look: ${how2}`);
+        await until(t0 + hu.at); const before = await snap(), steps = Math.ceil(R.lookUpPx / R.lookStepPx), lockEl = () => page.evaluate(() => document.pointerLockElement === document.querySelector('canvas'));
+        const moved = async () => { await sleep(R.lookSettleMs); const s2 = await snap(), d2 = await diff(before, s2, 40); return { s2, d2, ok: d2.big / d2.total > 0.1 }; }; // a real look-up changes most of the picture
+        let how2 = 'no pointer lock (Chrome refuses it in the hidden window): page mousemove events (movementY) with document.pointerLockElement asserted as the canvas', r;
+        if (await lockEl()) { for (let k = 1; k <= steps; k++) { await page.mouse.move(W / 2, H / 2 - k * R.lookStepPx); await sleep(40); } how2 = 'real mouse moves (pointer locked)'; r = await moved(); }
+        if (!r || !r.ok) {
+          if (r) how2 = 'real mouse moves had no effect; fallback: page mousemove events (movementY)';
           await page.evaluate(() => Object.defineProperty(document, 'pointerLockElement', { get: () => document.querySelector('canvas'), configurable: true }));
-          for (let k = 0; k * R.lookStepPx < R.lookUpPx; k++) { await page.evaluate((y) => window.dispatchEvent(new MouseEvent('mousemove', { movementX: 0, movementY: y })), -R.lookStepPx); await sleep(40); }
-          await sleep(R.lookSettleMs); after = await snap(); d = await diff(before, after);
+          for (let k = 0; k < steps; k++) { await page.evaluate((y) => window.dispatchEvent(new MouseEvent('mousemove', { movementX: 0, movementY: y })), -R.lookStepPx); await sleep(40); }
+          r = await moved();
         }
-        const now = (await hc()) - t0; rec(hu, after, { gameTime: now, targetGameTime: hu.at, input: `${how2}; view change ${(100 * d.px / d.total).toFixed(0)}% of pixels` }); await relCheck(hu.name);
+        checks.push({ name: 'hold-look-up-applied', ok: r.ok, bigFraction: +(r.d2.big / r.d2.total).toFixed(3) }); console.log(`LOOK CHECK ${r.ok ? 'PASS' : 'FAIL'}: ${how2}; ${(100 * r.d2.big / r.d2.total).toFixed(0)}% of pixels changed by more than ${r.d2.thr}/255 against the level view`);
+        const now = (await hc()) - t0; rec(hu, r.s2, { gameTime: now, targetGameTime: hu.at, input: `${how2}; ${R.lookUpPx} px up` }); await relCheck(hu.name);
       }
       if (relNames('pause').length && !pa) console.log('pause shots need both rel-pause-a and rel-pause-b: skipped');
     }
