@@ -4,6 +4,7 @@ import { fix } from './fixture.mjs';
 import { gen } from '../src/gen.js';
 import { roomSector, roomInfo, TOP } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
+import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 
 export default async (t) => {
   const { s } = fix(); // a room of seed 1 (the frustum test)
@@ -54,5 +55,10 @@ export default async (t) => {
     assert.ok(under > 60, `zenith under the opening ${under} (unfixed ${oldMax})`);
     assert.ok(fd > 0 && far < 8, `zenith far from the opening ${far} (${fd} cells)`);
     assert.ok(under > oldMax, `fixed ${under} vs unfixed ${oldMax}`);
+  });
+  await t('light: A1 look: a door plug (alpha -1) loses its shaft in-scatter, rubble keeps an ambient fill, shafts keep far reach and fade near the lens', () => {
+    assert.match(POST_WGSL, /shf\(px,a\)\*\(1\.-\.85\*clamp\(-h\.a,0\.,1\.\)\)/);
+    assert.match(POST_WGSL, /exp\(-w\.y\*\.09-\.012\*t\)\*\(\.35\+\.65\*ss\(\.5,4\.,t\)\)/);
+    assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.1\*/);
   });
 };
