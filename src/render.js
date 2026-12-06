@@ -14,13 +14,14 @@ const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; th
 const AMB = [0.077, 0.133, 0.203, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.1; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
 const RPS = 32; // floats per room in the room-params buffer RP (8 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
-const HDR = 'rgba16float'; // scene colour; alpha = view distance in metres (sky = 120), resolved from the 4x MSAA target
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
+// Render targets of a W x H canvas, scene colour format F (4 B rg11b10ufloat when the device renders it, else rgba16float): [4x depth, 4x colour, resolved colour, half-res shafts (rgb + nearest distance), bloom chain]. The view distance (post `dd`) is rebuilt from the 4x depth, so the colour needs no alpha.
+export const rts = (W, H, F) => [['depth24plus', 1, 4, 16 | 4], [F, 1, 4, 16], [F, 1, 1, 20], ['rgba16float', 2, 1, 20], ...[...Array(NB)].map((_, k) => [F, 2 ** (k + 1), 1, 20])].map(([format, k, sampleCount, usage]) => ({ size: [Math.ceil(W / k), Math.ceil(H / k)], format, sampleCount, usage }));
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
 // Streamed rooms: draw.add(id, room = {sec, prims, n, mesh, vb, dt, op, info (rooms.js descriptor), main (on the main path)}) / draw.del(id) / draw.win(box) / draw.plugs(list) change what is drawn; the moon shadow map (q.sm, ONE sliding ortho window) is re-rendered only when a room or the window changed. q = quality tier row (steps, sm).
 export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
-  const rp = (d) => device.createRenderPipeline(d), TU = GPUTextureUsage, BU = GPUBufferUsage;
+  const HDR = device.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float', rp = (d) => device.createRenderPipeline(d), TU = GPUTextureUsage, BU = GPUBufferUsage;
   const mod = device.createShaderModule({ code: SOLID_WGSL });
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
@@ -34,17 +35,17 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const pi = rp({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format: HDR }] } }); // rubble: instanced chipped blocks and drums
   const pfl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
   const pk = rp({ ...base, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
-  const fp = (e, target = {}) => rp({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : HDR, ...target }] } });
+  const fp = (e, target = {}) => rp({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : e == 'sf' ? 'rgba16float' : HDR, ...target }] } });
   const one = { srcFactor: 'one', dstFactor: 'one' };
   const pq = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }); // additive sprites: fireflies and moon-beam motes of every live room (no depth write, alpha = view distance kept)
   const pp = fp('pf'), psf = fp('sf'), pbd = fp('bd'), pbu = fp('bu', { blend: { color: one, alpha: one } }); // final grade, half-res shafts, bloom down / up
-  const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth32float'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
+  const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
   const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } }), psi = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
   const sb = (a) => mkBuf(device, a.byteLength, BU.STORAGE, a), SMS = q.sm;
   const ub = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST);
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const smt = device.createTexture({ size: [SMS, SMS], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+  const smt = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
@@ -80,17 +81,13 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const W = canvas.width, H = canvas.height;
     if (!depth || depth.width != W || depth.height != H) {
       depth && (depth.destroy(), msaa.destroy(), hdr.destroy(), sht.destroy(), bl.forEach((b) => b.destroy()));
-      depth = device.createTexture({ size: [W, H], format: 'depth24plus', sampleCount: 4, usage: TU.RENDER_ATTACHMENT });
-      msaa = device.createTexture({ size: [W, H], format: HDR, sampleCount: 4, usage: TU.RENDER_ATTACHMENT });
-      hdr = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
-      const mk = (w, h) => device.createTexture({ size: [Math.ceil(w), Math.ceil(h)], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), hv = hdr.createView();
-      sht = mk(W / 2, H / 2); shv = sht.createView();
-      bl = [...Array(NB)].map((_, k) => mk(W / 2 ** (k + 1), H / 2 ** (k + 1)));
+      [depth, msaa, hdr, sht, ...bl] = rts(W, H, HDR).map((d) => device.createTexture(d));
+      const hv = hdr.createView(), dv = depth.createView(); shv = sht.createView();
       const bv = bl.map((b) => b.createView());
-      bgs = bgf(psf, hv, ub, tex, smp, smv, cmp, null, null, rpb); // shafts: march the shared moon map, glow around each room's patch (room params)
+      bgs = bgf(psf, null, ub, tex, smp, smv, cmp, null, null, rpb, dv); // shafts: march the shared moon map, glow around each room's patch (room params)
       bgd = bv.map((_, k) => bgf(pbd, k ? bv[k - 1] : hv, null, null, clamp));
       bgu = bv.map((_, k) => k < NB - 1 && bgf(pbu, bv[k + 1], null, null, clamp));
-      bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0], rpb);
+      bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0], rpb, dv);
     }
     const { p, yaw, pitch } = cam, cp = Math.cos(pitch);
     const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];

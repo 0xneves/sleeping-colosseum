@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { gen } from '../src/gen.js';
+import { roomInfo, roomSector } from '../src/rooms.js';
 import { pct, stats, rnd, MB, texBytes, bufKind, texKind, memSum, trackDevice } from '../src/measure.js';
 import { measureArg, walkArg, govLive, measureReport } from '../tools/viewport.mjs';
 
@@ -21,7 +23,7 @@ export default async (t) => {
     assert.equal(texBytes({ size: [100, 50], format: 'rgba16float', sampleCount: 4 }), 100 * 50 * 8 * 4);
     assert.equal(texBytes({ size: [4, 4], format: 'r8unorm', mipLevelCount: 3 }), 16 + 4 + 1); // 4x4 + 2x2 + 1x1
     assert.equal(texBytes({ size: { width: 8, height: 8, depthOrArrayLayers: 2 }, format: 'bgra8unorm' }), 8 * 8 * 2 * 4);
-    assert.equal(texBytes({ size: [2048, 2048], format: 'depth32float' }), 2048 * 2048 * 4); assert.equal(texBytes({ size: [2, 2], format: 'weird' }), 16); // unknown format counts 4 B
+    assert.equal(texBytes({ size: [2048, 2048], format: 'depth32float' }), 2048 * 2048 * 4); assert.equal(texBytes({ size: [2048, 2048], format: 'depth16unorm' }), 2048 * 2048 * 2); assert.equal(texBytes({ size: [2, 2], format: 'weird' }), 16); // unknown format counts 4 B
     assert.equal(bufKind(32 | 128 | 8), 'vertex buffers'); assert.match(bufKind(128 | 8), /^storage/); assert.equal(bufKind(64 | 8), 'uniform buffers'); assert.equal(bufKind(1 | 8), 'readback staging'); assert.equal(bufKind(512 | 4), 'timestamp');
     assert.equal(texKind({ dimension: '3d', format: 'r16float', usage: 6 }), 'density textures'); assert.equal(texKind({ dimension: '3d', format: 'rgba8unorm', usage: 6 }), 'openness textures');
     assert.equal(texKind({ format: 'depth32float', usage: 16 | 4 }), 'shadow map'); assert.equal(texKind({ format: 'depth24plus', usage: 16, sampleCount: 4 }), 'render targets');
@@ -69,5 +71,23 @@ export default async (t) => {
     for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3', 'cpuFrame', 'worstPump', 'hidden-window wake']) assert.ok(!html.includes(w), w + ' leaked into the release');
     const d = spawnSync(process.execPath, ['build.mjs', '--dev', '--out', 'dist/.check-measure-dev.html'], { encoding: 'utf8' });
     assert.equal(d.status, 0, d.stderr); { const dh = readFileSync('dist/.check-measure-dev.html', 'utf8'); assert.match(dh, /transientGpuPeakMB/); for (const w of ['cpuFrame', 'worstPump', 'distorted by the hidden-window wake capture']) assert.ok(dh.includes(w), w + ' missing from the DEV build'); }
+  });
+  await t('render.rts: render-target bytes at 2560x1440 (rg11b10 4 B colour, 4x depth, half-res shafts, bloom chain) are 35% under the rgba16float set; the fallback format gives the old 213.2 MB', async () => {
+    const { rts } = await import('../src/render.js'), mb = (F) => MB(memSum(rts(2560, 1440, F).map((d) => ({ kind: 'x', bytes: texBytes(d) }))).total);
+    assert.ok(mb('rg11b10ufloat') <= 138.3, 'targets ' + mb('rg11b10ufloat')); assert.ok(mb('rg11b10ufloat') < mb('rgba16float') * 0.65);
+    assert.ok(Math.abs(mb('rgba16float') - 213.245) < 0.01);
+    const t = rts(1001, 563, 'rg11b10ufloat'); assert.deepEqual(t.map((d) => d.size[0]), [1001, 1001, 1001, 501, 501, 251, 126, 63]); assert.equal(t[0].sampleCount, 4); assert.equal(t[1].sampleCount, 4); assert.equal(t[3].format, 'rgba16float');
+  });
+  await t('render: evicting a room destroys every texture and buffer its add created (live resource count returns to the pre-add count)', async () => {
+    Object.assign(globalThis, { GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }, GPUBufferUsage: { COPY_DST: 8, STORAGE: 128, UNIFORM: 64 } });
+    const { makeRenderer } = await import('../src/render.js'), { trackDevice } = await import('../src/measure.js'), noop = () => {}, pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop };
+    const res = (o) => ({ ...o, destroy: noop, createView: () => ({}), getBindGroupLayout: () => ({}), getCompilationInfo: async () => ({ messages: [] }) });
+    const dev = { features: new Set(), queue: { writeBuffer: noop, writeTexture: noop, submit: noop }, createSampler: res, createBindGroup: res, createShaderModule: res, createRenderPipeline: res, createComputePipelineAsync: async () => res(),
+      createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }), createBuffer: (d) => res(d), createTexture: (d) => res(d) }, trk = trackDevice(dev);
+    const m = gen(7), id = m.path[1], info = roomInfo(m, id), sec = { ...roomSector(m, id), os: 0.5, lift: 0.2 }; info.sigil.placed = 1;
+    const draw = await makeRenderer({ device: dev, ctx: {}, format: 'bgra8unorm' }, { width: 64, height: 64 }, { sm: 1024, steps: 12, nmt: 1200 }), n0 = trk.snapshot().n;
+    const on = sec.dims.map((d) => Math.round(d * sec.vox / 0.5)), mk = (d) => dev.createTexture(d);
+    draw.add(id, { sec, prims: sec.prims, n: sec.n, mesh: { idx: new Uint32Array(3), cells: [] }, vb: dev.createBuffer({ size: 64, usage: 32 }), dt: mk({ size: sec.dims, dimension: '3d', format: 'r16float', usage: 6 }), op: new Uint8Array(on[0] * on[1] * on[2] * 4), dens: new Float32Array(1), info, main: 1, dec: { inst: new Float32Array(0), draws: [] }, fl: { inst: new Float32Array(0), draws: [] } });
+    assert.ok(trk.snapshot().n > n0 + 4); draw.del(id); assert.equal(trk.snapshot().n, n0); assert.deepEqual(draw.rooms(), []);
   });
 };
