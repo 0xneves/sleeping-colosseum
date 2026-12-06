@@ -1,3 +1,4 @@
+// GATE (first thing, before build/launch): needs a fresh `npm run shots:quiet-test` pass stamp (shots/.quiet-stamp.json, <= 12 h, hash of tools/ must match); otherwise prints why + the remedy and exits 3 (distinct code). Only quiet-test.mjs's own child skips it (internal env token, see stamp.mjs).
 // Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--out name] [--menu[=start,pause,nave]] (PNGs land in shots/<label>/<name>.png)
 // --menu: start screen, pause menu and the nave pose, or only the states named in --menu=a,b. --cam is repeatable and ';'-separated: one camera -> <out>.png (default cam.png), several -> cam-1.png, cam-2.png ... (written after the menu shots, same invocation).
 // --probe (adds a bounded frame-cost probe AFTER every screenshot): menu / camera shots come from the RELEASE build (dist/index.html); the probe then loads the DEV page (dist/bench.html) in the same Chrome and prints adapter, visibility, canvas size, dpr first, then each row the moment it is measured
@@ -16,9 +17,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { POSES } from '../src/poses.js';
+import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg } from './viewport.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
+{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
 const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
 const label = arg('--label', 'latest'), bench = flag('--bench');
 const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves
