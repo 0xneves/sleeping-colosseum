@@ -1,8 +1,8 @@
 // Critic view set (Node only, not in the release): prints the exact `npm run shots` command that captures the fixed critic views, and for each seed its main-path archetype coverage.
 //   node scripts/views.mjs [--label r1a] [seed ...]          (default seeds 7,1,22: together all seven archetypes on their main paths)
-// ONE run: --seed=7,1,22 --views=spawn,lit,door,door1,door2,end,straight,bend,tee,chamber (tools/viewport.mjs: eye height 1.6 m, 10 PNGs per seed named seed<N>-<view>.png) plus one --cam list for the FIRST seed
-// (the harness takes --cam shots on the first seed only): the two archetypes the named views lack (seed<N>-pass, seed<N>-cross at eye height 1.65 m) and three grazing seam views for the shard hunt
-// (seam1 = low along the floor through a doorway across the cell edge, seam2 = along a doorway plane where a fog plug sits, seam3 = standing under the light well looking up the moon ray). The other seeds' extras: `--seam-only` commands, one run each.
+// ONE run: --seed=7,1,22 --views=spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3 -> seed<N>-<view>.png per seed. tools/shots.mjs imports extras() below for pass / cross (main-path rooms, eye height 1.65 m)
+// and the three grazing seam views (seam1 = low along the floor through a doorway across the cell edge, seam2 = along a doorway plane where a fog plug sits, seam3 = standing under the light well looking up the moon ray);
+// the other views come from tools/viewport.mjs (eye height 1.6 m). Absent archetypes are skipped with a log line. `--seam-only` is obsolete (kept parsed, unused by the command).
 import { gen } from '../src/gen.js';
 import { roomsOf, roomInfo } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
@@ -16,7 +16,7 @@ export const extras = (seed) => {
   const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), air = (x, y, z) => dn(x, y, z) < -0.3, I = (id) => roomInfo(m, id), out = {};
   const clear = (p, t, mg = -0.3) => { const n = Math.ceil(Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2]) / 0.3); for (let k = 0; k <= n; k++) if (dn(...[0, 1, 2].map((a) => p[a] + (t[a] - p[a]) * 0.8 * k / n)) > mg) return false; return true; };
   const eye = (name, arch) => { // a room of that archetype (main path first), standing spot 3..6.5 m from the lit patch with a clear line to it
-    for (const id of [...m.path, ...m.rooms.map((r) => r.id)].filter((id, i, l) => l.indexOf(id) == i && I(id).arch == arch && id != m.spawn && id != m.end)) {
+    for (const id of m.path.filter((id) => I(id).arch == arch && id != m.spawn && id != m.end)) { // main path only
       const f = I(id), [x0, z0, x1, z1] = f.cell, T = [f.lit[0], f.fy + 0.9, f.lit[2]];
       for (let x = x0 + 0.8; x <= x1 - 0.8; x += 0.5) for (let z = z0 + 0.8; z <= z1 - 0.8; z += 0.5) {
         const p = [x, f.fy + E, z], d = Math.hypot(T[0] - x, T[2] - z);
@@ -39,13 +39,8 @@ export const extras = (seed) => {
 
 const arch = (m) => { const c = {}; for (const id of m.path) { const a = roomInfo(m, id).arch; c[a] = (c[a] || 0) + 1; } return c; };
 if (import.meta.url === 'file://' + process.argv[1]) {
-  const V = 'spawn,lit,door,door1,door2,end,straight,bend,tee,chamber', first = extras(S[0]);
-  for (const s of S) console.log(`# seed ${s}: main path ${JSON.stringify(arch(gen(s)))}`);
-  const camsOf = (e) => Object.entries(e.out).filter(([, v]) => v.cam).map(([k, v]) => `--cam "${v.cam}"`);
-  const named = (e) => Object.entries(e.out).filter(([, v]) => v.cam).map(([k]) => k).join(',');
-  if (!seamOnly) {
-    console.log(`# ONE run (${S.length * 10} room views + ${camsOf(first).length} extra cams of seed ${S[0]}: ${named(first)} -> shots/${label}/seed${S[0]}-extra-1.png ... in that order):`);
-    console.log(`npm run shots -- --label ${label} --tier=High --seed=${S.join(',')} --views=${V} ${camsOf(first).join(' ')} --out seed${S[0]}-extra`);
-  }
-  for (const s of S.slice(seamOnly ? 0 : 1)) { const e = extras(s); e.out.pass = e.out.cross = undefined; const cs = ['seam1', 'seam2', 'seam3'].map((k) => e.out[k] && `--cam "${e.out[k].cam}"`).filter(Boolean); console.log(`# seed ${s} seams only (one more run): npm run shots -- --label ${label}-s${s} --tier=High --seed=${s} ${cs.join(' ')} --out seed${s}-seam`); }
+  const V = 'spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3';
+  for (const s of S) { const e = extras(s); console.log(`# seed ${s}: main path ${JSON.stringify(arch(e.m))}; pass/cross/seam views: ${Object.keys(e.out).join(',')}`); }
+  console.log(`# ONE run: every view of every seed -> shots/${label}/seed<N>-<view>.png (a view whose archetype is absent on the main path is skipped with a log line)`);
+  console.log(`npm run shots -- --label ${label} --tier=High --seed=${S.join(',')} --views=${V}`);
 }

@@ -26,6 +26,7 @@ import { views as roomViews, VIEWS } from '../src/poses.js';
 import { gen } from '../src/gen.js';
 import { roomsOf } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
+import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews, measureArg, walkArg, govLive, measureReport } from './viewport.mjs';
@@ -146,8 +147,12 @@ try {
     for (const l of logs) console.log('   ' + l);
   };
   // Room views: per seed ONE page load at the spawn view, then window.__tp teleports to each other view and waits for the page's own __ready (walker room + ring 1 drawable) before the shot. Views are computed in Node from gen / rooms (with the CPU density twin, so none stands in rock).
+  const extraViews = (seed) => { // pass / cross / seam1..3 from scripts/views.mjs (its ?cam= strings x,y,z,yaw,pitch,fov -> view records)
+    const V = {}; for (const [k, v] of Object.entries(extras(seed).out)) if (v?.cam) { const c = v.cam.split(',').map(Number); V[k] = { name: k, room: v.room, position: c.slice(0, 3), yaw: c[3], pitch: c[4], fov: c[5] }; }
+    return V;
+  };
   const shootViews = async (seed) => {
-    const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
+    const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
     await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });
@@ -199,8 +204,9 @@ try {
       const first = await page.evaluate(() => { const d = window.__dbg; return { ttfw: d.ttfw, preN: d.preN, preMax: d.preMax }; });
       await page.evaluate(() => { window.__go('lock'); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }); // enter play (what a click does, without a real pointer lock), then two frames at the play size
       const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(100000).then(() => ({ error: 'harness timeout (100 s)' }))]);
-      const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight] }));
+      const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight], canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height], css: [document.querySelector('canvas').clientWidth, document.querySelector('canvas').clientHeight] }));
       if (walk.error) throw new Error(walk.error);
+      if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
       console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk, env })));
     } finally { clearInterval(tw); }
     for (const l of logs) console.log('   ' + l);

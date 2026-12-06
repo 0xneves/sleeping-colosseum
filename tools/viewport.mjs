@@ -69,7 +69,8 @@ export function govArg(A) {
 }
 // --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
 export const ARCH_VIEWS = ['straight', 'bend', 'tee', 'chamber'];
-export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS];
+export const EXTRA_VIEWS = ['pass', 'cross', 'seam1', 'seam2', 'seam3']; // computed per seed by scripts/views.mjs extras() (Node only, zero release bytes)
+export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS, ...EXTRA_VIEWS];
 // END view: outside the ring on the moon side (east, 4-5 m from the court centre: the far stones' inner faces face the moon), eye 1.6 m, half-angle .55, aimed across the ring centre at 1.1 m; the lateral offset (>= 0, the +z side shows the +z faces of the north stones) with the most unoccluded stones (CPU twin).
 const look = (name, room, p, t, fov) => ({ name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov, target: t });
 const rayAir = (dens, p, q, stop) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); for (let t = 0.08; t < L - stop; t += 0.08) if (dens(p[0] + (q[0] - p[0]) * t / L, p[1] + (q[1] - p[1]) * t / L, p[2] + (q[2] - p[2]) * t / L) > 0) return 0; return 1; };
@@ -182,6 +183,7 @@ export function measureReport({ cfg, seed, tier, gov, walkN, first, walk, env })
   return {
     config: { viewport: `${cfg.w}x${cfg.h}`, dsf: cfg.dsf, tier: tier ?? 'page default', governor: gov ? 'live' : 'off', seed, walkRooms: walkN },
     env,
+    rendered: { canvas: env.canvas ?? null, css: env.css ?? null, dpr: env.devicePixelRatio, requestedDsf: cfg.dsf, dsfApplied: env.devicePixelRatio === cfg.dsf, deviceSize: env.css ? env.css.map((v) => Math.round(v * env.devicePixelRatio)) : null, note: 'read from the page after the walk; canvas below deviceSize = the tier pixel budget (3686400 px on High, so 1600x900@2 is capped to 2560x1440 with a live governor) or the governor scale; with the governor off the canvas is css x dpr x tier scale' },
     firstRoom: {
       fromNavigationMs: first.ttfw?.[0] ?? null, fromPipelineReadyMs: first.ttfw?.[1] ?? null, observedFromNavigation: true, framesBeforeWalkable: first.preN, longestRafGapBeforeWalkableMs: r1(first.preMax),
       mayBeInflatedByThrottling: !first.ttfw || first.preMax > THROTTLE_GAP_MS || first.preN < 3,
