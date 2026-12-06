@@ -218,15 +218,19 @@ var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
 return vec3(max(1.-1.2*a,.06),max(o.x,o.y),o.y);}
-// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed. The seed picks one of four constructions (seed mod 4, so the eight consecutive END seeds use all four): five open spiral arms with a quarter missing; three nested broken rings; a stem with branches leaning outward, different on each side; parallel bars at a seeded angle, each with a notch. Seeded parameters inside each; no letters, no mirror axis, no centre mark. sgl = distance to the nearest line in glyph units (9 = off the face); c = (position, size), f = (surface normal, seed); size 0 = none.
+// ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed. A seed hash picks one of four constructions (so the END ring differs from seed to seed): five open spiral arms with a quarter missing; a crescent (seeded radius, opening and rotation) with a dot; a stem with branches leaning outward, different on each side; a winding chain of four dots joined by lines. Seeded parameters inside each; no letters, no mirror axis, no centre mark. sgl = distance to the nearest line in glyph units (9 = off the face; the depth and facing cut-offs are smooth); c = (position, size), f = (surface normal, seed); size 0 = none.
+fn sar(v:V2,r:f32,a:f32,w:f32)->f32{let g=abs(fract((atan2(v.y,v.x)-a)/6.2832+.5)-.5)*6.2832;let k=max(g,w);return length(length(v)*vec2(cos(g),sin(g))-r*vec2(cos(k),sin(k)));}
+fn sgm(p:V2,a:V2,b:V2)->f32{let l=b-a;return length(p-a-l*clamp(dot(p-a,l)/dot(l,l),0.,1.));}
+fn cp(s:f32,k:f32)->V2{let a=6.283*(k*.22+.1*hr(s,k,6.)+hr(s,7.,6.));return(.35+.55*hr(s,k,7.))*vec2(cos(a),sin(a));}
 fn sgl(p:V3,c:V4,f:V4,n:V3)->f32{
 let r=p-c.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f.xyz)))/max(c.w,.001);var d=9.;
-if c.w>0.&&abs(dot(r,f.xyz))<.3&&dot(n,f.xyz)>.85&&max(abs(q.x),abs(q.y))<1.2{
-let s=f.w;let w=s%4.;let e=length(q);let g=atan2(q.y,q.x);
+if c.w>0.&&max(abs(q.x),abs(q.y))<1.2{
+let s=f.w;let w=floor(hr(s,9.,1.)*4.);let e=length(q);let g=atan2(q.y,q.x);
 if w<1.{let a=g/1.2566+hr(s,3.,3.);let k=floor(a);let h=hr(s,k,1.);d=select(abs(e-.4-.2*hr(s,0.,0.)-.45*pow(a-k,.7+.8*hr(s,2.,2.))+.07*h),9.,h<.25);}
-else if w<2.{let k=floor(e/.38+.5);d=select(abs(e-k*.38),9.,k<1.||k>3.||abs(fract(g/6.283-hr(s,k,6.)+.5)-.5)<.34);}
+else if w<2.{let a=6.283*hr(s,2.,2.);let r=.35+.55*hr(s,1.,2.);d=min(sar(q,r,a,.6+1.2*hr(s,3.,2.)),length(q-vec2(cos(a),sin(a))*r*(.2+.5*hr(s,4.,2.)))-.1);}
 else if w<3.{let o=hr(s,1.,4.)-.5;let a=q.x-o-.3*sign(o);let u=abs(a);let L=select(0.,.5,a<0.);let v=(q.y-u*(.5+L))/.46+L;let k=floor(v+.5);d=min(select(9.,abs(v-k)*.35,u<.2+.9*hr(s,k,5.+L)),select(9.,u,q.y<hr(s,3.,5.)));}
-else{let t=hr(s,1.,5.)-.5;let v=q.y-q.x*(t+.2*sign(t));let k=floor(v/.7);d=select(9.,abs(v-k*.7-.35),abs(q.x-hr(s,k,6.)+.5)<.7&&abs(q.x-hr(s,k,8.)+.5)>.35);}d=select(d,9.,e<.3);}
+else{let a0=cp(s,0.);let a1=cp(s,1.);let a2=cp(s,2.);let a3=cp(s,3.);d=min(min(sgm(q,a0,a1),sgm(q,a1,a2)),min(sgm(q,a2,a3),min(min(length(q-a0),length(q-a1)),min(length(q-a2),length(q-a3)))-.1));}
+d=max(d,.32-length(q))+4.*(ss(.2,.3,abs(dot(r,f.xyz)))+1.-ss(.7,.9,dot(n,f.xyz)));}
 return d;}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);let E=(u32(RP[B+2u].w)&2u)>0u;var d=sgl(p,c,vec4(n.xyz,a.w),m);
@@ -273,17 +277,17 @@ var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
 else{bd=bond(q,L*vec2(1.05+.9*hr(RP[rb()+2u].z,1.,5.),.9+.9*hr(RP[rb()+2u].z,2.,5.)),sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
-let gs=1.-ss(.07,.13,sgr(p,n));
-n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.05);
-let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.5*gs,select(1.,.8,t==3u));
+let pw=fw/max(RP[rb()+4u].w,.1);let gs=(1.-ss(.05,.12+pw*1.5,sgr(p,n)))*(1.-ss(.1,.4,pw));
+n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.06);
+let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.3*gs,select(1.,.8,t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
-return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*(gs*.6+gs*(1.-gs)*1.4)*sw*.5,c.a);}
+return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*(gs*.15+gs*(1.-gs)*1.6)*sw*.4,c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V4{
 var n=n0;let dist=length(d);
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
 let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
-let sB=tx(pw,.9);let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
+let sB=tx(pw,.7+.5*hr(RP[rb()+2u].z,8.,5.));let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-ss(.6,1.,mr);
 let aC=1.-ss(.003,.013,fw);
@@ -298,7 +302,7 @@ hf=hf+dot(vec2(hr(bd.y,1.,7.)-.5,hr(bd.y,2.,7.)-.5)*.05,bd.zw)*ss(.01,.1,e2); //
 // pits and cracks (rare, patchy)
 let pit=ss(.72,.84,sC.g*.65+sB.g*.35)*ss(.4,.6,sA.r)*amp*aC;hc=hc-pit*.025;
 let ck=abs(sB.b-.5);let cw=max(max(.013,fwidth(sB.b)*1.2),fw*.9);
-let crack=(1.-ss(0.,cw,ck))*(.013/cw)*ss(.55,.72,sA.g+sB.a*.3)*ss(.5,.7,sC.g)*step(.55,hr(bd.y,4.,8.))*(1.-ss(.004,.012,fw))*(1.-.6*sg.h.w);
+let crack=(1.-ss(0.,cw,ck))*(.013/cw)*ss(.55,.72,sA.g+sB.a*.3)*ss(.5,.7,sC.g)*step(.25+.5*hr(RP[rb()+2u].z,7.,5.),hr(bd.y,4.,8.))*(1.-ss(.004,.012,fw))*(1.-.6*sg.h.w);
 hc=hc-crack*.025*amp;
 // weather layers
 let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width comes from fwidth(), which would stamp 2x2 quads onto the moss edge
@@ -326,7 +330,7 @@ al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 al=al*select(vec3(1.),vec3(.6,.7,.88),(u32(RP[rb()+2u].w)&2u)>0u)*mix(vec3(1.),vec3(.46,.48,.52),st)*(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.));
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
-al=al*(1.-.85*crack*amp)*mix(1.,.1+.15*sg.h.w,gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
+al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*(.6+1.3*hr(RP[rb()+2u].z,6.,5.)),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-ss(.15,.75,mo);
 let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
@@ -342,7 +346,7 @@ let amb=ab*((1.4+.9*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,
 let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=u.mc.rgb*vec3(1.,.96,.88)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.6)*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(.022,.12,ws)*(.4+1.2*sC.g)*(1.-mo)*sh;
 let gc=glc(GL)*GLOWK*oc.x;
-al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(.95,1.,1.07),.5*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),.55)+al*(amb+gc+sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;
+al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),.55)+al*(amb+gc+sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;
 let wa=ss(.12,.9,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
@@ -364,14 +368,14 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let v=vor(p*2.2);return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*(.6+.4*n.y),0.);} // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
+n=normalize(n+(tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3);let v=vor(p*2.2);return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*(.6+.4*n.y),0.);} // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2) c:V2,@location(3) @interpolate(flat) m:V2}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{
 let a=IN[j*3u];let s=IN[j*3u+1u];let q=IN[j*3u+2u];let g=GM[k*2u];let h=GM[k*2u+1u];let kd=floor(s.z);let t=u.amb.w;let ph=a.w*6.28;
 var am=.05;if(kd!=1.&&kd<3.){am=.07;}if(kd>3.5){am=0.;}if(kd==3.&&sg.h.w>.5){am=.015;}
 let wv=vec3(sin(t*.8+ph-a.x*.3),0.,.6*sin(t*1.3+ph+a.z*.4))*(.55+.45*sin(t*.3-a.x*.15))*am*g.w*g.w*s.y;
-let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x))+wv;
+let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x)*ss(.5,1.8,length(a.xyz-u.cam.xyz)))+wv; // flora within ~1.8 m of the eye shrinks to its root: nothing fills the foreground
 return F(u.vp*vec4(p,1.),p,qr(q,h.xyz),vec2(g.w,h.w),vec2(a.w,s.z));}
 @fragment fn ff(i:F)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let dl=length(d);let e=d/dl;var n=normalize(i.n);n=n*select(-1.,1.,dot(n,-e)>=0.);
@@ -437,7 +441,7 @@ struct PL{@builtin(position) p:V4,@location(0) w:V3}
 @vertex fn vl(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->PL{
 var X=array<f32,6>(-1.,1.,-1.,-1.,1.,1.);var Y=array<f32,6>(-1.,-1.,1.,1.,-1.,1.);let a=IN[j*2u];let b=IN[j*2u+1u];
 let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p,1.),p);}
-@fragment fn fv(i:PL)->@location(0) V4{return vec4(vec3(.01,.02,.03)*(1.3-.25*clamp(i.w.y,0.,4.)),length(i.w-u.cam.xyz));}
+@fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let a=tx(p*vec3(1.,.6,1.),.5);let b=tx(p,1.9);let y=clamp(p.y/4.,0.,1.);return vec4(vec3(.011,.021,.032)*(1.5-y*1.1)*(.55+.9*a.r)*(.8+.4*b.g)+vec3(.006,.012,.018)*(1.-y)*b.b,length(p-u.cam.xyz));} // dark mottled mist, thicker near the floor, never one flat tone
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;

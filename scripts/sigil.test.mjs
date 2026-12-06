@@ -34,11 +34,11 @@ export default async (t) => {
     console.log(`     sigils placed: ${n} rooms, ${big} at full size, worst corner ${worst.toFixed(2)} m from the face`);
     assert.ok(n > 100 && big > n * 0.4);
   });
-  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 1,850 B minified (build minifier)', () => {
-    const parts = [W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/fn sgr\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
+  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 2,400 B minified (build minifier)', () => {
+    const parts = [W.match(/fn sar\([^]*?fn sgl\(/)?.[0].slice(0, -7), W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/fn sgr\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
     assert.ok(parts.every(Boolean), 'sigil pieces missing');
     const n = parts.join('').length; console.log(`     sigil WGSL: ${n} B minified`);
-    assert.ok(n <= 1850, 'sigil WGSL ' + n);
+    assert.ok(n <= 2400, 'sigil WGSL ' + n);
     assert.ok(!W.includes('SGP'));
   });
   await t('sigil: every module-scope name and every function of the stone WGSL is declared once (a clash kills the whole page at pipeline creation)', () => {
@@ -86,15 +86,19 @@ export default async (t) => {
     }
     return d;
   };
-  const sgl = (qx, qy, s) => { // the WGSL glyph: seed mod 4 picks the construction (spiral arms; nested broken rings; a leaning-branch stem; notched parallel bars), seeded parameters inside each
+  const kindOf = (s) => Math.floor(hr(s, 9, 1) * 4); // construction = a seed hash (WGSL sgl), so every END ring differs
+  const sar = (x, y, r, a, w) => { const g = Math.abs(fr((Math.atan2(y, x) - a) / 6.2832 + 0.5) - 0.5) * 6.2832, k = Math.max(g, w), e = Math.hypot(x, y); return Math.hypot(e * Math.cos(g) - r * Math.cos(k), e * Math.sin(g) - r * Math.sin(k)); };
+  const sgm = (px, py, ax, ay, bx, by) => { const lx = bx - ax, ly = by - ay, h = Math.min(Math.max(((px - ax) * lx + (py - ay) * ly) / (lx * lx + ly * ly), 0), 1); return Math.hypot(px - ax - lx * h, py - ay - ly * h); };
+  const cp = (s, k) => { const a = 6.283 * (k * 0.22 + 0.1 * hr(s, k, 6) + hr(s, 7, 6)), r = 0.35 + 0.55 * hr(s, k, 7); return [r * Math.cos(a), r * Math.sin(a)]; };
+  const sgl = (qx, qy, s) => { // the WGSL glyph: a seed hash picks the construction (spiral arms; crescent + dot; a leaning-branch stem; a chain of four dots), seeded parameters inside each
     let d = 9;
     if (Math.max(Math.abs(qx), Math.abs(qy)) < 1.2) {
-      const w = s % 4, e = Math.hypot(qx, qy), g = Math.atan2(qy, qx);
+      const w = kindOf(s), e = Math.hypot(qx, qy), g = Math.atan2(qy, qx);
       if (w < 1) { const a = g / 1.2566 + hr(s, 3, 3), k = Math.floor(a), h = hr(s, k, 1); d = h < 0.25 ? 9 : Math.abs(e - 0.4 - 0.2 * hr(s, 0, 0) - 0.45 * Math.pow(a - k, 0.7 + 0.8 * hr(s, 2, 2)) + 0.07 * h); }
-      else if (w < 2) { const k = Math.floor(e / 0.38 + 0.5); d = k < 1 || k > 3 || Math.abs(fr(g / 6.283 - hr(s, k, 6) + 0.5) - 0.5) < 0.34 ? 9 : Math.abs(e - k * 0.38); }
+      else if (w < 2) { const r = 0.35 + 0.55 * hr(s, 1, 2), a = 6.283 * hr(s, 2, 2), t = 0.2 + 0.5 * hr(s, 4, 2); d = Math.min(sar(qx, qy, r, a, 0.6 + 1.2 * hr(s, 3, 2)), Math.hypot(qx - Math.cos(a) * r * t, qy - Math.sin(a) * r * t) - 0.1); }
       else if (w < 3) { const o = hr(s, 1, 4) - 0.5, a = qx - o - 0.3 * Math.sign(o), u = Math.abs(a), L = a < 0 ? 0.5 : 0, v = (qy - u * (0.5 + L)) / 0.46 + L, k = Math.floor(v + 0.5); d = Math.min(u < 0.2 + 0.9 * hr(s, k, 5 + L) ? Math.abs(v - k) * 0.35 : 9, qy < hr(s, 3, 5) ? u : 9); }
-      else { const t = hr(s, 1, 5) - 0.5, v = qy - qx * (t + 0.2 * Math.sign(t)), k = Math.floor(v / 0.7); d = Math.abs(qx - hr(s, k, 6) + 0.5) < 0.7 && Math.abs(qx - hr(s, k, 8) + 0.5) > 0.35 ? Math.abs(v - k * 0.7 - 0.35) : 9; }
-      if (e < 0.3) d = 9;
+      else { const P = [0, 1, 2, 3].map((k) => cp(s, k)); d = Math.min(sgm(qx, qy, ...P[0], ...P[1]), sgm(qx, qy, ...P[1], ...P[2]), sgm(qx, qy, ...P[2], ...P[3]), Math.min(...P.map((p) => Math.hypot(qx - p[0], qy - p[1]))) - 0.1); }
+      d = Math.max(d, 0.32 - e);
     }
     return d;
   };
@@ -144,12 +148,24 @@ export default async (t) => {
       const ent = [];
       for (const f of roomsOf(m).info) { if (f.sigil.ring) f.sigil.ring.forEach((r, i) => ent.push([`room ${f.id} stone ${i}`, r[3]])); else ent.push([`room ${f.id}`, f.sigil.seed % 65521]); }
       assert.ok(ent.length >= m.rooms.length + 7, 'ring + walls');
-      const kinds = (l) => new Set(l.map(([, sd]) => sd % 4)).size; // construction = seed mod 4 (WGSL sgl)
+      const kinds = (l) => new Set(l.map(([, sd]) => kindOf(sd))).size; // construction = seed hash (WGSL sgl)
       assert.ok(kinds(ent.filter(([n]) => / stone /.test(n))) >= 3, 'END stones use at least three constructions');
       assert.ok(kinds(ent.filter(([n]) => !/ stone /.test(n))) >= 3, 'wall sigils use at least three constructions');
       const R = ent.map(([, sd]) => raster((x, y) => sgl(x, y, sd)).flat());
       for (let a = 0; a < R.length; a++) for (let b = a + 1; b < R.length; b++) { let i = 0, u = 0; for (let q = 0; q < R[a].length; q++) { i += R[a][q] & R[b][q]; u += R[a][q] | R[b][q]; } worst = Math.max(worst, i / u); assert.ok(i / u < 0.85, `${ent[a][0]} and ${ent[b][0]} share a glyph (overlap ${(i / u).toFixed(2)})`); }
     }
     console.log(`     worst pairwise glyph overlap ${worst.toFixed(2)}`);
+  });
+  await t('sigil: four constructions, none is the old notched stripe bar (no run of parallel bars); crescents differ from seed to seed (radius, opening, rotation, dot); the END ring shows a different mix per room seed', () => {
+    const body = W.match(/fn sgl\([^]*?return d;\}/)[0];
+    assert.doesNotMatch(body, /floor\(v\/\.7\)/, 'old stripe bar gone');
+    assert.equal((body.match(/else if w<|if w<1/g) || []).length, 3, 'three tested branches + the chain else = four constructions');
+    const kinds = new Set(Array.from({ length: 200 }, (_, i) => kindOf(i))); assert.equal(kinds.size, 4);
+    const cr = []; for (let sd = 0; cr.length < 14; sd++) if (kindOf(sd) == 1) cr.push(sd);
+    const R = cr.map((sd) => raster((x, y) => sgl(x, y, sd)).flat()); let worst = 0;
+    for (let a = 0; a < R.length; a++) for (let b = a + 1; b < R.length; b++) { let i = 0, u = 0; for (let q = 0; q < R[a].length; q++) { i += R[a][q] & R[b][q]; u += R[a][q] | R[b][q]; } worst = Math.max(worst, i / u); }
+    console.log(`     14 crescents, worst pairwise overlap ${worst.toFixed(2)}`); assert.ok(worst < 0.75, 'two crescents look alike ' + worst);
+    const mix = (b) => Array.from({ length: 8 }, (_, k) => kindOf(b + k)).join(''), M = new Set(Array.from({ length: 12 }, (_, i) => mix(seedOf(i) % 65521)));
+    assert.ok(M.size >= 10, 'END rings differ between seeds: ' + [...M]);
   });
 };

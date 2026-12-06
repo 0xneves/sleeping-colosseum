@@ -131,7 +131,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     if (!(y === y) || y > 4.2 || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z, 0.3) || sites.some((q) => M.hypot(q[0] - x, q[1] - z) < 0.7) || ![0, 1, 2, 3, 4, 5].some((j) => !(ceil(x + C(j * 1.05) * 0.9, z + S(j * 1.05) * 0.9) < 4.2) || (!rim && dens(x + C(j * 1.05) * 0.5, fy + 0.5, z + S(j * 1.05) * 0.5) > 0))) continue; // rim: a neighbour with no ceiling (the well; the grid's top reads as rock above y 5.1, so >= 4.2 counts as open); else: next to a wall
     let e = y - 0.3;
     while (e > fy - 0.1 && dens(x, e, z) <= 0) e -= 0.2;
-    const L = M.min(U(1.3, 3.4), y - e - 0.3);
+    const L = M.min(U(0.8, 1.7), y - e - 0.3);
     if (L >= 0.7) { sites.push([x, z]); out[3].push([x, y + 0.1, z, r(), U(0.8, 1.3), L, 3 + r() * 0.999, 0, ...quat(U(0, 6.3))]); }
   }
   // glowing fungi: a few dead ends only, in the dark, in tight clusters on the floor and at wall bases (never near a door or on the patch)
