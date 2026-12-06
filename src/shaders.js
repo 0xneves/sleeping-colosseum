@@ -441,7 +441,7 @@ struct PL{@builtin(position) p:V4,@location(0) w:V3}
 @vertex fn vl(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->PL{
 var X=array<f32,6>(-1.,1.,-1.,-1.,1.,1.);var Y=array<f32,6>(-1.,-1.,1.,1.,-1.,1.);let a=IN[j*2u];let b=IN[j*2u+1u];
 let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p,1.),p);}
-@fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let a=tx(p*vec3(1.,.6,1.),.5);let b=tx(p,1.9);let y=clamp(p.y/4.,0.,1.);return vec4(vec3(.011,.021,.032)*(1.5-y*1.1)*(.55+.9*a.r)*(.8+.4*b.g)+vec3(.006,.012,.018)*(1.-y)*b.b,length(p-u.cam.xyz));} // dark mottled mist, thicker near the floor, never one flat tone
+@fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let a=.5+.25*(sin(p.x*3.1+sin(p.z*2.3))+sin(p.z*2.7+p.y*1.7+sin(p.x*1.9)));let b=.5+.5*sin(p.x*7.+p.z*5.+sin(p.y*4.));let y=clamp(p.y/4.,0.,1.);return vec4(vec3(.011,.021,.032)*(1.5-y*1.1)*(.55+.9*a)*(.8+.4*b)+vec3(.006,.012,.018)*(1.-y)*b,length(p-u.cam.xyz));} // dark mottled mist, no texture (plug group has none)
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;

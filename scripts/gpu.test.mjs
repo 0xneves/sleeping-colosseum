@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fieldPipes } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX } from '../src/rooms.js';
+import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+
+// Static WGSL binding walk: the @group(0) bindings an entry point reaches (through the functions it calls) must equal the entries of the bind group render.js builds for its pipeline (layout 'auto': an unused binding is not in the layout, an extra entry is an error). Locals that shadow a global name are excluded per function.
+const reach = (src, entries) => {
+  const code = src.replace(/\/\/[^\n]*/g, ''), bind = {}, fns = {};
+  for (const m of code.matchAll(/@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)/g)) bind[m[2]] = +m[1];
+  for (const m of code.matchAll(/\bfn\s+(\w+)\s*\(([^)]*)\)[^{]*\{/g)) {
+    let d = 1, i = m.index + m[0].length; while (d && i < code.length) d += code[i] == '{' ? 1 : code[i] == '}' ? -1 : 0, i++;
+    const body = code.slice(m.index + m[0].length, i), loc = new Set([...m[2].matchAll(/(\w+)\s*:/g)].map((x) => x[1]).concat([...body.matchAll(/\b(?:let|var)\s+(\w+)/g)].map((x) => x[1])));
+    fns[m[1]] = { ids: [...body.matchAll(/\b[A-Za-z_]\w*\b/g)].map((x) => x[0]), loc };
+  }
+  const seen = new Set(), out = new Set(), go = (n) => { if (seen.has(n) || !fns[n]) return; seen.add(n); for (const id of fns[n].ids) { if (fns[id]) go(id); else if (id in bind && !fns[n].loc.has(id)) out.add(bind[id]); } };
+  entries.forEach(go);
+  return [...out].sort((a, b) => a - b);
+};
+const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15];
 
 // GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
 export default async (t) => {
@@ -27,5 +44,20 @@ export default async (t) => {
     const p = await fieldPipes(device);
     assert.deepEqual(p, { main: 'main', proj: 'proj' });
     assert.deepEqual(n, { mod: 1, pipe: 2 });
+  });
+  await t('gpu: static guard: the entry points of every pipeline reach exactly the bindings of the bind group render.js creates for it (no browser)', () => {
+    const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
+    const S = (...a) => a.flat().sort((x, y) => x - y);
+    const solid = [
+      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 15]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13]],
+      ['vs', null, [0, 4, 5]], ['vi', null, [0, 6, 7]],
+    ];
+    for (const [v, f, want] of solid) {
+      assert.match(rj, new RegExp("entryPoint: '" + v + "'"), v + ' is a pipeline entry in render.js');
+      assert.deepEqual(reach(SOLID_WGSL, [v, f].filter(Boolean)), want, v + '/' + f + ' bindings vs its bind group');
+    }
+    assert.deepEqual(reach(SOLID_WGSL, ['fv']).filter((b) => b == 2 || b == 3), [], 'door plug fragment uses no noise texture or sampler');
+    const post = [['pv', 'pf', [0, 1, 3, 12, 13, 14, 15]], ['pv', 'sf', [1, 2, 3, 8, 9, 14, 15]], ['pv', 'bd', [0, 3]], ['pv', 'bu', [0, 3]]];
+    for (const [v, f, want] of post) assert.deepEqual(reach(POST_WGSL, [v, f]), want, v + '/' + f + ' bindings vs its bind group');
   });
 };
