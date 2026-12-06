@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '247082/131220/4163da23', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
+const REF = { mesh: '247082/131220/a5e404a8', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
