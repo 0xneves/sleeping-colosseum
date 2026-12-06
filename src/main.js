@@ -13,7 +13,7 @@ import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, lp, bobT, bob } from './player.js';
-import { trackDevice, stats, rnd, MB } from './measure.js'; // DEV only (dead code in the release)
+import { trackDevice, stats, rnd, MB, plugVis } from './measure.js'; // DEV only (dead code in the release)
 
 /* global DEV */
 const $ = (i) => document.getElementById(i);
@@ -106,7 +106,7 @@ async function main() {
   if (DEV) window.__walk = (n = 8) => new Promise((ok) => {
     const way = [], pa = maze.path.slice(0, n), I = (id) => roomInfo(maze, id), mid = (id) => [(I(id).cell[0] + I(id).cell[2]) / 2, I(id).fy, (I(id).cell[1] + I(id).cell[3]) / 2];
     for (let k = 0; k < pa.length - 1; k++) way.push(I(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, mid(pa[k + 1]));
-    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, seen: [], gpu: [], pms: [], pw: [], cpu: [], peak: { totalBytes: 0 } };
+    fly = 0; paused = 0; walk = { way, i: 0, ok, gaps: [], t: performance.now(), f: fr, ev: dbg.ev, rooms: dbg.rooms.length, pm: dbg.pumpMax, best: 1e9, stall: 0, slow: 0, pv: 0, run: 0, pvMax: 0, seen: [], gpu: [], pms: [], pw: [], cpu: [], peak: { totalBytes: 0 } };
     window.__trk.resetPeak();
     dbg.pumpMax = 0;
   });
@@ -141,6 +141,7 @@ async function main() {
       W.pn && W.gaps.push(now - W.pn); W.pn = now;
       { const m = window.__mem(); if (m.totalBytes > W.peak.totalBytes) W.peak = m; }
       if (id != W.seen.at(-1)) W.seen.push(id);
+      { const v = plugVis(maze, (k) => roomInfo(maze, k), rooms, cam.p, cam.yaw) > 0; W.pv += v; W.run = v ? W.run + 1 : 0; W.pvMax = mmax(W.pvMax, W.run); } // plug visibility (measure.js plugVis): frames with an unbuilt door in view, longest run
       if (d < 0.45) W.i++, (W.best = 1e9);
       else if (d < W.best - 0.01) W.best = d, (W.stall = 0);
       else W.stall++;
@@ -148,7 +149,7 @@ async function main() {
       if (W.i >= W.way.length || W.stall > 240 || now - W.t > 6e4) { // done, stuck, or out of time
         const ga = W.gaps, r = (v) => mround(v * 100) / 100, fs = stats(ga), pm = stats(W.pms), mm = W.peak, gb = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, MB(v)]));
         keys.KeyW = keys.ShiftLeft = 0; walk = 0;
-        W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(ga.reduce((a, b) => a + b, 0) / ga.length), gapP95: r(fs.p95), gapMax: r(fs.max), over25: ga.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, rooms: W.seen.join('>'), live: SS.live.length,
+        W.ok({ reached: W.i >= W.way.length, waypoints: W.way.length, at: W.i, frames: fr - W.f, ms: mround(now - W.t), gapMean: r(ga.reduce((a, b) => a + b, 0) / ga.length), gapP95: r(fs.p95), gapMax: r(fs.max), over25: ga.filter((x) => x > 25).length, pumpMax: r(dbg.pumpMax), built: dbg.rooms.length - W.rooms, evicted: dbg.ev - W.ev, slowFrames: W.slow, plugs: { frames: fr - W.f, visible: W.pv, pct: r(100 * W.pv / (fr - W.f)), maxRun: W.pvMax, order: qs.has('old') ? 'base' : 'sightline' }, rooms: W.seen.join('>'), live: SS.live.length,
           boundaries: W.seen.length - 1, frame: rnd(fs), frameSource: 'frame / gapP95 / gapMax = rAF intervals, distorted by the hidden-window wake capture (not a frame-time measure); cpuFrame = main-thread work per frame callback incl. the pump; gpuMs = GPU timestamps' + (g.ts ? ' (the governor is fed them)' : ' (no timestamp-query: the governor is fed rAF intervals)'),
           cpuFrame: stats(W.cpu), worstPump: W.pw.sort((a, b) => b.ms - a.ms).slice(0, 5).map((x) => ({ ms: r(x.ms), stage: x.stage, room: x.room })), gpuMs: g.ts && W.gpu.length ? rnd(stats(W.gpu)) : null,
           governor: { n: gv.n, of: 20, scale: gv.n / 20, off: !!window.__off, canvas: [canvas.width, canvas.height], css: [canvas.clientWidth, canvas.clientHeight], dpr: devicePixelRatio, effectiveScale: r(canvas.width / (canvas.clientWidth * devicePixelRatio)) },
@@ -172,7 +173,7 @@ async function main() {
     }
     fr++;
     {
-      const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have), pm = DEV && performance.now();
+      const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have, undefined, DEV && qs.has('old') ? undefined : cam.yaw), pm = DEV && performance.now();
       cur = r.cur;
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }

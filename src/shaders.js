@@ -436,12 +436,20 @@ let th=sqrt(max(2.*(1.-dot(d,u.moon.xyz)),0.));let mx=normalize(cross(u.moon.xyz
 c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.2))*14.+md*vec3(.95,.97,1.)*1.15*(.25+.75*sqrt(max(1.-th*th*625.,0.)))*(1.-.3*ss(.2,.9,.5+.5*sin(dot(d,mx)*95.+1.6*sin(dot(d,my)*70.+dot(d,mx)*40.))));
 return c;}
 @fragment fn fk(i:K)->@location(0) V4{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w),120.);}
-// Door plug (render.js): an unlit fog-dark quad in a doorway whose neighbour room is not built yet. IN = 2 vec4 per instance: (centre, half width | tangent x, z, half height). Alpha = view distance, like every scene pixel.
-struct PL{@builtin(position) p:V4,@location(0) w:V3}
+// Door plug (render.js): the far-proxy of a doorway whose neighbour room is not built yet. IN = 2 vec4 per instance: (centre, half width | tangent x, z, half height). Alpha = view distance, like every scene pixel.
+// The quad is only a window: the pixel casts the view ray into an imaginary 6.8 m wide, 4.2 m high, 16 m long hall behind the door (a box in the door's own frame: pillars every 4 m on the walls and three arch frames across it at 4, 8, 12 m and two 1.6 m piers at 6 and 11 m (one always stands in the middle of the view: a straight look down the hall is never flat), a moon pool and a hazy shaft on its floor, exp fog to the dark fog colour), so
+// it has depth and parallax, no colour of its own and no edge (the quad is wider than the opening and hides in the jambs). l = (tangent offset, height above the floor, tangent x, z).
+struct PL{@builtin(position) p:V4,@location(0) w:V3,@location(1) l:V4}
 @vertex fn vl(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->PL{
 var X=array<f32,6>(-1.,1.,-1.,-1.,1.,1.);var Y=array<f32,6>(-1.,-1.,1.,1.,-1.,1.);let a=IN[j*2u];let b=IN[j*2u+1u];
-let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p,1.),p);}
-@fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let a=.5+.25*(sin(p.x*3.1+sin(p.z*2.3))+sin(p.z*2.7+p.y*1.7+sin(p.x*1.9)));let b=.5+.5*sin(p.x*7.+p.z*5.+sin(p.y*4.));let y=clamp(p.y/4.,0.,1.);return vec4(vec3(.011,.021,.032)*(1.5-y*1.1)*(.55+.9*a)*(.8+.4*b)+vec3(.006,.012,.018)*(1.-y)*b,length(p-u.cam.xyz));} // dark mottled mist, no texture (plug group has none)
+let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p,1.),p,V4(a.w*X[k],b.z-.35+b.z*Y[k],b.x,b.y));}
+@fragment fn fv(i:PL)->@location(0) V4{let p=i.w;let r=normalize(p-u.cam.xyz);let n=V3(i.l.w,0.,i.l.z);let sn=1.-2.*step(dot(r,n),0.);
+var d=V3(dot(r,V3(i.l.z,0.,i.l.w)),r.y,max(dot(r,n)*sn,.02));d=select(d,V3(1e-4),abs(d)<V3(1e-4));let s=V3(i.l.x,max(i.l.y,.02),0.);
+let tv=select((V3(-3.4,0.,0.)-s)/d,(V3(3.4,4.2,16.)-s)/d,d>V3(0.));let pz=5.+3.*fract(p.x*.37+p.z*.61);var tz=min(min(tv.x,tv.y),tv.z);var fr=0.;for(var j=0.;j<2.;j+=1.){let t=(6.+j*5.)/d.z;if(t<tz&&abs(s.x+d.x*t-(1.-2.*j)*(pz-6.5)*.45)<.8){tz=t;fr=1.;}}for(var k=1.;k<4.;k+=1.){let t=k*4./d.z;let h=s+d*t;if(t<tz&&(abs(h.x)>2.3||h.y>3.3)){tz=t;fr=1.;}}let q=s+d*tz;
+let m=.5+.25*(sin(q.x*2.3+q.z*1.7+sin(q.y*3.1+q.z*2.))+sin(q.z*1.9-q.y*2.6+sin(q.x*3.7)));let pb=1.-ss(.12,.26,abs(fract(q.z*.25)-.5));
+let pl=exp(-q.x*q.x*.35-(q.z-pz)*(q.z-pz)*.09)*step(q.y,.01);let w2=V2(s.x,s.z-pz);let d2=V2(d.x,d.z);
+let ce=length(w2+d2*clamp(-dot(w2,d2)/dot(d2,d2),0.,tz));let st=(.04*V3(1.,1.6,2.2))*(.3+m)*(.35+.65*select(1.,pb,abs(q.x)>3.3||fr>0.))*(1.+fr*.8);let mo=V3(.5,.68,1.);
+let c=mix(V3(.01,.02,.03),st+mo*pl*.16,exp(-tz*.2))+mo*.02*exp(-ce*ce*.8)*clamp(tz*.3,0.,1.);return vec4(c,length(p-u.cam.xyz));}
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;

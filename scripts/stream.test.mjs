@@ -4,6 +4,7 @@ import { gen, CELL, DX, DZ } from '../src/gen.js';
 import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
+import { plugVis } from '../src/measure.js';
 import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
@@ -218,6 +219,42 @@ const run = async (t) => {
     }
     assert.ok(ev > 0, 'cap 4 never evicted: vacuous');
     console.log(`     stream walk (CPU twin): ${frames} walking frames over 3 seeds, ${ev} evictions`);
+  });
+  await t('stream: sightline build order (A2) - simulated scripted walk (main path, 10 rooms, sprint 6.2 m/s, an unbuilt room is solid, one room built per 20 / 45 frames): % of frames with an unbuilt door in view (measure.plugVis) is not higher than with the distance-only order', () => {
+    const SP = 6.2 / 60, out = [], tot = { 0: 0, 1: 0 };
+    for (const BF of [20, 45]) for (const seed of [7, 1, 22]) {
+      const m = gen(seed), info = (id) => roomInfo(m, id), pa = m.path.slice(0, 10), way = [], mid = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, info(id).fy, (info(id).cell[1] + info(id).cell[3]) / 2];
+      for (let k = 0; k < pa.length - 1; k++) way.push(info(pa[k]).doors.find((d) => d.to == pa[k + 1]).p, mid(pa[k + 1]));
+      const r2 = [];
+      for (const aim of [0, 1]) {
+        const st = mk(), built = new Set(), have = new Set(); let job = null, [x, , z] = info(pa[0]).spawn.pos, yaw = info(pa[0]).spawn.yaw, vis = 0, run = 0, mx = 0, n = 0;
+        const tick = () => {
+          const r = update(st, m, x, z, have, CAP, aim ? yaw : undefined);
+          for (const id of r.evict) built.delete(id), have.delete(id);
+          if (job && !have.has(job.id)) job = null; // evicted while building
+          if (!job && r.queue.length) have.add(r.queue[0]), job = { id: r.queue[0], left: BF };
+          if (job && --job.left <= 0) built.add(job.id), job = null;
+          return r;
+        };
+        for (let f = 0; f < 5000; f++) { const r = tick(); if ([r.cur, ...nbrs(m, r.cur)].every((id) => built.has(id))) break; }
+        for (const w of way) for (let g = 0; g < 6000; g++) {
+          const dx = w[0] - x, dz = w[2] - z, d = Math.hypot(dx, dz); if (d < 0.45) break;
+          yaw = Math.atan2(dz, dx); const nx = x + dx / d * Math.min(SP, d), nz = z + dz / d * Math.min(SP, d), rn = roomAt(m, nx, nz); if (rn < 0 || built.has(rn)) x = nx, z = nz; // an unbuilt room is solid: the walker waits at its door
+          tick(); const v = plugVis(m, info, built, [x, 1.6, z], yaw) > 0; n++; vis += v; run = v ? run + 1 : 0; mx = Math.max(mx, run);
+        }
+        assert.ok(n > 500, 'walk too short'); r2.push(+(100 * vis / n).toFixed(1), mx); tot[aim] += vis / n;
+      }
+      out.push(`${BF}f seed ${seed}: base ${r2[0]}% (max run ${r2[1]}) -> sightline ${r2[2]}% (max run ${r2[3]})`);
+    }
+    console.log('     plug visibility, simulated walk: ' + out.join(' | '));
+    assert.ok(tot[1] <= tot[0] + 1e-9, 'sightline order shows unbuilt doors more often than the base order');
+  });
+  await t('measure.plugVis: an unbuilt door in front of the camera is seen; not behind it, not beyond the fog range, not when every room is built', () => {
+    const m = gen(7), info = (id) => roomInfo(m, id), id = m.spawn, d = info(id).doors[0], built = new Set([id]), c = [info(id).spawn.pos[0], 1.6, info(id).spawn.pos[2]], yaw = Math.atan2(d.p[2] - c[2], d.p[0] - c[0]);
+    assert.ok(plugVis(m, info, built, c, yaw) >= 1, 'door straight ahead');
+    assert.ok(plugVis(m, info, built, c, yaw + Math.PI) < info(id).doors.length, 'turning round loses at least the door that was ahead');
+    assert.equal(plugVis(m, info, built, c, yaw, 1.2, 0.5), 0, 'beyond the fog range');
+    assert.equal(plugVis(m, info, new Set(m.rooms.map((r) => r.id)), c, yaw), 0, 'everything built: no unbuilt door');
   });
   await t('shaders: door plug entries exist; no v1 position-keyed terms (arena x > 60, cam.x > 27.5, x fades) remain in the scene / shaft shaders a room can trigger', () => {
     assert.match(SOLID_WGSL, /fn vl\(/); assert.match(SOLID_WGSL, /fn fv\(/);

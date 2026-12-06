@@ -1,10 +1,10 @@
 // Room streaming logic (pure: integers and graph walks, no DOM / GPU, imports only gen.js; Node-tested by scripts/stream.test.mjs).
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
-// ring 2 nearest first, leftovers by recency), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
+// ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~37 degrees of the view and AIM m: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ } from './gen.js';
 import { bakeOpen } from './light.js';
-export const CAP = 12, PRE = 6, SHADOW_Y = [-1.5, 6.5];
+export const CAP = 12, PRE = 6, AIM = 20, SHADOW_Y = [-1.5, 6.5];
 // Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
 export const roomAt = (m, x, z) => {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
@@ -15,12 +15,13 @@ export const nbrs = (m, id) => [...new Set(m.rooms[id].doors.map((d) => d.to))];
 export const doorAt = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL];
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
 export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
-export function update(st, m, x, z, have = new Set(), cap = CAP) {
-  const c = roomAt(m, x, z), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z); };
+export function update(st, m, x, z, have = new Set(), cap = CAP, yaw) {
+  const c = roomAt(m, x, z), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
   const by = (a, b) => dist(a) - dist(b) || a - b, r1 = nbrs(m, cur).sort(by), must = [cur, ...r1], pre = [];
   for (const d of m.rooms[cur].doors) {
     const [a, b] = doorAt(d);
-    if (Math.hypot(a - x, b - z) <= PRE) for (const n of nbrs(m, d.to)) if (!must.includes(n) && !pre.includes(n)) pre.push(n);
+    const h = Math.hypot(a - x, b - z);
+    if (h <= PRE || yaw != null && h <= AIM && cs(a, b) > 0.8) for (const n of nbrs(m, d.to)) if (!must.includes(n) && !pre.includes(n)) pre.push(n);
   }
   pre.sort(by);
   st.t++; st.cur = cur;

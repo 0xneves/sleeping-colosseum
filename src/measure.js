@@ -1,3 +1,5 @@
+import { DX, DZ } from './gen.js';
+import { roomAt } from './stream.js';
 // DEV-only measurement helpers (imported by main.js behind `if (DEV)`, so the release bundle drops this module). Pure: no DOM, Node-importable.
 // pct / stats: frame-time statistics. texBytes / bufBytes / memSum: byte estimates of GPU resources. trackDevice: live GPU buffer + texture accounting.
 export const pct = (a, p) => { // nearest-rank percentile (p in 0..100) of a numeric list, null when empty
@@ -46,4 +48,25 @@ export const trackDevice = (device) => {
   device.createBuffer = (d) => reg(cb(d), bufKind(d.usage), bufBytes(d));
   device.createTexture = (d) => { if (!(d.format in BPT)) unknown.add(d.format); return reg(ct(d), texKind(d), texBytes(d)); };
   return { snapshot: () => ({ ...memSum([...live.values()]), unknown: [...unknown] }), peak: () => top, resetPeak: () => (top = total) };
+};
+// Plug visibility (A3 of the door-plug work; the page's __walk and scripts/stream.test.mjs use the same function): how many UNBUILT doors (a door of a built room whose neighbour is not built = where a plug / far-proxy is drawn) the camera sees.
+// A door counts when its centre is in the horizontal frustum (th = tan of the horizontal half fov, default tan(0.6) x 16/9; the door width is allowed for), within `far` m (the fog range, default 40) and the plan-view line of sight from the camera reaches the door through built rooms only:
+// every room change along the line must be through a doorway of the room being left (within its width), so rooms and walls hide it. Pitch and height are ignored (plan view). m = maze, info(id) = rooms.js descriptor, built = Set or Map of built room ids, cam = [x, y, z].
+export const plugVis = (m, info, built, cam, yaw, th = 1.216, far = 40) => {
+  const fx = Math.cos(yaw), fz = Math.sin(yaw);
+  let n = 0;
+  for (const id of built.keys ? built.keys() : built) for (const d of info(id).doors) if (!built.has(d.to)) {
+    const s = m.rooms[id].doors.find((o) => o.to == d.to).side, ox = DX[s], oz = DZ[s], vx = d.p[0] - cam[0], vz = d.p[2] - cam[2], f = vx * fx + vz * fz, l = Math.abs(vx * -fz + vz * fx);
+    if (f < 0.1 || l - d.w / 2 > f * th || Math.hypot(vx, vz) > far) continue;
+    const tx = d.p[0] - ox * 0.05, tz = d.p[2] - oz * 0.05, k = Math.max(2, Math.ceil(Math.hypot(tx - cam[0], tz - cam[2]) / 0.25));
+    let a = roomAt(m, cam[0], cam[2]), ok = a == id || a >= 0 && built.has(a);
+    for (let i = 1; ok && i <= k; i++) {
+      const x = cam[0] + (tx - cam[0]) * i / k, z = cam[2] + (tz - cam[2]) * i / k, b = roomAt(m, x, z);
+      if (b == a) continue;
+      const g = b >= 0 && built.has(b) && info(a).doors.find((q) => q.to == b && Math.hypot(x - q.p[0], z - q.p[2]) <= q.w / 2 + 0.3);
+      if (!g) ok = false; a = b;
+    }
+    n += ok && a == id;
+  }
+  return n;
 };
