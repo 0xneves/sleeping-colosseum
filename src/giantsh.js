@@ -41,7 +41,7 @@ var col=c.rgb;
 // weathering: dark joints, cracks, rain streaks down the faces, worn pale arrises, the hollow stays a void
 let tc=tx(tq,.33);var cr=(1.-ss(0.,.025,abs(tc.b-.5)))*ss(.45,.7,tc.a);cr=max(cr,(1.-ss(0.,.03,abs(tx(tq,.8).b-.5)))*ss(.5,.7,tc.g));
 let gr=ss(.55,.8,tx(vec3(tq.x*.9,tq.y*.04,tq.z*.9),1.).g)*(1.-ss(.5,.9,n.y));
-col=col*vec3(.86,.88,.84)*(.35+.65*ss(.01,.15,jx))*(1.-.75*cr)*(1.-.55*gr)*(1.+.25*ss(.08,.3,1.-max(an.x,max(an.y,an.z))))*(.25+.75*ss(.2,.55,i.v.z));
+col=col*vec3(.86,.88,.84)*(.35+.65*ss(.01,.15,jx))*(1.-.75*cr)*(1.-.55*gr)*(1.+.25*ss(.08,.3,1.-max(an.x,max(an.y,an.z))))*(.25+.75*ss(.2,.55,i.v.z));col=mix(col,col*vec3(.5,.7,.35),.6*(1.-ss(0.,1.6,p.y-5.8)));
 // rim light: the cold sky grazing the silhouette (more on faces that look up or toward the moon), so it reads against the night sky
 col=col+(u.amb.rgb*.6+u.mc.rgb*.03)*pow(1.-max(dot(n,-d/length(d)),0.),4.)*(.25+.75*ss(-.1,.7,n.y*.6+dot(n,u.moon.xyz)*.8));
 let fh=tx(ls*.6,1.).r;col=select(col,mix(vec3(.025,.05,.015),vec3(.09,.15,.04),fh)*(u.amb.rgb*(.6+.4*n.y)+u.mc.rgb*abs(dot(n,u.moon.xyz))*gsm(p)*.6)*.65,kd>2.5);
@@ -65,17 +65,15 @@ else{r=.07+.26*g*g*g;let vs=(2.+6.*g)*(.6+.6*s);let q=1.5+4.*h*s;let d=(1.-exp(-
 w=gv(e)+vec3((1.6+d)*cos(a),q*ag-4.9*ag*ag,(1.6+d)*sin(a));w.y=max(w.y,GX[e+1u]+r);
 b=select(0.,s*(1.-ss(1.5,2.2,ag))*ss(0.,.04,ag),v<.5);al=-1.;}}
 else{let x=(7u+3u*(j-384u))*7u;let z=gv(((7u+3u*(j-384u))*8u)+159u);let hg=max(GX[x+1u]-z.y-5.8,0.);
-w=vec3(GX[x],5.92,GX[x+2u]);r=length(z.xz)*(.9+.3*hg);b=.55*exp(-hg*1.3);cl=vec3(.004);fl=1.;}
+w=vec3(GX[x],5.92,GX[x+2u]);r=length(z.xz)*(1.2+.25*hg);b=.6*exp(-hg*1.1);cl=vec3(.004);fl=1.;}
 let rr=max(r,u.F.w*length(w-u.cam.xyz)*1.4);
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
 PX=vec2(f32(j&255u),f32(j>>8u));let lt=u.mc.rgb*msh(w)*.7+mix(u.amb.rgb,vec3(.17),.55)*2.6;
 let o=D(u.vp*vec4(w+select(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y,vec3(c.x,0.,c.y),fl>.5)*rr,1.),c,vec4(select(cl*lt,cl,fl>.5),b*al*min(1.,r*r/(rr*rr))));
 if b<.01{return D(vec4(2.,2.,2.,1.),c,o.k);}return o;}
 @fragment fn fd(i:D)->@location(0) V4{
-let q=1.-dot(i.c,i.c);let a=atan2(i.c.y,i.c.x);
-if i.k.w<0.{let e=.75+.25*sin(a*3.+i.k.x*90.);if q<1.-e*e{discard;}
-let rv=normalize(u.R.xyz);let uv=normalize(u.Q.xyz);let L=vec3(dot(u.moon.xyz,rv),dot(u.moon.xyz,uv),dot(u.moon.xyz,cross(rv,uv)));
-return V4(i.k.rgb*(.55+.75*clamp(dot(vec3(i.c,sqrt(max(q,0.))),L),0.,1.)),-i.k.w);}
+let q=1.-dot(i.c,i.c);
+if i.k.w<0.{if q<0.{discard;}return V4(i.k.rgb*(.8+.5*dot(i.c,vec2(dot(u.moon.xyz,normalize(u.R.xyz)),dot(u.moon.xyz,normalize(u.Q.xyz))))),-i.k.w);}
 return V4(i.k.rgb,i.k.w*pow(max(q,0.),1.5));}
 `;
 // <GIANT
