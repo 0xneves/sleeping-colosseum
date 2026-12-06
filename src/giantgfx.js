@@ -162,11 +162,11 @@ export function makeGiantGfx(device, mod, HDR) {
   const U = GPUBufferUsage, m = genMesh(), GU = new Float32Array(20), XC = new Float32Array(X.length); // GU: giant light matrix + [on, clock T, wake time] (binding 16); sub: the shadow pass's own scene uniform (only vp, the first 16 floats of GU, is read)
   const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 256, U.UNIFORM | U.COPY_DST), vb = mkBuf(device, m.vb.byteLength, U.STORAGE, m.vb), ib = mkBuf(device, m.ib.byteLength, U.INDEX, m.ib), xb = mkBuf(device, 1180, U.STORAGE | U.COPY_DST);
   device.queue.writeBuffer(xb, 636, SH);
-  const tx = device.createTexture({ size: [SZ, SZ], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView(), one = { srcFactor: 'one', dstFactor: 'one' };
+  const tx = device.createTexture({ size: [SZ, SZ], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView();
   const rp = (v, f, o) => device.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: v }, fragment: f ? { module: mod, entryPoint: f, targets: [{ format: HDR, blend: o.blend }] } : undefined, ...o.p }); // v / f = WGSL entries
   const pm = rp('vg', 'fg', { p: { primitive: { cullMode: 'back' }, multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } } });
   const ps = rp('vg', 0, { p: { depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 3 } } });
-  const pd = rp('vd', 'fq', { blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } }, p: { multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' } } }); // dust: the scene's additive sprite fragment
+  const pd = rp('vd', 'fd', { blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } }, p: { multisample: { count: 4 }, depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' } } }); // dust: lit matte chips + dust, alpha blended (fd)
   const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bg = (p, en) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: en }), bgs = bg(ps, [e(0, sub), e(18, vb), e(19, xb)]);
   const dp = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
   let bgm, bgd, on = 0, t0 = 0;
@@ -191,7 +191,7 @@ export function makeGiantGfx(device, mod, HDR) {
       device.queue.writeBuffer(gub, 0, GU);
     },
     draw(pass) { if (on && (!DEV || D.d)) { pass.setPipeline(pm); pass.setBindGroup(0, bgm); pass.setIndexBuffer(ib, 'uint32'); pass.drawIndexed(m.ib.length); } },
-    dust(pass) { if (on && (!DEV || D.u)) { pass.setPipeline(pd); pass.setBindGroup(0, bgd); pass.draw(6, 384); } }, // after the sky: 160 grit + 8 x 28 puffs
+    dust(pass) { if (on && (!DEV || D.u)) { pass.setPipeline(pd); pass.setBindGroup(0, bgd); pass.draw(6, 388); } }, // after the sky: 160 grit + 8 x 28 chips and puffs + 4 contact shadows
   };
 }
 // <GIANT

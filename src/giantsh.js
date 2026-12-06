@@ -46,22 +46,36 @@ col=col*vec3(.86,.88,.84)*(.35+.65*ss(.01,.15,jx))*(1.-.75*cr)*(1.-.55*gr)*(1.+.
 col=col+(u.amb.rgb*.6+u.mc.rgb*.03)*pow(1.-max(dot(n,-d/length(d)),0.),4.)*(.25+.75*ss(-.1,.7,n.y*.6+dot(n,u.moon.xyz)*.8));
 let fh=tx(ls*.6,1.).r;col=select(col,mix(vec3(.025,.05,.015),vec3(.09,.15,.04),fh)*(u.amb.rgb*(.6+.4*n.y)+u.mc.rgb*abs(dot(n,u.moon.xyz))*gsm(p)*.6)*.65,kd>2.5);
 return V4(col,c.a);}
-// dust, stateless in the giant clock T = GU.on.y (wake time GU.on.z; GX[119..] = footfall ring x, y, z, time, strength; GX[159..] = SH, 8 f32 per mass: half extents first): j < 160 grit falling off joints and undersides during the rise, then 8 footfalls x 28 puffs on a widening ground ring
+// dust: matte stone chips and coarse dust lit by the moon (alpha blended, never additive), stateless in the giant clock T = GU.on.y (wake time GU.on.z; GX[119..] = footfall ring x, y, z, time, strength; GX[159..] = SH, 8 f32 per mass: half extents first): j < 160 grit falling off joints and undersides during the rise (gravity, lands, fades), then 8 footfalls x 28 (9 dust puffs + 19 chips thrown outward), then 4 soft contact shadows under the plinths (dark where planted, faint and wide when lifted)
 fn gv(i:u32)->V3{return vec3(GX[i],GX[i+1u],GX[i+2u]);}
-@vertex fn vd(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->Q{
-let T=GU.on.y;var w=vec3(0.);var r=.2;var b=0.;let h=h1(j,4u);let g=h1(j,8u);
+struct D{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V4}
+@vertex fn vd(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->D{
+let T=GU.on.y;var w=vec3(0.);var r=.2;var b=0.;var al=1.;var fl=0.;let h=h1(j,4u);let g=h1(j,8u);var cl=vec3(.44,.42,.38)*(.75+.5*g);
 if j<160u{
-let m=u32(h1(j,1u)*17.);let x=m*7u;let ag=fract(T*.25+h)*4.;let ts=T-ag-GU.on.z;
+let m=u32(h1(j,1u)*17.);let x=m*7u;let ag=fract(T*.33+h)*3.;let ts=T-ag-GU.on.z;
 var l=vec3(h1(j,5u),h1(j,6u),h1(j,7u))*2.-1.;l=l/max(abs(l.x),max(abs(l.y),abs(l.z)))*gv(m*8u+159u);
-w=gv(x)+qr(vec4(GX[x+3u],GX[x+4u],GX[x+5u],GX[x+6u]),l)+vec3(.5*sin(ag*1.7+h*40.),-.9*ag-.25*ag*ag,.5*cos(ag*1.3+h*30.));
-r=.1+.25*g;b=ss(0.,1.5,ts)*(1.-ss(15.8,17.8,ts))*ss(0.,.3,ag)*(1.-ag*.25);}
-else{
-let f=(j-160u)/28u;let e=119u+f*5u;let ag=T-GX[e+3u];let s=GX[e+4u];let a=(f32((j-160u)%28u)+h)*.2244;
-let R=(1.5+6.*(1.-exp(-ag*1.4)))*(.6+.6*s)*(.8+.4*g);
-w=gv(e)+vec3(R*cos(a),.5+.6*ag*h,R*sin(a));r=(1.+ag*.8)*(.9+.6*g);
-b=select(0.,s*exp(-ag*.7)*ss(0.,.15,ag)*.35,ag>=0.&&ag<6.);}
+r=.08+.3*g*g;w=gv(x)+qr(vec4(GX[x+3u],GX[x+4u],GX[x+5u],GX[x+6u]),l)+vec3(.9*sin(h*40.),0.,.9*cos(h*30.))*ag-vec3(0.,4.9*ag*ag,0.);w.y=max(w.y,5.8+r);
+b=ss(0.,1.5,ts)*(1.-ss(15.8,17.8,ts))*ss(0.,.1,ag)*(1.-ss(2.,3.,ag));al=-1.;}
+else if j<384u{
+let f=(j-160u)/28u;let e=119u+f*5u;let ag=T-GX[e+3u];let s=GX[e+4u];let i=(j-160u)%28u;let a=(f32(i)+h)*.2244;let v=select(1.,0.,ag>=0.&&ag<6.);
+if i<9u{let R=(1.5+5.*(1.-exp(-ag*1.6)))*(.6+.6*s)*(.8+.4*g);
+w=gv(e)+vec3(R*cos(a),.4+.5*ag*h,R*sin(a));r=(1.+ag*.9)*(.9+.6*g);cl=vec3(.55,.52,.47);
+b=select(0.,s*exp(-ag*1.1)*ss(0.,.1,ag)*.32,v<.5);}
+else{r=.07+.26*g*g*g;let vs=(2.+6.*g)*(.6+.6*s);let q=1.5+4.*h*s;let d=(1.-exp(-ag*1.8))/1.8*vs;
+w=gv(e)+vec3((1.6+d)*cos(a),q*ag-4.9*ag*ag,(1.6+d)*sin(a));w.y=max(w.y,GX[e+1u]+r);
+b=select(0.,s*(1.-ss(1.5,2.2,ag))*ss(0.,.04,ag),v<.5);al=-1.;}}
+else{let x=(7u+3u*(j-384u))*7u;let z=gv(((7u+3u*(j-384u))*8u)+159u);let hg=max(GX[x+1u]-z.y-5.8,0.);
+w=vec3(GX[x],5.92,GX[x+2u]);r=length(z.xz)*(.9+.3*hg);b=.55*exp(-hg*1.3);cl=vec3(.004);fl=1.;}
 let rr=max(r,u.F.w*length(w-u.cam.xyz)*1.4);
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
-var o=Q(u.vp*vec4(w+(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y)*rr,1.),c,(u.mc.rgb*.2+u.amb.rgb*.6)*b*min(1.,r*r/(rr*rr)));if b<.01{o.p=vec4(2.,2.,2.,1.);}return o;}
+PX=vec2(f32(j&255u),f32(j>>8u));let lt=u.mc.rgb*msh(w)*.7+mix(u.amb.rgb,vec3(.17),.55)*2.6;
+let o=D(u.vp*vec4(w+select(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y,vec3(c.x,0.,c.y),fl>.5)*rr,1.),c,vec4(select(cl*lt,cl,fl>.5),b*al*min(1.,r*r/(rr*rr))));
+if b<.01{return D(vec4(2.,2.,2.,1.),c,o.k);}return o;}
+@fragment fn fd(i:D)->@location(0) V4{
+let q=1.-dot(i.c,i.c);let a=atan2(i.c.y,i.c.x);
+if i.k.w<0.{let e=.75+.25*sin(a*3.+i.k.x*90.);if q<1.-e*e{discard;}
+let rv=normalize(u.R.xyz);let uv=normalize(u.Q.xyz);let L=vec3(dot(u.moon.xyz,rv),dot(u.moon.xyz,uv),dot(u.moon.xyz,cross(rv,uv)));
+return V4(i.k.rgb*(.55+.75*clamp(dot(vec3(i.c,sqrt(max(q,0.))),L),0.,1.)),-i.k.w);}
+return V4(i.k.rgb,i.k.w*pow(max(q,0.),1.5));}
 `;
 // <GIANT

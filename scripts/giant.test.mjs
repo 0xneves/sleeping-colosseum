@@ -410,7 +410,7 @@ export default async (t) => {
     assert.ok(!m.includes('//') && !m.includes('/*'), 'a comment survived the minifier');
     for (const [a, b] of ['{}', '()', '[]']) assert.equal(m.split(a).length, m.split(b).length, 'unbalanced ' + a + b);
     const all = rd('../src/shaders.js') + body;
-    for (const e of ['vg', 'fg', 'vd', 'fq']) assert.ok(new RegExp(`fn ${e}\\(`).test(all), 'entry ' + e);
+    for (const e of ['vg', 'fg', 'vd', 'fd']) assert.ok(new RegExp(`fn ${e}\\(`).test(all), 'entry ' + e);
     const vd = body.slice(body.indexOf('@vertex fn vd')); assert.ok(vd.includes('GU.on.y') && !vd.includes('u.amb.w'), 'the dust is a function of the giant clock (GU.on.y), never of the wall clock');
     assert.ok(/ag>=0\.&&ag<6\./.test(vd), 'a footfall puff is zero before its footfall and after 6 s');
   });
@@ -419,7 +419,7 @@ export default async (t) => {
     assert.equal(nx, 119); assert.equal(ne, 40); assert.equal(SH.length, 136);
     assert.ok(sh.includes(`let e=${nx}u+f*5u`) && sh.includes(`m*8u+${nx + ne}u`) && sh.includes('[119..]') && sh.includes('[159..]'), 'WGSL offsets');
     assert.ok(js.includes(`writeBuffer(xb, ${nx * 4}, EV)`) && js.includes(`writeBuffer(xb, ${(nx + ne) * 4}, SH)`) && js.includes(`mkBuf(device, ${(nx + ne + SH.length) * 4}, U.STORAGE`), 'JS offsets');
-    assert.ok(js.includes('pass.draw(6, 384)') && sh.includes('j<160u') && sh.includes('(j-160u)/28u') && 160 + 8 * 28 == 384, 'instances: 160 grit + 8 footfalls x 28 puffs');
+    assert.ok(js.includes('pass.draw(6, 388)') && sh.includes('j<160u') && sh.includes('(j-160u)/28u') && 160 + 8 * 28 + 4 == 388, 'instances: 160 grit + 8 footfalls x 28 chips and puffs + 4 contact shadows');
     assert.ok(js.includes('GU[17] = ST[0]') && js.includes('GU[18] = t0') && js.includes('15.8') && js.includes('ST[3]') && sh.includes('GU.on.z'), 'clock + wake time reach the shader');
     g.reset(); assert.ok(EV.every((v) => v == 0), 'no footfall events: every strength 0, so no puff'); g.seek(24, 86.5, FA, -6.3);
     let n = 0; for (let k = 0; k < 8; k++) if (EV[k * 5 + 4] > 0) { n++; assert.ok(EV[k * 5 + 3] <= ST[0] && EV[k * 5 + 4] <= 1 && EV[k * 5 + 1] >= 5.8 - 1e-3, 'event inside the past, strength <= 1, on the ground'); } assert.ok(n > 0, 'the stride has footfalls'); g.reset();
