@@ -49,7 +49,7 @@ const SPH = [0.3, 0.9, 1.5];
 const clear = (p) => { let m = 1e9; for (let i = 0; i < NM; i++) { const b = obb(i); for (const h of SPH) m = Math.min(m, pdist(b, [p[0], p[1] + h, p[2]]) - 0.3); } return m; };
 const finite = () => { for (const a of [X, IKA, ST, LIMB]) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
 
-const REF = { mesh: '228382/121596/31faf3fc', seek: ['28f13b6d', 'aa774694', '4a68a5d2', '8c97d4cd', '044bc4a3', '91e1bb2b', '4fbc54db', '5cfb2427', 'd7b0fd49'], walk: ['3e0d1665', '35bc0d5f'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
+const REF = { mesh: '228382/121596/e1e64271', seek: ['811726e5', '34f7b469', '8f7e4f59', '0aa03cf7', '265210e4', '4ffec81b', '8d6a4e9f', 'ced839a5', '0c34cbae'], walk: ['d86eeb26', '21913e45'] }; // re-recorded for the one-mass redesign (hunched weighted gait, hold bow, ruin dormant): the old pins pinned the portico's behaviour and mesh, deliberately replaced
 export default async (t) => {
   await t('giant: layout, 17 masses with parent chains, asymmetry data and the unit rotation/quaternion layout', () => {
     g.reset();
@@ -70,7 +70,7 @@ export default async (t) => {
       assert.equal(ST[I.MODE], 0, 'dormant for ' + w); assert.equal(ST[I.P], 0);
     }
     g.reset(); let top = 0; for (let i = 0; i < NM; i++) top = Math.max(top, ...corners(obb(i)).map((c) => c[1] - FA)); assert.ok(top <= 7.2, 'dormant top ' + top.toFixed(2));
-    const lo = Math.min(...[...Array(NM).keys()].map((i) => lowest(i))); assert.ok(lo > FA - 1.1, 'dormant sunk at most 1 m into the floor ' + (lo - FA));
+    const lo = Math.min(...[...Array(NM).keys()].map((i) => lowest(i))); assert.ok(lo > FA - 4 && lo < FA - 2, 'dormant half-buried: the deepest corner 2..4 m into the floor ' + (lo - FA));
     g.reset(); g.step(DT, 83.9, FA, -6.3); assert.equal(ST[I.MODE], 0); g.step(DT, 87, FA, -6.3); assert.equal(ST[I.MODE], 1, 'wakes on the frame the walker is on the floor');
     let t1 = -1; for (let k = 2; k < 60 * 20; k++) { g.step(DT, 87, FA, -6.3); if (t1 < 0 && ST[I.MODE] >= 2) t1 = k * DT; } const t0 = 2 * DT;
     assert.ok(t1 - t0 >= 12 && t1 - t0 <= 16, 'rise ' + (t1 - t0).toFixed(2) + ' s');
@@ -156,7 +156,7 @@ export default async (t) => {
           if (st[i] >= 0) { O.swings.push([i, st[i], tm]); st[i] = -1; }
           if (!ref[i]) ref[i] = c; O.drift = Math.max(O.drift, Math.hypot(c[0] - ref[i][0], c[1] - ref[i][1], c[2] - ref[i][2]));
         }
-        O.below = Math.min(O.below, lowest(m) - gf(c[0], c[2]));
+        if (ST[1] >= 2) O.below = Math.min(O.below, lowest(m) - gf(c[0], c[2])); // (the buried dormant and rising contacts are below the floor on purpose)
         O.ik[0] = Math.min(O.ik[0], IKA[i * 3 + 1]); O.ik[1] = Math.max(O.ik[1], IKA[i * 3 + 1]); O.clamped = (O.clamped || 0) + IKA[i * 3 + 2];
         O.ik[4] = Math.max(O.ik[4], IKA[i * 3] / (i < 2 ? 16 : 8.8)); O.ik[2] = Math.min(O.ik[2], IKA[i * 3] / (i < 2 ? 16 : 8.8));
         O.contacts = Math.max(O.contacts, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E));
@@ -194,9 +194,9 @@ export default async (t) => {
     for (const [, a, b] of O.swings) if (a > O.rise) assert.ok(b - a >= 1.9 && b - a <= 2.1, 'swing ' + (b - a).toFixed(2)); // the rise's own limb swings (2-4 s each) are tested separately
     const per = []; for (let i = 0; i < 4; i++) { const s = O.swings.filter((x) => x[0] == i); for (let k = 1; k < s.length; k++) if (s[k][1] - s[k - 1][1] < 12) per.push(s[k][1] - s[k - 1][1]); } // consecutive steps of a walk (a limb idle for longer was resting in a hold)
     per.sort((a, b) => a - b); assert.ok(per[0] >= 7.6, 'min period ' + per[0]); const med = per[per.length >> 1]; assert.ok(med >= 7.6 && med <= 9, 'median period ' + med);
-    assert.ok(O.pel[0] >= 5.8 && O.pel[1] <= 9.9, 'pelvis height ' + O.pel); assert.ok(O.head[0] >= 18.5 && O.head[1] <= 28, 'head top (hunched walking .. standing) ' + O.head);
+    assert.ok(O.pel[0] >= 5.2 && O.pel[1] <= 9.9, 'pelvis height ' + O.pel); assert.ok(O.head[0] >= 18.5 && O.head[1] <= 28, 'head top (hunched walking .. standing) ' + O.head);
     // the sag: a footfall dents the body by a visible but modest amount and it recovers
-    assert.ok(O.pel[1] - O.pel[0] >= 0.15 && O.pel[1] - O.pel[0] <= 4, 'sag + hunch + drop range ' + (O.pel[1] - O.pel[0]));
+    assert.ok(O.pel[1] - O.pel[0] >= 0.15 && O.pel[1] - O.pel[0] <= 4.8, 'sag + hunch + drop range ' + (O.pel[1] - O.pel[0]));
   });
 
   await t('giant e: footfall events: world position, time and strength in a small ring; strength 0..1; one per plant', () => {
@@ -355,7 +355,7 @@ export default async (t) => {
     g.reset(); const h = ST[I.H], fx = Math.cos(h), fz = Math.sin(h), ctr = (i) => [(X[i * 7] - ST[I.OX]) * fx + (X[i * 7 + 2] - ST[I.OZ]) * fz, (X[i * 7] - ST[I.OX]) * fz - (X[i * 7 + 2] - ST[I.OZ]) * fx, X[i * 7 + 1] - FA]; // forward, left, height
     let diff = 0; for (const [a, b] of [[5, 8], [6, 9], [7, 10], [11, 14], [12, 15], [13, 16], [2, 3]]) { const p = ctr(a), q = ctr(b); if (Math.abs(p[0] - q[0]) >= 0.8 || Math.abs(Math.abs(p[1]) - Math.abs(q[1])) >= 0.8 || Math.abs(p[2] - q[2]) >= 0.8) diff++; }
     assert.ok(diff >= 5, 'asymmetric pairs ' + diff); let east = 0; for (let i = 0; i < NM; i++) for (const c of corners(obb(i))) east = Math.max(east, c[0]); assert.ok(east >= 130, 'east extent ' + east);
-    for (let i = 0; i < 4; i++) assert.ok(Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E) <= 22 && Math.abs(X[(7 + 3 * i) * 7 + 1] - 1 - FA) < 1e-4, 'planted on the floor ' + i);
+    for (let i = 0; i < 4; i++) assert.ok(Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E) <= 22 && Math.abs(X[(7 + 3 * i) * 7 + 1] - 1 - FA) < 2, 'planted on (or sunk into) the floor ' + i);
   });
   await t('giant walk: it hunches while walking (head top >= 4 m below the standing height) and rises to its full height to stand and to hold', () => {
     const O = getBase(); console.log(`     giant hunch: head top over the run ${O.head.map((v) => v.toFixed(2))} m`); assert.ok(O.head[1] - O.head[0] >= 4, 'range ' + (O.head[1] - O.head[0]));
@@ -456,8 +456,45 @@ export default async (t) => {
   const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 26, 27, 28, 29, 30, 34, 35, 36, 37, 38, 39, 43]; // every ST slot the exported I names (and the page reads: T, MODE, OX, OZ, HTOP)
   const hx8 = (h) => h.toString(16).padStart(8, '0'), slots = () => Float64Array.from(SLOTS, (k) => ST[k]);
   const pose = (h) => { h = fnv(h, X); h = fnv(h, EV); return fnv(h, slots()); };
+  // ---- motion polish: weight, contact, seating, burial, dust
+  await t('giant stride: a planted limb never slips (no horizontal motion in contact), a lifted limb never waits in the air (its plinth is on the ground whenever the swing is paused or has come down)', () => {
+    const pr = new Float64Array(8), ps = new Float64Array(4), pp = new Float64Array(4); let slip = 0, hov = 0, wait = 0, n = 0, down = 0;
+    run(SCEN, 140, (tm, k) => {
+      for (let i = 0; i < 4; i++) {
+        const o = i * 12, sw = LIMB[o + 7], p = LIMB[o + 6], h = X[(7 + 3 * i) * 7 + 1] - 1 - FA;
+        if (k && !sw && !ps[i]) slip = Math.max(slip, Math.hypot(LIMB[o] - pr[i * 2], LIMB[o + 1] - pr[i * 2 + 1]));
+        if (k && sw && ps[i] && p == pp[i] && p > 0.3 && ST[I.FRZ] == 0) { hov++; wait = Math.max(wait, h); } // a swing held at one progress (the hover above a landing spot near the walker)
+        if (sw && p >= 0.985) { n++; down = Math.max(down, h); }
+        pr[i * 2] = LIMB[o]; pr[i * 2 + 1] = LIMB[o + 1]; ps[i] = sw; pp[i] = p;
+      }
+    });
+    console.log(`     giant stride: planted slip ${slip.toExponential(1)} m, ${hov} frames of a held swing (highest ${wait.toFixed(3)} m above the floor), ${n} frames at touchdown (highest ${down.toFixed(3)} m)`);
+    assert.ok(slip < 1e-9, 'slip ' + slip); assert.ok(wait <= 0.15 && down <= 0.2, 'a lifted limb waits in the air ' + wait + ' ' + down);
+  });
+  await t('giant stride weight: every footfall is a beat (the body dips by >= 0.1 m under it and rises again, >= 0.5 m peak to peak over the next 1.5 s), the lifted limb comes down faster than it goes up', () => {
+    const ev = []; let en = 0, up = 0, dn = 0, pk = 0; const pel = [];
+    run(SCEN, 140, (tm) => { pel.push(ST[I.PY]); if (ST[I.EVN] != en) { en = ST[I.EVN]; ev.push(pel.length - 1); } const a = ST[I.SWL]; if (a >= 0) { const h = X[(7 + 3 * a) * 7 + 1] - 1 - FA, p = LIMB[a * 12 + 6]; if (p < 0.5) up = Math.max(up, h); } });
+    let dip = 1e9, bob = 1e9; for (const k of ev) { if (k < 1300) continue; let lo = 1e9, hi = -1e9; for (let j = k; j < Math.min(pel.length, k + 90); j++) { lo = Math.min(lo, pel[j]); hi = Math.max(hi, pel[j]); } dip = Math.min(dip, pel[k] - lo); bob = Math.min(bob, hi - lo); }
+    console.log(`     giant stride weight: ${ev.length} footfalls, smallest dip after a plant ${dip.toFixed(2)} m, smallest bob over the next 1.5 s ${bob.toFixed(2)} m`);
+    assert.ok(ev.length >= 12 && dip >= 0.1 && bob >= 0.5, 'weight ' + dip + ' ' + bob);
+  });
+  await t('giant seating: the shoulder slabs stay seated on the torso through the whole rise, the walk and the hold (gap between a slab box and the two stele boxes <= 0.35 m in every sampled frame)', () => {
+    let worst = 0, at = 0; run(SCEN, 120, (tm, k) => { if (k % 10) return; for (const s of [2, 3]) { let m = 1e9; for (const p of lattice(obb(s), [2, 2, 2])) m = Math.min(m, pdist(obb(0), p), pdist(obb(1), p)); if (m > worst) { worst = m; at = tm; } } });
+    console.log(`     giant seating: widest slab-to-torso gap ${worst.toFixed(2)} m (at ${at.toFixed(1)} s)`); assert.ok(worst <= 0.35, 'slab gap ' + worst + ' at ' + at);
+  });
+  await t('giant dormant: half-buried at different depths (spread >= 1.5 m between the deepest and the shallowest mass), the debris-shedding rise pulls everything out (every mass above -1.7 m once it has risen)', () => {
+    g.reset(); const lo = [...Array(NM).keys()].map((i) => lowest(i) - FA), mn = Math.min(...lo), mx = Math.max(...lo);
+    assert.ok(mn < -2 && mn > -4 && mx - mn >= 1.5, 'burial ' + mn + ' ' + mx); g.seek(18, 86.5, FA, -6.3); const up = Math.min(...[...Array(NM).keys()].map((i) => lowest(i) - FA)); g.reset();
+    console.log(`     giant dormant: deepest corner ${mn.toFixed(2)} m, shallowest ${mx.toFixed(2)} m; after the rise the lowest corner is ${up.toFixed(2)} m`); assert.ok(up > -1.7, 'after the rise ' + up);
+  });
+  await t('giantgfx dust: one fixed pool (160 grit + 8 x 28 + 4 shadows) drawn in ONE call, alpha blended (never additive), the per-frame JS allocates nothing', () => {
+    const js = rd('../src/giantgfx.js'), pd = js.slice(js.indexOf("const pd = rp('vd'"), js.indexOf('\n', js.indexOf("const pd = rp('vd'")));
+    assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('pass.draw(6, 388)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
+    const pre = js.slice(js.indexOf('    pre(enc, camX) {'), js.indexOf('    draw(pass)')) + js.slice(js.indexOf('    dust(pass)'));
+    assert.ok(!/\bnew\b|=>|\.map\(|\.slice\(|\.filter\(|\[\.\.\./.test(pre), 'allocation in the frame code');
+  });
   await t('reference: genMesh output (vertices + indices) is bit-identical to the recorded hash', () => {
-    const m = gx.genMesh(); const h = fnv(fnv(2166136261, m.vb), m.ib);
+    g.reset(); const m = gx.genMesh(); const h = fnv(fnv(2166136261, m.vb), m.ib);
     assert.equal(m.vb.length + '/' + m.ib.length + '/' + hx8(h), REF.mesh); g.reset();
   });
   await t('reference: X, EV and the page-read ST slots after seek(T, 86.5, 5.8, -6.3) are bit-identical to the recorded hashes', () => {

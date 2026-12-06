@@ -68,7 +68,7 @@ export const stand = (x, z) => { g.reset(); const p = new Float64Array([x, surf(
 // One run. w(t, P) moves the walker (null = stays; returns [x, y, z] to place it, or sets P itself via the player when o.drive). Returns the worst-case figures of every invariant.
 export const sim = (w, secs, o = {}) => {
   const F = floor(); g.reset(); P.fill(0); const p0 = o.start || w(0); P[0] = p0[0]; P[1] = p0[1]; P[2] = p0[2]; P[11] = P[1] + 1.7; P[6] = 1;
-  const GP = [P[0], P[1], P[2]], GW = new Float64Array(3), air = [0, 0, 0, 0], r = { air: 0, airRise: 0, foot: 0, org: 0, below: 0, above: 0, whoA: -1, noFoot: 0, bad: 0, frz: 0, left: 0, world: 0, minNear: 1e9, maxY: 0, jump: 0, mouth: 1e9, ov: 0, still: 0, minD: 1e9, out: 0, steps: 0 };
+  const GP = [P[0], P[1], P[2]], GW = new Float64Array(3), air = [0, 0, 0, 0], r = { air: 0, airRise: 0, foot: 0, org: 0, below: 0, belowR: 0, above: 0, whoA: -1, noFoot: 0, bad: 0, frz: 0, left: 0, world: 0, minNear: 1e9, maxY: 0, jump: 0, mouth: 1e9, ov: 0, still: 0, minD: 1e9, out: 0, steps: 0 };
   let lv = 0, fzt = 0, pl = [0, 0, 0, 0], gok = 1, evn = 0, tEv = 0, tHold = 0, pmode = 0;
   for (let k = 0, n = Math.round(secs / DT); k < n; k++) {
     const t = k * DT; let q = w(t, k);
@@ -100,7 +100,7 @@ export const sim = (w, secs, o = {}) => {
       r.org = Math.max(r.org, er(ST[I.OX], ST[I.OZ]));
       for (let i = 0; i < 4; i++) { const b = 7 + 3 * i, R = quat(b); for (const [a, c] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) { const x = X[b * 7] + R[0][0] * a * SH[b * 8] + R[2][0] * c * SH[b * 8 + 2], z = X[b * 7 + 2] + R[0][2] * a * SH[b * 8] + R[2][2] * c * SH[b * 8 + 2]; if (!(F.at(x + 0.25, z + 0.25) || F.at(x - 0.25, z + 0.25) || F.at(x + 0.25, z - 0.25) || F.at(x - 0.25, z - 0.25))) { r.foot++; r.footAt ??= [x.toFixed(1), z.toFixed(1), er(x, z).toFixed(2), mode, (k * DT).toFixed(0)]; } r.out = Math.max(r.out, er(x, z)); } }
     }
-    if (k % 30 == 0 && mode >= 1) boxPts((i, x, y, z) => { if (!inGrid(x, y, z)) return; const d = sdf(x, y, z); if (d < r.minD) r.minD = d; if (d < -0.05) { if (y > FA + 0.15) { if (-d > r.above) { r.above = -d; r.whoA = i; } } else r.below = Math.max(r.below, -d); } });
+    if (k % 30 == 0) boxPts((i, x, y, z) => { if (!inGrid(x, y, z)) return; const d = sdf(x, y, z); if (mode >= 1 && d < r.minD) r.minD = d; if (d < -0.05) { if (y > FA + 0.15) { if (mode >= 1 && -d > r.above) { r.above = -d; r.whoA = i; } } else if (mode > 1) r.below = Math.max(r.below, -d); else r.belowR = Math.max(r.belowR, -d); } }); // below: the dip into the floor once it walks or holds; belowR: while dormant or rising (the half-buried ruin is pulled out of the floor)
     if (k % 10 == 0 && mode >= 2) { r.minNear = Math.min(r.minNear, g.near(P[0], P[2])); r.maxY = Math.max(r.maxY, P[1]); }
     if (k % 4 == 0 && (clear(P[0], P[1], P[2]) < -0.01 || sdf(P[0], P[1] + 0.3, P[2]) < 0.3 - 0.08 || sdf(P[0], P[1] + 1.5, P[2]) < 0.3 - 0.08)) r.ov++;
   }
@@ -131,12 +131,12 @@ export const reach = () => {
 };
 
 // ---------------------------------------------------------------- the suite
-const SECS = 180, LIM = { airStep: 3.6, airRise: 5.5, noFoot: 10, above: 0.15, below: 1.7, err: 0.1, hold: 20, bad: 400 }; // airborne <= one swing (2 s) + the 1.5 s hover; below = the bone boxes' own dip into the floor beside a plinth (1.61 on the flat field too)
+const SECS = 180, LIM = { airStep: 3.6, airRise: 5.5, noFoot: 10, above: 0.15, below: 1.7, belowR: 3.0, err: 0.1, hold: 20, bad: 400 }; // airborne <= one swing (2 s) + the 1.5 s hover; below = the bone boxes' own dip into the floor beside a plinth (1.61 on the flat field too)
 const bad = (r, o) => {
   const f = [];
   if (r.foot) f.push('plinth off the floor x' + r.foot + ' at ' + r.footAt); if (r.out > 25) f.push('contact ring ' + r.out.toFixed(2)); if (r.org > 24.2) f.push('body origin ring ' + r.org.toFixed(2));
   if (r.air > LIM.airStep) f.push('airborne ' + r.air.toFixed(1) + ' s'); if (r.airRise > LIM.airRise) f.push('airborne in the rise ' + r.airRise.toFixed(1) + ' s'); if (r.noFoot > LIM.noFoot) f.push('walking without a step for ' + r.noFoot.toFixed(1) + ' s');
-  if (r.above > LIM.above) f.push('mass ' + r.whoA + ' in the field by ' + r.above.toFixed(2) + ' m'); if (r.below > LIM.below) f.push('below the floor by ' + r.below.toFixed(2));
+  if (r.above > LIM.above) f.push('mass ' + r.whoA + ' in the field by ' + r.above.toFixed(2) + ' m'); if (r.below > LIM.below) f.push('below the floor by ' + r.below.toFixed(2)); if (r.belowR > LIM.belowR) f.push('buried (dormant / rise) by ' + r.belowR.toFixed(2));
   if (r.mouth < 2.9) f.push('plinth within ' + r.mouth.toFixed(1) + ' m of the respawn point'); if (r.ov) f.push('walker overlapped x' + r.ov); if (!r.esc) f.push('no escape path'); if (r.jump) f.push('walker thrown ' + r.jump + ' times'); if (r.world) f.push('walker out of the world x' + r.world); if (r.bad > LIM.bad) f.push('unresolved frames ' + r.bad);
   if (r.mode != 4) f.push('ends in mode ' + r.mode); else if (r.holdFor < LIM.hold) f.push('holds only ' + r.holdFor.toFixed(1) + ' s'); if (r.err > LIM.err) f.push('faces ' + (r.err * 57.3).toFixed(1) + ' deg off');
   return f;
@@ -179,7 +179,7 @@ export default async (t) => {
       res.push(r); const f = bad(r); if (f.length) fails.push(`(${c[0]}, ${c[2]}) ${f.join(', ')}`);
       cats[p[0] < 86 ? 'ramp' : p[0] > 143 && p[1] > 8 ? 'rubble' : r0 > 22.5 && r0 < 27 ? 'rim' : fl ? (g.near(p[0], p[2]) < 4 ? 'ruin' : 'floor') : 'tier']++;
     }
-    console.log(`     giantwalk grid: ${P0.length} walker positions x ${SECS} s (${JSON.stringify(cats)}), ${((Date.now() - t0) / 1000).toFixed(1)} s wall; worst: airborne ${worst(res, 'air').toFixed(2)} s (rise ${worst(res, 'airRise').toFixed(2)}), no-step ${worst(res, 'noFoot').toFixed(1)} s, contact ring ${worst(res, 'out').toFixed(2)} / 25, body ring ${worst(res, 'org').toFixed(1)}, mass in field ${worst(res, 'above').toFixed(3)} m (+ floor dip ${worst(res, 'below').toFixed(2)}), facing error ${(worst(res, 'err') * 57.3).toFixed(1)} deg, walker steps out ${worst(res, 'left')}, unresolved frames ${worst(res, 'bad')}`);
+    console.log(`     giantwalk grid: ${P0.length} walker positions x ${SECS} s (${JSON.stringify(cats)}), ${((Date.now() - t0) / 1000).toFixed(1)} s wall; worst: airborne ${worst(res, 'air').toFixed(2)} s (rise ${worst(res, 'airRise').toFixed(2)}), no-step ${worst(res, 'noFoot').toFixed(1)} s, contact ring ${worst(res, 'out').toFixed(2)} / 25, body ring ${worst(res, 'org').toFixed(1)}, mass in field ${worst(res, 'above').toFixed(3)} m (+ floor dip ${worst(res, 'below').toFixed(2)}, dormant / rise ${worst(res, 'belowR').toFixed(2)}), facing error ${(worst(res, 'err') * 57.3).toFixed(1)} deg, walker steps out ${worst(res, 'left')}, unresolved frames ${worst(res, 'bad')}`);
     assert.ok(P0.length >= 150);
     assert.equal(fails.length, 0, fails.slice(0, 12).join('\n'));
   });
