@@ -489,7 +489,7 @@ export default async (t) => {
   });
   await t('giantgfx dust: one fixed pool (160 grit + 8 x 28 + 4 shadows) drawn in ONE call, alpha blended (never additive), the per-frame JS allocates nothing', () => {
     const js = rd('../src/giantgfx.js'), pd = js.slice(js.indexOf("const pd = rp('vd'"), js.indexOf('\n', js.indexOf("const pd = rp('vd'")));
-    assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('pass.draw(6, 388)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
+    assert.equal((js.match(/\.draw\(6,/g) || []).length, 1); assert.ok(js.includes('0x30301 >> c[0] & 1'), 'the dust bind group carries the shadow bindings its vertex shader samples (0, 8, 9, 16, 17 + GX 19)'); assert.ok(js.includes('pass.draw(6, 388)') && pd.includes("color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }"), 'blend ' + pd);
     const pre = js.slice(js.indexOf('    pre(enc, camX) {'), js.indexOf('    draw(pass)')) + js.slice(js.indexOf('    dust(pass)'));
     assert.ok(!/\bnew\b|=>|\.map\(|\.slice\(|\.filter\(|\[\.\.\./.test(pre), 'allocation in the frame code');
   });

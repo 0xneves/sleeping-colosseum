@@ -173,7 +173,7 @@ export function makeGiantGfx(device, mod, HDR) {
   const D = DEV && (window.__gx = { x: 0, f: 0, s: 1, d: 1, u: 1 }); // DEV bench toggles: x = giant off, f = force the shadow pass every frame, s / d / u = shadow pass / main draw / dust on
   return {
     res: [[16, gub], [17, tv]], // appended to every scene pipeline's shared bindings (msh reads the giant shadow)
-    bind(ce) { bgm = bg(pm, [...ce.filter((c) => 0x39F0D >> c[0] & 1).map((c) => e(c[0], c[1])), e(18, vb), e(19, xb)]); bgd = bg(pd, [e(0, ce[0][1]), e(16, gub), e(19, xb)]); },
+    bind(ce) { bgm = bg(pm, [...ce.filter((c) => 0x39F0D >> c[0] & 1).map((c) => e(c[0], c[1])), e(18, vb), e(19, xb)]); bgd = bg(pd, [...ce.filter((c) => 0x30301 >> c[0] & 1).map((c) => e(c[0], c[1])), e(19, xb)]); },
     // before the scene pass: re-render the giant shadow when a mass moved (or the giant just came on); upload clock + footfalls for the dust. Nothing at all while the camera is far west of the arena.
     pre(enc, camX) {
       const o = +(camX > 60 && !(DEV && D.x)), mv = o != on; let mx = mv || DEV && D.f;
