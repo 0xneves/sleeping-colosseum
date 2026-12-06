@@ -93,7 +93,7 @@ export default async (t) => {
       if (w < 1) { const a = g / 1.2566 + hr(s, 3, 3), k = Math.floor(a), h = hr(s, k, 1); d = h < 0.25 ? 9 : Math.abs(e - 0.4 - 0.2 * hr(s, 0, 0) - 0.45 * Math.pow(a - k, 0.7 + 0.8 * hr(s, 2, 2)) + 0.07 * h); }
       else if (w < 2) { const k = Math.floor(e / 0.38 + 0.5); d = k < 1 || k > 3 || Math.abs(fr(g / 6.283 - hr(s, k, 6) + 0.5) - 0.5) < 0.34 ? 9 : Math.abs(e - k * 0.38); }
       else if (w < 3) { const o = hr(s, 1, 4) - 0.5, a = qx - o - 0.3 * Math.sign(o), u = Math.abs(a), L = a < 0 ? 0.5 : 0, v = (qy - u * (0.5 + L)) / 0.46 + L, k = Math.floor(v + 0.5); d = Math.min(u < 0.2 + 0.9 * hr(s, k, 5 + L) ? Math.abs(v - k) * 0.35 : 9, qy < hr(s, 3, 5) ? u : 9); }
-      else { const t = hr(s, 1, 5) - 0.5, v = qy - qx * (t + 0.2 * Math.sign(t)), k = Math.floor(v / 0.7); d = hr(s, k, 5) > 0.15 && Math.abs(qx - hr(s, k, 6) + 0.5) < 0.7 && Math.abs(qx - hr(s, k, 8) + 0.5) > 0.35 ? Math.abs(v - k * 0.7 - 0.35) : 9; }
+      else { const t = hr(s, 1, 5) - 0.5, v = qy - qx * (t + 0.2 * Math.sign(t)), k = Math.floor(v / 0.7); d = Math.abs(qx - hr(s, k, 6) + 0.5) < 0.7 && Math.abs(qx - hr(s, k, 8) + 0.5) > 0.35 ? Math.abs(v - k * 0.7 - 0.35) : 9; }
       if (e < 0.3) d = 9;
     }
     return d;

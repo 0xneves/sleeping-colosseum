@@ -25,14 +25,14 @@ export const views = (m, dens) => {
   for (const id of [b, c, ...m.path.slice(3), ...m.rooms.map((r) => r.id)]) { // first room (path order, then any) with a standing spot that sees its patch
     if (id == null || id == m.end || !I(id).lit) continue;
     const [x0, z0, x1, z1] = I(id).cell, [lx, ly, lz] = I(id).lit;
-    for (const r of [3, 2.5, 3.5, 2, 4, 1.6]) for (let i = 0; i < 24 && !best; i++) {
+    for (const r of [3.5, 3, 2.5, 4, 2, 1.6]) for (let i = 0; i < 24 && !best; i++) {
       const p = [lx + r * Math.cos(i * Math.PI / 12), I(id).fy + E, lz + r * Math.sin(i * Math.PI / 12)];
       if (p[0] > x0 + 0.5 && p[0] < x1 - 0.5 && p[2] > z0 + 0.5 && p[2] < z1 - 0.5 && clear(p, [lx, ly, lz])) best = p;
     }
     if (best || !lr) (lr = id, L = I(id), tg = [lx, ly, lz]);
     if (best) break;
   }
-  V.lit = look('lit', lr, best || [tg[0] - 2.5, L.fy + E, tg[2]], tg, 0.85);
+  V.lit = look('lit', lr, best || [tg[0] - 2.5, L.fy + E, tg[2]], [tg[0], tg[1] + 0.6, tg[2]], 0.85); // aims 0.6 m above the patch: the floor patch and the first of the shaft share the frame
   const EN = I(m.end), ring = EN.sigil.ring, rc = [0, 1, 2].map((q) => ring.reduce((s, r) => s + r[q], 0) / ring.length);
   let ep;
   for (const k of [3, 4, 5, 2]) { const D = EN.doors[0], [ox, oz] = OUT[D.side], p = [D.p[0] - ox * k, D.p[1] + E, D.p[2] - oz * k]; if (!ep && clear(p, rc)) ep = p; }

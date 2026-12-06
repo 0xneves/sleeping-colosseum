@@ -226,7 +226,7 @@ let s=f.w;let w=s%4.;let e=length(q);let g=atan2(q.y,q.x);
 if w<1.{let a=g/1.2566+hr(s,3.,3.);let k=floor(a);let h=hr(s,k,1.);d=select(abs(e-.4-.2*hr(s,0.,0.)-.45*pow(a-k,.7+.8*hr(s,2.,2.))+.07*h),9.,h<.25);}
 else if w<2.{let k=floor(e/.38+.5);d=select(abs(e-k*.38),9.,k<1.||k>3.||abs(fract(g/6.283-hr(s,k,6.)+.5)-.5)<.34);}
 else if w<3.{let o=hr(s,1.,4.)-.5;let a=q.x-o-.3*sign(o);let u=abs(a);let L=select(0.,.5,a<0.);let v=(q.y-u*(.5+L))/.46+L;let k=floor(v+.5);d=min(select(9.,abs(v-k)*.35,u<.2+.9*hr(s,k,5.+L)),select(9.,u,q.y<hr(s,3.,5.)));}
-else{let t=hr(s,1.,5.)-.5;let v=q.y-q.x*(t+.2*sign(t));let k=floor(v/.7);d=select(9.,abs(v-k*.7-.35),hr(s,k,5.)>.15&&abs(q.x-hr(s,k,6.)+.5)<.7&&abs(q.x-hr(s,k,8.)+.5)>.35);}d=select(d,9.,e<.3);}
+else{let t=hr(s,1.,5.)-.5;let v=q.y-q.x*(t+.2*sign(t));let k=floor(v/.7);d=select(9.,abs(v-k*.7-.35),abs(q.x-hr(s,k,6.)+.5)<.7&&abs(q.x-hr(s,k,8.)+.5)>.35);}d=select(d,9.,e<.3);}
 return d;}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);let E=(u32(RP[B+2u].w)&2u)>0u;var d=sgl(p,c,vec4(n.xyz,a.w),m);
@@ -342,7 +342,7 @@ let amb=ab*((1.85+.5*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n
 let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=u.mc.rgb*vec3(.82,.9,1.)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.05)*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(.022,.12,ws)*(.4+1.2*sC.g)*(1.-mo)*sh;
 let gc=glc(GL)*GLOWK*oc.x;
-var col=al*(key+amb+bo+gc+sg.h.w*ab*(.4+.6*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;
+var col=al*(key+amb+bo+gc+sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;
 let wa=ss(.12,.9,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
@@ -437,7 +437,7 @@ struct PL{@builtin(position) p:V4,@location(0) w:V3}
 @vertex fn vl(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->PL{
 var X=array<f32,6>(-1.,1.,-1.,-1.,1.,1.);var Y=array<f32,6>(-1.,-1.,1.,1.,-1.,1.);let a=IN[j*2u];let b=IN[j*2u+1u];
 let p=a.xyz+vec3(b.x,0.,b.y)*a.w*X[k]+vec3(0.,b.z*Y[k],0.);return PL(u.vp*vec4(p,1.),p);}
-@fragment fn fv(i:PL)->@location(0) V4{return vec4(.0035,.009,.012,length(i.w-u.cam.xyz));}
+@fragment fn fv(i:PL)->@location(0) V4{return vec4(vec3(.014,.03,.045),length(i.w-u.cam.xyz));}
 `;
 export const POST_WGSL = UD + FG + `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
@@ -469,12 +469,12 @@ let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=(textureSampleCompareLevel(SM,CS,sq,c.z-.002)*.5+.25*textureSampleCompareLevel(SM,CS,sq+vec2(.012,.008),c.z-.002)+.25*textureSampleCompareLevel(SM,CS,sq-vec2(.012,.008),c.z-.002))*step(abs(c.x),1.)*step(abs(c.y),1.); // the shared sliding moon map: lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-s=s+l*(.1+1.8*nz*nz)*exp(-w.y*.09-.03*t)*dt*(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));}
+s=s+l*(.03+3.*nz*nz)*exp(-w.y*.09-.03*t)*dt*(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));}
 var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch / lower beam (closest approach of the view ray, no march)
 for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)!=1u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*ss(.96,.995,md))*(1.-.4*ss(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
-return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.014*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.0035,d);}
+return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.014*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.0055,d);}
 // bloom: 4 bilinear taps, down at +-1 source texel, up (additive into the larger level) at +-.5
 fn tp(uv:V2,o:f32)->V3{let r=o/V2(textureDimensions(H));
 return(textureSampleLevel(H,S,uv+r*vec2(1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(1.,-1.),0.).rgb+textureSampleLevel(H,S,uv+r*vec2(-1.,-1.),0.).rgb)*.25;}
