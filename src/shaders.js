@@ -206,7 +206,7 @@ var<private> PX:V2;
 // Baked moon shadow: 8 rotated hardware-PCF taps (soft edge), q = receiver already pushed along its normal.
 fn msh(q:V3)->f32{return msb(q,0.);}
 fn msb(q:V3,b:f32)->f32{
-let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(52.98*fract(dot(PX,vec2(.0671,.00583))));var s=0.;
+let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052,c.z-.0009-b);}
 return s/6.;}
 // Density field (r16f copy of the room's field): negative = air, magnitude ~ distance to rock.

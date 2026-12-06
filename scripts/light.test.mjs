@@ -61,6 +61,9 @@ export default async (t) => {
     assert.doesNotMatch(SOLID_WGSL, /fn fv[^\n]*-1\./);
     assert.match(POST_WGSL, /l\*\(\.3\+2\.4\*nz\*nz\)/);
     assert.match(SOLID_WGSL, /sqrt\(\(f32\(k\)\+\.5\)\/6\.\)\*\.0052/);
+    // the PCF kernel rotation is white noise (stipple); the interleaved-gradient hash (52.98 / .0671) is a structured diagonal weave on the wide penumbra floor
+    assert.match(SOLID_WGSL, /let rot=6\.28\*fract\(sin\(dot\(PX,vec2\(12\.9898,78\.233\)\)\)\*43758\.5\);/);
+    assert.doesNotMatch(SOLID_WGSL, /52\.98\*fract\(dot\(PX/);
     assert.match(POST_WGSL, /exp\(-w\.y\*\.09-\.012\*t\)\*\(\.35\+\.65\*ss\(\.5,4\.,t\)\)/);
     assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.12\*/);
   });
