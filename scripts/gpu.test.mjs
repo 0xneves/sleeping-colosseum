@@ -60,4 +60,13 @@ export default async (t) => {
     const post = [['pv', 'pf', [0, 1, 3, 12, 13, 14, 15]], ['pv', 'sf', [1, 2, 3, 8, 9, 14, 15]], ['pv', 'bd', [0, 3]], ['pv', 'bu', [0, 3]]];
     for (const [v, f, want] of post) assert.deepEqual(reach(POST_WGSL, [v, f]), want, v + '/' + f + ' bindings vs its bind group');
   });
+  await t('gpu: 16-bit scene depth: the near / far of the projection (render.js) and the constants of dd() and the plg margin (shaders.js) agree; every scene pipeline uses the format of the depth target', async () => {
+    const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8'), { rts } = await import('../src/render.js');
+    const [, n, f] = rj.match(/n = ([\d.]+), z = ([\d.]+);/).map(Number), [, a1, a2, a3] = POST_WGSL.match(/(\d+)\.\/\((\d+)\.-([\d.]+)\*z\)/);
+    assert.ok(Math.abs(+a1 - n * f) < 1e-9 && +a2 == f && Math.abs(+a3 - (f - n)) < 1e-9, `dd() constants ${a1}/(${a2}-${a3}z) vs near ${n} far ${f}`);
+    const k = +POST_WGSL.match(/plg\(u\.cam\.xyz\+e\*a,\.1\+a\*a\*([\d.e-]+)\)/)[1]; assert.ok(Math.abs(k * n * 65535 - 1) < 0.05, 'plg margin = one depth step d*d/(near*65535): ' + k);
+    assert.ok(n * Math.sqrt(1 + Math.tan(0.6) ** 2 * (1 + (16 / 9) ** 2)) < 0.3, 'near-plane corners stay inside the 0.3 m capsule at 16:9');
+    assert.equal(rts(64, 64, 'rg11b10ufloat')[0].format, 'depth16unorm'); assert.ok(!/depth24plus/.test(rj), 'no pipeline left on depth24plus');
+    assert.equal((rj.match(/depth16unorm/g) || []).length >= 6, true);
+  });
 };

@@ -18,21 +18,36 @@ Dev build only: `#dbg` / `document.title` / `window.__dbg` show `gpu ok | gen N 
 Capture gate: `npm run shots` refuses to run (exit 3, nothing built or launched) unless `npm run shots:quiet-test` passed within 12 h with the same `tools/` files (stamp `shots/.quiet-stamp.json`, git-ignored); a failing quiet-test voids it.
 
 
-GPU memory at 2560x1440, High, seed 7, 10-room walk (`--measure`, estimate by kind at the peak live set, MB = 2^20 B; before = `mem0`, after = `mem1`):
+GPU memory at 2560x1440, High, seed 7, 10-room walk (`--measure`, estimate by kind at the peak live set, MB = 2^20 B; before = `mem0`, after = `mem1`, 16-bit depth = computed from the `rts` target list, the one capture is `m1`):
 
-| resource | format | before MB | after MB |
-|---|---|---|---|
-| 4x MSAA colour | rgba16float -> rg11b10ufloat | 112.5 | 56.25 |
-| 4x depth | depth24plus | 56.25 | 56.25 |
-| resolved colour | rgba16float -> rg11b10ufloat | 28.1 | 14.06 |
-| half-res shafts | rgba16float (rgb + distance) | 7.03 | 7.03 |
-| bloom chain, 4 levels | rgba16float -> rg11b10ufloat | 9.37 | 4.67 |
-| moon shadow map 2048^2 | depth32float -> depth16unorm | 16 | 8 |
-| noise volume 64^3 x 7 mips | rgba16float | 2.29 | 2.29 |
-| rooms (density, openness, buffers) | r16float, rgba8unorm, storage | 3.6 (6 live) | 3.9 (12 live) |
-| total estimate (GPU) | | 233.4 | 152.2 |
+| resource | format | before MB | after MB | 16-bit depth MB |
+|---|---|---|---|---|
+| 4x MSAA colour | rgba16float -> rg11b10ufloat | 112.5 | 56.25 | 56.25 |
+| 4x depth | depth24plus -> depth16unorm | 56.25 | 56.25 | 28.13 |
+| resolved colour | rgba16float -> rg11b10ufloat | 28.1 | 14.06 | 14.06 |
+| half-res shafts | rgba16float (rgb + distance) | 7.03 | 7.03 | 7.03 |
+| bloom chain, 4 levels | rgba16float -> rg11b10ufloat | 9.37 | 4.67 | 4.67 |
+| moon shadow map 2048^2 | depth32float -> depth16unorm | 16 | 8 | 8 |
+| noise volume 64^3 x 7 mips | rgba16float | 2.29 | 2.29 | 2.29 |
+| rooms (density, openness, buffers) | r16float, rgba8unorm, storage | 3.6 (6 live) | 3.9 (12 live) | 3.9 (12 live) |
+| total estimate (GPU) | | 233.4 | 152.2 | 124.3 |
+| plus CPU typed arrays (about 4.4) | | | 156.6 | 128.7 |
 
-The view distance used to ride in the HDR alpha; with a 3-channel colour it is rebuilt in post (`dd`) from the 4x depth. Devices without `rg11b10ufloat-renderable` keep rgba16float (same picture, old size). Remaining gap to 130 MB: 4x depth and 4x colour alone are 112.5 MB. Trial (not adopted): 4x depth as depth16unorm with near 0.1 -> 0.2 m computes to about 128.6 MB (targets 110.14 + shadow 8 + noise 2.29 + 12 rooms 3.74 + CPU 4.4, from the target list; measured only in the final bench), but in the seed 7 views `door` and `seam1` the far hall of the sightline was replaced by a door plug / lost its far end versus the depth24plus pictures, so it was backed out. Next options: drop the resolved colour target (-14 MB), 4-byte shafts (-3.5 MB).
+The view distance used to ride in the HDR alpha; with a 3-channel colour it is rebuilt in post (`dd`) from the 4x depth. Devices without `rg11b10ufloat-renderable` keep rgba16float (same picture, old size).
+
+Scene depth is depth16unorm, near 0.15 m, far 120 m (`render.js` `n`, `z`; `dd` in `shaders.js` uses 18/(120-119.85 z) = n z/(z-(z-n) d); a Node test parses both). One depth step is d*d/(0.15*65535) m: 1.4 cm at 12 m, 4 cm at 20 m, 12 cm at 35 m, 0.5 m at 70 m. The near-plane corners are 1.72 x 0.15 = 0.26 m from the eye at 16:9 and half-FOV 0.6 (inside the 0.3 m capsule; at 21:9 0.30 m). Two guards: the door plug pipeline has depthBias 4 (it loses a tie against a doorway jamb at distance), and `plg` takes a margin of 0.1 m + one depth step (1e-4 d^2) because a hit point rebuilt from a 16-bit depth is off by up to a step along the ray.
+
+Depth finding (the earlier 0.2 m trial, seed 7 `door` / `seam1`; Node analysis `shots/scratch-m/{sight,depth}.mjs`, CPU twin of the poses): the far hall was not hidden by the depth format. (H1, plug and geometry within one step: refuted. The plug is 0.2 m past a cell edge, 10.7-19.7 m from these cameras, 3-19 steps from any geometry at that distance; at 34.5 m it would be 1-2 steps, but nothing is drawn there. H4, far codes rounding to 1.0 = sky: refuted, code 65535 only from 118.9 m (near 0.1) / 119.5 m (near 0.2).) What the trial pictures show is the door plug of the ring-1 room's far door (central ray at 11.7 m for `door`, 10.7 m for `seam1`) where the 24-bit pictures show the ring-2 room behind it and its own plug at 19.7 m / 18.7 m: ring 2 was not drawable yet at the capture (H3: ring 2 builds after ring 1 is `__ready`, the shot is taken 3 frames later, and the trial runs had a different view list and so a different LRU history: `door` was the first view of its seed). One real defect did come with the trial (H2, confirmed): `dd` had the near 0.1 constants, so with near 0.2 it reported 5.2 m for a surface at 10 m, 20 m at 35 m, 40 m at 60 m: fog and shafts too thin; with near 0.15 the same constants would give 6.9 / 25.9 / 48 m. Both are fixed above and guarded by a test; the m1 capture uses the same view list and order as the 24-bit run p4b.
+
+Per tier at 2560x1440 (viewport 2560x1440, device ratio 1; `fit`: backing store = scale x viewport), computed from the target list, MSAA 4x everywhere, rg11b10ufloat colour, 12 live rooms and 4.4 MB CPU on every tier:
+
+| tier | render scale | backing store | MSAA | depth | shadow map | shafts target | MB before | MB after |
+|---|---|---|---|---|---|---|---|---|
+| Low | 0.5 | 1280x720 | 4x | depth16unorm | 1024^2 depth16unorm (2 MB) | rgba16float, half res | 47.2 | 40.1 |
+| Medium | 0.75 | 1920x1080 | 4x | depth16unorm | 2048^2 depth16unorm (8 MB) | rgba16float, half res | 96.4 | 80.5 |
+| High | 1 | 2560x1440 | 4x | depth16unorm | 2048^2 depth16unorm (8 MB) | rgba16float, half res | 156.9 | 128.7 |
+
+High is under the 130 MB target (1.3 MB to spare; measured figure only in the later bench). Not done: 4-byte shafts (the half-res target keeps the nearest scene distance in alpha, which the bilateral upsample `shf` weighs every tap with; rg11b10ufloat has no alpha and an 8-bit encoding bands the dark shaft rgb), and dropping the resolved colour target (-14 MB: the bloom chain samples it bilinearly, a multisampled texture cannot be sampled, so it needs a resolve pass).
 
 Screenshots (real GPU): `npm run shots -- --label v0` builds the release and drives a hidden system Chrome (puppeteer-core, throwaway profile in the OS temp dir) to write `shots/<label>/<pose>.png` at 1600x900, printing console errors, adapter and ms/frame. `--bench` renders 2560x1440 and reports `window.__bench(120)`: 120 frames, each awaited on `queue.onSubmittedWorkDone()`, average ms (real GPU frame cost, not the rAF interval); `--poses spawn,door` selects views; `--server` uses localhost instead of file://. Named views live in `src/poses.js`: open `dist/index.html?seed=7&pose=lit`, digit keys jump at runtime (DEV). One-run measurement (DEV page, `src/measure.js` + `window.__walk`; nothing of it is in the release): `npm run shots:quiet-test -- --dev --seed=7 --tier=High --gov --measure=2560x1440@1,1600x900@2 --walk=10` prints one `MEASURE {json}` line per configuration (`WxH@dsf`): time to the first walkable room (ms from navigation start and from renderer-ready, with a flag if rAF may still have been throttled), a scripted walk through N main-path rooms with streaming (frame-time p50 / p95 / max, frames over 16.6 / 33.3 ms, final governor scale, GPU timestamps or rAF intervals, pump ms per frame, rooms built / evicted) and a memory estimate at the peak live set (live GPU buffers and textures by kind, CPU typed arrays per live room, `performance.memory` when exposed). `--gov` keeps the shipped governor live, absent = off. Each MEASURE line has `rendered`: the canvas, CSS size and devicePixelRatio the page really used (read after the walk), and `dsfApplied`. The shipped sizing caps the backing store at 3,686,400 px x tier scale^2 (2560x1440 on High), so with a live governor `1600x900@2` renders 2560x1440 (by design); without `--gov` the canvas is css x dpr x tier scale (3200x1800). Hidden mode: `cpuFrame`, `gpuMs`, `pump`, `memory`, first-room times and the `rendered` block are trustworthy; the rAF-based `frame` / `gapP95` / `gapMax` (p95 about 120 ms) are distorted by the wake capture and must not be quoted as frame time; `--walk=N` is 2..60 rooms (default 10); raise `SHOTS_TIMEOUT_MS` for long runs. Node tests: `scripts/measure.test.mjs`. Critic view set (fixed seeds 7, 1, 22: their main paths together hold all seven archetypes): `node scripts/views.mjs [--label L]` prints the exact command and each seed's archetypes; ONE run: `npm run shots -- --label v0 --tier=High --seed=7,1,22 --views=spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3` writes `shots/v0/seed<N>-<view>.png` at 1600x900 (eye 1.6 m; pass / cross at 1.65 m; seam1 = low along the floor through a doorway, seam2 = along a fog plug plane, seam3 = up the light well; pass / cross / seams are computed per seed by `scripts/views.mjs`, zero release bytes). A view whose archetype is absent on that seed's main path is skipped with a log line (seed 1 has no pass or cross).
 

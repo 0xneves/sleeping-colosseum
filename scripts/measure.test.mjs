@@ -26,7 +26,7 @@ export default async (t) => {
     assert.equal(texBytes({ size: [2048, 2048], format: 'depth32float' }), 2048 * 2048 * 4); assert.equal(texBytes({ size: [2048, 2048], format: 'depth16unorm' }), 2048 * 2048 * 2); assert.equal(texBytes({ size: [2, 2], format: 'weird' }), 16); // unknown format counts 4 B
     assert.equal(bufKind(32 | 128 | 8), 'vertex buffers'); assert.match(bufKind(128 | 8), /^storage/); assert.equal(bufKind(64 | 8), 'uniform buffers'); assert.equal(bufKind(1 | 8), 'readback staging'); assert.equal(bufKind(512 | 4), 'timestamp');
     assert.equal(texKind({ dimension: '3d', format: 'r16float', usage: 6 }), 'density textures'); assert.equal(texKind({ dimension: '3d', format: 'rgba8unorm', usage: 6 }), 'openness textures');
-    assert.equal(texKind({ format: 'depth32float', usage: 16 | 4 }), 'shadow map'); assert.equal(texKind({ format: 'depth24plus', usage: 16, sampleCount: 4 }), 'render targets');
+    assert.equal(texKind({ format: 'depth32float', usage: 16 | 4 }), 'shadow map'); assert.equal(texKind({ format: 'depth16unorm', usage: 16, sampleCount: 4 }), 'render targets');
     assert.equal(texKind({ format: 'rgba16float', usage: 16 | 4 }), 'render targets'); assert.equal(texKind({ format: 'rgba8unorm', usage: 2 | 4 }), 'noise / detail textures');
     assert.equal(texKind({ dimension: '3d', format: 'rgba16float', usage: 4 | 8 }), 'noise / detail textures'); // the 64^3 bake volume is not an openness texture
     assert.deepEqual(memSum([{ kind: 'a', bytes: 10 }, { kind: 'b', bytes: 5 }, { kind: 'a', bytes: 1 }]), { total: 16, by: { a: 11, b: 5 }, n: 3 }); assert.deepEqual(memSum([]), { total: 0, by: {}, n: 0 });
@@ -72,10 +72,10 @@ export default async (t) => {
     const d = spawnSync(process.execPath, ['build.mjs', '--dev', '--out', 'dist/.check-measure-dev.html'], { encoding: 'utf8' });
     assert.equal(d.status, 0, d.stderr); { const dh = readFileSync('dist/.check-measure-dev.html', 'utf8'); assert.match(dh, /transientGpuPeakMB/); for (const w of ['cpuFrame', 'worstPump', 'distorted by the hidden-window wake capture']) assert.ok(dh.includes(w), w + ' missing from the DEV build'); }
   });
-  await t('render.rts: render-target bytes at 2560x1440 (rg11b10 4 B colour, 4x depth, half-res shafts, bloom chain) are 35% under the rgba16float set; the fallback format gives the old 213.2 MB', async () => {
+  await t('render.rts: render-target bytes at 2560x1440 (rg11b10 4 B colour, 4x depth16unorm, half-res shafts, bloom chain) are 35% under the rgba16float set; the fallback format gives 185.1 MB', async () => {
     const { rts } = await import('../src/render.js'), mb = (F) => MB(memSum(rts(2560, 1440, F).map((d) => ({ kind: 'x', bytes: texBytes(d) }))).total);
-    assert.ok(mb('rg11b10ufloat') <= 138.3, 'targets ' + mb('rg11b10ufloat')); assert.ok(mb('rg11b10ufloat') < mb('rgba16float') * 0.65);
-    assert.ok(Math.abs(mb('rgba16float') - 213.245) < 0.01);
+    assert.ok(mb('rg11b10ufloat') <= 110.2, 'targets ' + mb('rg11b10ufloat')); assert.ok(mb('rg11b10ufloat') < mb('rgba16float') * 0.65); assert.equal(rts(64, 64, 'rg11b10ufloat')[0].format, 'depth16unorm');
+    assert.ok(Math.abs(mb('rgba16float') - 185.12) < 0.01, 'fallback ' + mb('rgba16float'));
     const t = rts(1001, 563, 'rg11b10ufloat'); assert.deepEqual(t.map((d) => d.size[0]), [1001, 1001, 1001, 501, 501, 251, 126, 63]); assert.equal(t[0].sampleCount, 4); assert.equal(t[1].sampleCount, 4); assert.equal(t[3].format, 'rgba16float');
   });
   await t('render: evicting a room destroys every texture and buffer its add created (live resource count returns to the pre-add count)', async () => {

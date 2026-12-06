@@ -457,10 +457,10 @@ alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
 @group(0)@binding(15) var D:texture_depth_multisampled_2d;
 const STEPS=24; // moon-shaft march steps (half resolution)
 fn rd(x:f32,y:f32)->V3{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
-// view distance in m of full-res pixel q (120 = sky): the mean over the 4 MSAA depth samples of linear depth 12/(120-119.9d) times the pixel's ray length; same value the scene shader used to write into the alpha
-fn dd(q:vec2<i32>)->f32{let fs=V2(textureDimensions(D));let w=u.F.xyz+(2.*(f32(q.x)+.5)/fs.x-1.)*u.R.xyz+(1.-2.*(f32(q.y)+.5)/fs.y)*u.Q.xyz;var s=0.;for(var i=0;i<4;i=i+1){let z=textureLoad(D,q,i);s=s+select(12./(120.-119.9*z)*length(w),120.,z>=1.);}return s*.25;}
+// view distance in m of full-res pixel q (120 = sky): the mean over the 4 MSAA depth samples of linear depth 18/(120-119.85d) times the pixel's ray length; same value the scene shader used to write into the alpha
+fn dd(q:vec2<i32>)->f32{let fs=V2(textureDimensions(D));let w=u.F.xyz+(2.*(f32(q.x)+.5)/fs.x-1.)*u.R.xyz+(1.-2.*(f32(q.y)+.5)/fs.y)*u.Q.xyz;var s=0.;for(var i=0;i<4;i=i+1){let z=textureLoad(D,q,i);s=s+select(18./(120.-119.85*z)*length(w),120.,z>=1.);}return s*.25;}
 fn endk(w:V3)->f32{var k=0.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)==3u{let c=RP[B+6u];k=max(k,step(c.x,w.x)*step(w.x,c.z)*step(c.y,w.z)*step(w.z,c.w)*step(w.y,RP[0].x));}}return k;} // 1 inside a live END court (open sky: no shaft in-scatter, thin fog)
-fn plg(w:V3)->f32{var k=1.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let c=RP[1u+r*8u+6u];k=k*(1.-step(c.x-.1,w.x)*step(w.x,c.z+.1)*step(c.y-.1,w.z)*step(w.z,c.w+.1));}return k;} // 1 = outside every live room cell: a door plug (the shafts are taken off it, so it reads as dark fogged depth)
+fn plg(w:V3,m:f32)->f32{var k=1.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let c=RP[1u+r*8u+6u];k=k*(1.-step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m,w.z)*step(w.z,c.w+m));}return k;} // 1 = outside every live room cell by more than m (0.1 + one 16-bit depth step, d*d/(0.15*65535)): a door plug (the shafts are taken off it, so it reads as dark fogged depth)
 @vertex fn pv(@builtin(vertex_index) k:u32)->@builtin(position) V4{return vec4(f32((k<<1u)&2u)*2.-1.,f32(k&2u)*2.-1.,0.,1.);}
 // half-res moon shafts: rgb = in-scattered moonlight along the view ray, a = nearest scene distance of the 2x2 block. Fixed Bayer jitter per pixel (the bilateral blur in shf() removes it), noise drifts slowly.
 @fragment fn sf(@builtin(position) p:V4)->@location(0) V4{
@@ -497,7 +497,7 @@ let fs=V2(textureDimensions(H));let a=dd(px);let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,
 if a>100.{t=70.;if e.y>.01{t=clamp((RP[0].x+1.-y0)/e.y,0.,t);}}
 let ke=max(endk(u.cam.xyz),endk(u.cam.xyz+e*t*.5));let tr=exp(-ftau(y0,e.y,t)*(1.-.3*ss(.3,.8,e.y)*step(100.,a))*(1.-.7*ke));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.014,.034,.056),vec3(.09,.15,.24),m*.3);
-let sh=shf(px,a)*(1.-.85*plg(u.cam.xyz+e*a)*step(a,100.));return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.06*(1.-.7*step(100.,a)),vec3(.0035,.009,.012),step(100.,a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
+let sh=shf(px,a)*(1.-.85*plg(u.cam.xyz+e*a,.1+a*a*1e-4)*step(a,100.));return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.06*(1.-.7*step(100.,a)),vec3(.0035,.009,.012),step(100.,a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
 @fragment fn pf(@builtin(position) p:V4)->@location(0) V4{
 let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);var c=hook(h.rgb,h,q)*1.9;
 let l=dot(c,vec3(.3,.5,.2));c=c*mix(vec3(.88,1.02,1.07),vec3(1.04,1.,.94),ss(0.,.5,l));c=mix(c,vec3(l),ss(.8,3.,l)*.35);

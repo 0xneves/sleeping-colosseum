@@ -15,8 +15,8 @@ const AMB = [0.08, 0.128, 0.18, 0]; // night-sky ambient (linear), scaled by ope
 const BOUNCE = 0.3; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
 const RPS = 32; // floats per room in the room-params buffer RP (8 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
-// Render targets of a W x H canvas, scene colour format F (4 B rg11b10ufloat when the device renders it, else rgba16float): [4x depth, 4x colour, resolved colour, half-res shafts (rgb + nearest distance), bloom chain]. The view distance (post `dd`) is rebuilt from the 4x depth, so the colour needs no alpha.
-export const rts = (W, H, F) => [['depth24plus', 1, 4, 16 | 4], [F, 1, 4, 16], [F, 1, 1, 20], ['rgba16float', 2, 1, 20], ...[...Array(NB)].map((_, k) => [F, 2 ** (k + 1), 1, 20])].map(([format, k, sampleCount, usage]) => ({ size: [Math.ceil(W / k), Math.ceil(H / k)], format, sampleCount, usage }));
+// Render targets of a W x H canvas, scene colour format F (4 B rg11b10ufloat when the device renders it, else rgba16float): [4x depth (depth16unorm: near 0.15, step d*d/(0.15*65535) m), 4x colour, resolved colour, half-res shafts (rgb + nearest distance), bloom chain]. The view distance (post `dd`) is rebuilt from the 4x depth, so the colour needs no alpha.
+export const rts = (W, H, F) => [['depth16unorm', 1, 4, 16 | 4], [F, 1, 4, 16], [F, 1, 1, 20], ['rgba16float', 2, 1, 20], ...[...Array(NB)].map((_, k) => [F, 2 ** (k + 1), 1, 20])].map(([format, k, sampleCount, usage]) => ({ size: [Math.ceil(W / k), Math.ceil(H / k)], format, sampleCount, usage }));
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
 // Streamed rooms: draw.add(id, room = {sec, prims, n, mesh, vb, dt, op, info (rooms.js descriptor), main (on the main path)}) / draw.del(id) / draw.win(box) / draw.plugs(list) change what is drawn; the moon shadow map (q.sm, ONE sliding ortho window) is re-rendered only when a room or the window changed. q = quality tier row (steps, sm).
@@ -29,15 +29,15 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const err2 = (await post.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err2.length) throw new Error('post WGSL: ' + err2.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const ds = (f, w = true, c = 'less') => ({ format: f, depthWriteEnabled: w, depthCompare: c });
-  const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: ds('depth24plus') };
+  const base = { layout: 'auto', primitive: { cullMode: 'back', frontFace: 'ccw' }, multisample: { count: 4 }, depthStencil: ds('depth16unorm') };
   const pipe = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vs', buffers: [] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format: HDR }] } });
-  const ppl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vl' }, fragment: { module: mod, entryPoint: 'fv', targets: [{ format: HDR }] } }); // door plugs
+  const ppl = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBias: 4 }, vertex: { module: mod, entryPoint: 'vl' }, fragment: { module: mod, entryPoint: 'fv', targets: [{ format: HDR }] } }); // door plugs
   const pi = rp({ ...base, vertex: { module: mod, entryPoint: 'vi' }, fragment: { module: mod, entryPoint: 'fi', targets: [{ format: HDR }] } }); // rubble: instanced chipped blocks and drums
   const pfl = rp({ ...base, primitive: { cullMode: 'none' }, vertex: { module: mod, entryPoint: 'vf' }, fragment: { module: mod, entryPoint: 'ff', targets: [{ format: HDR }] } }); // foliage
-  const pk = rp({ ...base, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
+  const pk = rp({ ...base, depthStencil: ds('depth16unorm', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vk' }, fragment: { module: mod, entryPoint: 'fk', targets: [{ format: HDR }] } }); // sky: fullscreen triangle at depth 1
   const fp = (e, target = {}) => rp({ layout: 'auto', vertex: { module: post, entryPoint: 'pv' }, fragment: { module: post, entryPoint: e, targets: [{ format: e == 'pf' ? format : e == 'sf' ? 'rgba16float' : HDR, ...target }] } });
   const one = { srcFactor: 'one', dstFactor: 'one' };
-  const pq = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: ds('depth24plus', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }); // additive sprites: fireflies and moon-beam motes of every live room (no depth write, alpha = view distance kept)
+  const pq = rp({ ...base, primitive: { cullMode: 'none' }, depthStencil: ds('depth16unorm', false, 'less-equal'), vertex: { module: mod, entryPoint: 'vq' }, fragment: { module: mod, entryPoint: 'fq', targets: [{ format: HDR, blend: { color: one, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] } }); // additive sprites: fireflies and moon-beam motes of every live room (no depth write, alpha = view distance kept)
   const pp = fp('pf'), psf = fp('sf'), pbd = fp('bd'), pbu = fp('bu', { blend: { color: one, alpha: one } }); // final grade, half-res shafts, bloom down / up
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
   const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } }), psi = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
@@ -93,7 +93,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const f = [cp * Math.cos(yaw), Math.sin(pitch), cp * Math.sin(yaw)];
     const r = norm([-f[2], 0, f[0]]), up = cross(r, f), d = dot;
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
-    const t = 1 / Math.tan(cam.fov || 0.6), n = 0.1, z = 120;
+    const t = 1 / Math.tan(cam.fov || 0.6), n = 0.15, z = 120; // near 0.15 m (16-bit depth; shaders.js `dd` and `plg` use the same near/far)
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
     U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36);
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
