@@ -4,6 +4,9 @@
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ } from './gen.js';
 import { bakeOpen } from './light.js';
+import { roomSector, roomInfo, BOT, TOP } from './rooms.js';
+import { evalGridCPU } from './field.js';
+import { surfaceNets } from './mesh.js';
 export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
 // Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
 export const roomAt = (m, x, z) => {
@@ -52,6 +55,32 @@ export const plugsOf = (m, info, ids, built) => {
   }
   return { quads, boxes };
 };
+// SHELL SET: the rooms outside the live set that a doorway can see, for coarse far geometry (shellOf). Sorted ids. From every door of every live room the sightline runs straight out along the door axis, cell by cell (<= reach cells),
+// and continues only through a door in that same cell column on the next room's wall (2x2 END room: through its cells); every non-live room it enters is a shell. Every non-live neighbour of a live room is one too (so a live door never ends in a plug).
+export const shellsOf = (m, live, reach = 6) => {
+  const L = new Set(live), S = new Set();
+  for (const id of L) for (const d of m.rooms[id].doors) {
+    L.has(d.to) || S.add(d.to);
+    for (let k = 0, x = d.cx, z = d.cz, c = id, s = d.side; k < reach; k++) {
+      const a = x + DX[s], b = z + DZ[s], n = a < 0 || b < 0 || a >= m.W || b >= m.H ? -1 : m.cell[b * m.W + a];
+      if (n < 0 || n != c && !m.rooms[c].doors.some((e) => e.cx == x && e.cz == z && e.side == s)) break;
+      L.has(n) || S.add(n);
+      x = a; z = b; c = n;
+    }
+  }
+  return [...S].sort((a, b) => a - b);
+};
+// COARSE SHELL of room id: the room's own sector prims sampled on a 1 m lattice (origin = room cells - 1 m, y from BOT, 8 samples: 11 x 11 x 8 = 968 for a 1-cell room), surface-netted over the room's own cell box (coreOf: neighbours get complementary edges).
+// No decor, flora or collision. {id, vbuf, vcount, idx, cells} = the mesh.js result (16 B vertices: f32x3 + snorm8x4 normal, material 0; draw it like a room mesh, skipping the GPU proj pass), D / dims / origin / vox = the density grid (negative = air),
+// min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft.
+export const shellOf = (m, id) => {
+  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), dims = [o.w * CELL + 3, 8, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1);
+  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT, o.z * CELL], max: [(o.x + o.w) * CELL, TOP, (o.z + o.d) * CELL],
+    well: { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } };
+};
+// plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).
+// Collision / sdf keep using plugsOf(...).boxes over the built rooms: an unbuilt room stays solid for the walker, shells have no collision.
+export const plugsShell = (m, info, ids, built, shells) => plugsOf(m, info, [...ids, ...shells], new Set([...built, ...shells]));
 // Time-sliced job runner. job = {g: generator, wait, done, out, err}; the generator yields undefined (a slice boundary) or a Promise (wait for it, no CPU). pump runs it for about `ms`.
 export const job = (g) => ({ g, wait: 0, done: 0, out: 0, err: 0 });
 export function pump(j, ms, now = () => performance.now()) {

@@ -5,7 +5,7 @@ import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG } from '../src/stream.js';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
 import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
@@ -353,6 +353,61 @@ const run = async (t) => {
     assert.equal(j.out, 'x'); assert.ok(calls >= 4 && calls <= 8, 'calls ' + calls);
     const e = job((function* () { yield; throw new Error('boom'); })()); pump(e, 5, now); pump(e, 5, now);
     assert.ok(e.done && e.err.message == 'boom');
+  });
+  // Far shells: every door of every main-path room, walker in that room: the ray along the door axis meets live-room or shell geometry (solid) before any unbuilt room (a plug) within 40 m, or leaves the maze.
+  const SW = +process.env.SWEEP || 0, NS = SW || 8, fine = (m, x, y, z, id = roomAt(m, x, z)) => { const s = roomSector(m, id); return evalDensityCPU(s.prims, s.n, x, y, z); };
+  const tri = (h, x, y, z) => { // trilinear density of a shell grid (clamped)
+    const [i, j, k] = [x, y, z].map((v, a) => Math.min(Math.max((v - h.origin[a]) / h.vox, 0), h.dims[a] - 1 - 1e-9)), [a, b, c] = [i, j, k].map(Math.floor), [u, v, w] = [i - a, j - b, k - c], g = (p, q, r) => h.D[a + p + h.dims[0] * (b + q + h.dims[1] * (c + r))];
+    let s = 0; for (let n = 0; n < 8; n++) { const p = n & 1, q = (n >> 1) & 1, r = n >> 2; s += g(p, q, r) * (p ? u : 1 - u) * (q ? v : 1 - v) * (r ? w : 1 - w); }
+    return s;
+  };
+  const SH = new Map(), shell = (m, id) => { let c = SH.get(m); c || SH.set(m, (c = new Map())); return c.get(id) || (c.set(id, shellOf(m, id)), c.get(id)); };
+  const sight = (noShell) => { // -> [doors checked, failures [seed, room, side]]
+    let n = 0; const bad = [];
+    for (let i = 0; i < NS; i++) {
+      const m = gen(seedOf(i));
+      for (const o of m.rooms) if (o.main) for (const d of o.doors) {
+        const [wx, wz] = mid(m, o.id), u = update(mk(), m, wx, wz, new Set(), CAP, Math.atan2(DZ[d.side], DX[d.side])), live = new Set(u.live), sh = new Set(noShell ? [] : shellsOf(m, u.live)), [px, fy, pz] = roomInfo(m, o.id).doors.find((q) => q.to == d.to).p;
+        n++;
+        for (let t = 0.25; t <= 40; t += 0.5) {
+          const x = px + DX[d.side] * t, z = pz + DZ[d.side] * t, r = roomAt(m, x, z);
+          if (r < 0) break; // left the maze
+          if (!live.has(r) && !sh.has(r)) { bad.push([i, o.id, d.side]); break; } // an unbuilt room: the plug stands here
+          if ((live.has(r) ? fine(m, x, fy + 1.5, z) : tri(shell(m, r), x, fy + 1.5, z)) > 0) break; // solid: the view ends on real geometry
+        }
+      }
+    }
+    return [n, bad];
+  };
+  await t(`shells: ${NS} seeds: shell set sorted and disjoint from live; every main-path door sightline hits live / shell geometry before any plug within 40 m; negative control (no shells) fails`, () => {
+    const [n, bad] = sight(); assert.ok(n > 50, 'doors ' + n);
+    assert.deepEqual(bad.slice(0, 5), [], `${bad.length} / ${n} doorway sightlines end in a plug`);
+    const [, neg] = sight(1); assert.ok(neg.length > 0, 'negative control: without shells some sightline must end in a plug');
+    const m = gen(seedOf(0)), u = update(mk(), m, ...mid(m, 0), new Set(), CAP), sh = shellsOf(m, u.live);
+    assert.ok(sh.length && sh.every((v, k) => !u.live.includes(v) && (!k || sh[k - 1] < v)));
+    console.log(`  shells: ${n} doors, ${neg.length} fail without shells`);
+  });
+  await t('shells: coarse shell of a 1-cell room <= 1000 samples, door openings open along the axis, roof opening and lit patch match the fine room, shell plugs only behind the farthest shell', () => {
+    let ms = 0, nsh = 0, mxs = 0;
+    for (let i = 0; i < Math.min(NS, 20); i++) {
+      const m = gen(seedOf(i)), info = (id) => roomInfo(m, id), u = update(mk(), m, ...mid(m, 0), new Set(), CAP), sh = shellsOf(m, u.live);
+      for (const o of m.rooms) {
+        const t0 = performance.now(), h = shellOf(m, o.id); ms += performance.now() - t0; nsh++;
+        if (o.w == 1 && o.d == 1) mxs = Math.max(mxs, h.dims[0] * h.dims[1] * h.dims[2]);
+        assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16);
+        for (const d of info(o.id).doors) for (const k of [-2, -1, 0, 1]) { // 2 m inside .. 1 m past the edge, on the door axis, mid height
+          const s = o.doors.find((q) => q.to == d.to).side;
+          assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `seed ${i} room ${o.id} door ${d.to} shell density at ${k}`);
+        }
+        const f = info(o.id), q = f.open;
+        assert.ok(fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && (q[0] > h.origin[0] + h.dims[0] - 1 || q[2] > h.origin[2] + h.dims[2] - 1 || tri(h, q[0], q[1] + 0.5, q[2]) < 0) && h.well.open === f.open && h.well.size[0] > 0, `seed ${i} room ${o.id} breach`);
+      }
+      const S = new Set([...u.live, ...sh]), P = plugsShell(m, info, u.live, new Set(u.live), sh);
+      assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
+      assert.equal(plugsOf(m, info, u.live, new Set(u.live)).boxes.length, u.live.reduce((a, id) => a + info(id).doors.filter((d) => !u.live.includes(d.to)).length, 0)); // the collision boxes stay those of plugsOf
+    }
+    console.log(`  shell: ${(ms / nsh).toFixed(2)} ms each (${nsh} rooms), samples of a 1-cell room ${mxs}`);
+    assert.ok(mxs <= 1000, 'samples ' + mxs);
   });
 };
 export default run;
