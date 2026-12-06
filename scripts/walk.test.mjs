@@ -216,7 +216,7 @@ export default async (t) => {
     const go = () => { all(); respawn(); const r = rng(9); for (let i = 0; i < 1500; i++) step(r() * 2 - 0.5, r() - 0.5, i * 0.01, r() < 0.02, r() < 0.5, 1 / 60 + (i % 3) * 0.004); return [...P]; };
     assert.deepEqual(go(), go());
   });
-  await t('walk: micro-benchmark (informational)', () => {
+  await t('walk: micro-benchmark (informational, soft)', () => {
     all(); respawn(); const n = 1200, t0 = performance.now();
     run(n / 60, (s) => [1, 0.3 * Math.sin(s), s * 0.2, s % 2 < 0.03, 0]);
     const ms = (performance.now() - t0) / n;

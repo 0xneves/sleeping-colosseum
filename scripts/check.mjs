@@ -9,11 +9,16 @@ import { minifyWGSL } from '../build.mjs';
 import { fix } from './fixture.mjs';
 import { TOP } from '../src/rooms.js';
 
-let pass = 0, fail = 0;
-const failed = [];
+let pass = 0, fail = 0, soft = 0;
+const failed = [], softFailed = [];
+// a test whose name ends in "soft)" is a wall-clock budget: it reports SOFT-FAIL when it misses and never changes the exit status
 const t = async (name, fn) => {
   try { await fn(); pass++; console.log('ok   ' + name); }
-  catch (e) { fail++; failed.push(name + '\n    ' + String(e && e.message).split('\n')[0].slice(0, 300)); console.log('FAIL ' + name + '\n' + (e && e.message)); }
+  catch (e) {
+    const first = String(e && e.message).split('\n')[0].slice(0, 300);
+    if (/soft\)$/.test(name)) { soft++; softFailed.push(name + '\n    ' + first); console.log('SOFT-FAIL ' + name + '\n' + (e && e.message)); }
+    else { fail++; failed.push(name + '\n    ' + first); console.log('FAIL ' + name + '\n' + (e && e.message)); }
+  }
 };
 // a suite file that throws while loading or running counts as one failure; the remaining files still run
 const suite = async (file) => { try { await (await import(file)).default(t); } catch (e) { fail++; failed.push('[suite crashed] ' + file + '\n    ' + String(e && e.message).split('\n')[0].slice(0, 300)); console.log('FAIL suite ' + file + ' crashed\n' + (e && e.stack)); } };
@@ -195,8 +200,9 @@ await suite('./gen.test.mjs');
 await suite('./rooms.test.mjs');
 await suite('./stream.test.mjs');
 await suite('./boot.test.mjs');
-console.log(`${pass} passed, ${fail} failed`);
+console.log(`${pass} passed, ${fail} failed, ${soft} soft-failed`);
 if (failed.length) console.log(`\nFAILED TESTS (${failed.length}):\n` + failed.map((n) => '  - ' + n).join('\n'));
+if (softFailed.length) console.log(`\nSOFT-FAILED TESTS (${softFailed.length}, load-sensitive timing budgets, exit status unaffected):\n` + softFailed.map((n) => '  - ' + n).join('\n'));
 if (!pass) console.log('NO TESTS PASSED');
 process.exitCode = fail || !pass ? 1 : 0;
 process.exit();
