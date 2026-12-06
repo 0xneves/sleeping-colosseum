@@ -14,7 +14,7 @@ export const CFG = {
   tl: { rise: 15.8, gait0: 19.6, gaitLen: 8.5, mid: 8.7, stand: 17.4, stride: 22.9, hold: 46 }, // game seconds after the wake: rise length, one full gait cycle, example mid-states (src/giant.js TRISE; footfalls 2.12 s apart, 4 limbs)
   sheet: { frames: 8, cols: 4, cw: 640, ch: 360, bar: 30 }, // contact sheet: 2 rows of 4, cw x ch per cell + a label bar above each cell, labels burned in by the harness
   // RELEASE flow (seconds are the harness's own game clock: sum of min(frame dt, 0.05) while unpaused, counted from the W key going down; walkS = how long W stays down; wakeLag = time until the feet are inside r < 24; pauseDelta = a pixel counts as changed above this max channel delta)
-  rel: { enterWaitMs: 1200, walkS: 1.5, wakeLag: 0.8, pauseAt: 24, pauseGapMs: 1200, pauseDelta: 8, pauseTol: 0, holdAt: 46, lookUpPx: 280, lookStepPx: 20, lookSettleMs: 700 },
+  rel: { enterWaitMs: 1200, walkS: 2.8, wakeLag: 1.8, pauseAt: 24, pauseGapMs: 1200, pauseDelta: 8, pauseTol: 0, holdAt: 46, lookUpPx: 280, lookStepPx: 20, lookSettleMs: 700 },
   // DEV stills and strips. t = seconds after the wake (the dev seek). Poses by name come from src/poses.js.
   dev: {
     stills: [
