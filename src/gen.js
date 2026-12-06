@@ -22,9 +22,16 @@
 // Consumer: for (const r of maze.rooms) for (const d of r.doors) -> door on cell (d.cx,d.cz), side d.side, world
 //   centre of the edge = ((d.cx+.5+DX[d.side]/2)*CELL, (d.cz+.5+DZ[d.side]/2)*CELL). Each door appears in both rooms.
 // Ids: path rooms are 0..end (spawn = 0, end = path.length-1), branch rooms follow.
-export const CELL = 8, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], ARCHS = ['chamber', 'pass', 'straight', 'bend', 'tee', 'cross', 'end', 'cistern', 'nave'];
+export const CELL = 8, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], ARCHS = ['chamber', 'pass', 'straight', 'bend', 'tee', 'cross', 'end', 'cistern', 'nave', 'stair'];
+// SECOND LEVEL (gen(seed, W, H, 1); default off = bit-identical): maze.lv = 2 only when a second level exists (absent otherwise); room.lv / door.lv = level, absent or 0 = level 0 (read as lv | 0), stair room lv 0 but in both; level-1 cell
+//   map = maze.cell1 (maze.cell = level 0, includes the stair; lookup (x, z, lv) = (lv ? m.cell1 : m.cell)[z * W + x]). LH = level height in metres (level 1 floor = LH). 'stair' (rot = climb side, 2x1 / 1x2, w d from the climb axis): doors = lower (side climb^2, lv 0, onto a level-0 host that gains a door
+//   and is re-classified) + upper (side climb, lv 1, onto an upper room). Upper rooms: 2-6 1x1 rooms on level 1. STAIRS = climb sides allowed. MOON_OFF = integer cell offsets (dx, dz) from a
+//   level-0 room cell to the level-1 cells it forbids: the moon ray (light.js MOON) travels 1.252 m east / .266 m south per metre of rise from the floor patch (y .75, x 1..6 m,
+//   z 1..5.5 m in the cell) and crosses the level-1 band (y LH .. LH + 4.75) 9..15 m east, 1.9..3.2 m south: dx 0..2 (dx 0 = directly below), dz 0 (dz 1 only for a far-south patch at the top of the band;
+//   adding [0,1],[1,1],[2,1] is the strict version: ~12% of mazes then cannot fit a stair, vs ~1.5%).
+export const LH = 8, STAIRS = [0, 1, 2, 3], MOON_OFF = [[0, 0], [1, 0], [2, 0]];
 export const GRID = 10, PATH_MAX = 22, PATH_MIN = 12; // default grid size (cells per side) and the main path's length limits (rooms before END: at most PATH_MAX, at least PATH_MIN)
-export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1, cistern: 1, nave: 0 };
+export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1, cistern: 1, nave: 0, stair: 5 };
 export const rotMask = (m, r) => ((m << r) | (m >> (4 - r))) & 15;
 const M = Math.imul, mix = (s) => (s = M(s ^ (s >>> 16), 0x85ebca6b), s = M(s ^ (s >>> 13), 0xc2b2ae35), (s ^ (s >>> 16)) >>> 0);
 
@@ -39,17 +46,51 @@ export const hash = (m) => {
   return h >>> 0;
 };
 
-export const gen = (seed, W = GRID, H = GRID) => {
+export const gen = (seed, W = GRID, H = GRID, lv = 0) => {
   seed >>>= 0;
   for (let a = 0; a < 99; a++) {
     const m = attempt(seed, mix((seed + M(a, 0x9e3779b9)) >>> 0) || 1, W, H);
-    if (m) return (m.tries = a, m);
+    if (m) return (m.tries = a, lv && up(m), m);
   }
   throw Error('gen ' + seed);
 };
 
+const mkr = (id, x, z, w, d, mi, lv, E) => ({ id, x, z, w, d, arch: '', rot: 0, variant: -1, seed: 0, doors: [], main: mi >= 0, mi, spawn: id == 0, end: id == E, dead: false, lv }),
+  rg = (S) => () => { S = (S + 0x6d2b79f5) >>> 0; let t = M(S ^ (S >>> 15), 1 | S); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
+  // archetype / rot / variant of room o from its doors (alternate straight / pass along runs; no identical door-neighbours)
+  cls = (o, rooms, r) => {
+    const nb = o.doors.map((d) => rooms[d.to]).filter((p) => p.variant >= 0), k = o.doors.length, ms = o.doors.reduce((a, d) => a | 1 << d.side, 0);
+    o.arch = o.end ? 'end' : o.w != o.d ? 'nave' : k == 1 ? 'chamber' : k == 3 ? 'tee' : k == 4 ? 'cross' : ms == 5 || ms == 10 ? (nb.some((p) => p.arch == 'straight') ? 'pass' : nb.some((p) => p.arch == 'pass') ? 'straight' : r(3) ? 'straight' : 'pass') : 'bend';
+    const ok = [0, 1, 2, 3].filter((q) => rotMask(MASK[o.arch], q) == ms);
+    o.rot = o.arch == 'nave' ? 0 : ok[r(ok.length)];
+    for (let i = 0, s = r(5); i < 5; i++) { o.variant = (s + i) % 5; if (!nb.some((p) => p.arch == o.arch && p.rot == o.rot && p.variant == o.variant)) break; }
+  },
+  // second level: a stair on a free side of a level-0 host (>= 2 doors, 1x1, not spawn / END / nave / cistern) + 2-6 upper rooms, none under or in the moon shadow of a level-0 room; no fit = unchanged
+  up = (m) => {
+    const { W, H, cell, rooms } = m, R = rg(mix(m.seed ^ 0x57a1) || 1), r = (n) => R() % n, sh = new Uint8Array(W * H), c1 = new Int16Array(W * H), cs = [], I = rooms.length,
+      ok = (x, z) => x >= 0 && z >= 0 && x < W && z < H && !sh[z * W + x], // sh covers every level-0 cell itself (offset [0, 0])
+      dr = (o, side, cx, cz, to, lv) => o.doors.push({ side, cx, cz, type: 1, to, lv });
+    for (const o of rooms) for (let i = 0; i < o.w * o.d; i++) for (const [a, b] of MOON_OFF) { const x = o.x + i % o.w + a, z = o.z + ((i / o.w) | 0) + b; if (x < W && z < H) sh[z * W + x] = 1; }
+    for (const h of rooms) if (h.w * h.d < 2 && !h.spawn && h.arch != 'cistern' && h.doors.length < 4 && (!h.dead || rooms.filter((o) => o.dead).length > 2)) for (const s of STAIRS) h.doors.some((d) => d.side == s) || ok(h.x + DX[s], h.z + DZ[s]) && ok(h.x + 2 * DX[s], h.z + 2 * DZ[s]) && cs.push([h, s]);
+    for (let i = cs.length; i--;) {
+      const [h, s] = cs.splice(r(i + 1), 1)[0], x0 = h.x + DX[s], z0 = h.z + DZ[s], x1 = x0 + DX[s], z1 = z0 + DZ[s], st = mkr(I, Math.min(x0, x1), Math.min(z0, z1), 1 + Math.abs(x0 - x1), 1 + Math.abs(z0 - z1), -1, 0), v = [st], T = 3 + r(5);
+      st.arch = 'stair'; st.rot = s; st.variant = r(5);
+      c1.fill(-1); c1[z0 * W + x0] = c1[z1 * W + x1] = I;
+      for (let tr = 0, last = 0; v.length < T && tr++ < 99;) { // v[0] = stair (grows through its upper door, side s), then the upper rooms
+        const q = r(4) ? last : r(v.length), p = v[q], px = q ? p.x : x1, pz = q ? p.z : z1, d = q ? r(4) : s, a = px + DX[d], b = pz + DZ[d];
+        if (ok(a, b) && c1[b * W + a] < 0) { const o = mkr(I + v.length, a, b, 1, 1, -1, 1); c1[b * W + a] = o.id; dr(p, d, px, pz, o.id, 1); dr(o, d ^ 2, a, b, p.id, 1); v.push(o); last = v.length - 1; } else last = r(v.length);
+      }
+      if (v.length < 3) continue;
+      dr(h, s, h.x, h.z, I); dr(st, s ^ 2, x0, z0, h.id); rooms.push(...v);
+      for (const o of [...v.slice(1), h]) cls(o, rooms, r), o.dead = o.doors.length < 2;
+      for (const o of rooms.slice(I)) do o.seed = R(); while (rooms.some((p) => p != o && p.seed == o.seed));
+      cell[z0 * W + x0] = cell[z1 * W + x1] = I; m.cell1 = c1; m.lv = 2;
+      return;
+    }
+  };
+
 const attempt = (seed, S, W, H) => {
-  const R = () => { S = (S + 0x6d2b79f5) >>> 0; let t = M(S ^ (S >>> 15), 1 | S); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
+  const R = rg(S),
     r = (n) => R() % n, N = W * H, cell = new Int16Array(N).fill(-1), inG = (x, z) => x >= 0 && z >= 0 && x < W && z < H,
     fx = r(2), fz = r(2), ex = fx ? W - 2 - r(2) : r(2), ez = fz ? H - 2 - r(2) : r(2), sx = fx ? r(2) : W - 1 - r(2), sz = fz ? r(2) : H - 1 - r(2),
     dd = (x, z) => Math.max(0, ex - x, x - ex - 1) + Math.max(0, ez - z, z - ez - 1), P = [], vis = new Uint8Array(N), open = new Set(),
@@ -69,7 +110,7 @@ const attempt = (seed, S, W, H) => {
     return P.pop(), 0;
   };
   if (!walk(sx, sz)) return 0;
-  const rooms = [], E = P.length, add = (id, x, z, w, d, mi) => { rooms.push({ id, x, z, w, d, arch: '', rot: 0, variant: -1, seed: 0, doors: [], main: mi >= 0, mi, spawn: id == 0, end: id == E, dead: false }); for (let i = 0; i < w * d; i++) cell[(z + ((i / w) | 0)) * W + x + (i % w)] = id; };
+  const rooms = [], E = P.length, add = (id, x, z, w, d, mi) => { rooms.push(mkr(id, x, z, w, d, mi, 0, E)); for (let i = 0; i < w * d; i++) cell[(z + ((i / w) | 0)) * W + x + (i % w)] = id; };
   P.forEach((p, i) => add(i, p % W, (p / W) | 0, 1, 1, i));
   add(E, ex, ez, 2, 2, E);
   for (let i = 1; i < E; i++) link(P[i - 1], P[i]);
@@ -112,14 +153,7 @@ const attempt = (seed, S, W, H) => {
   if (rooms.length < 20 || open.size < rooms.length || rooms.filter((o) => o.dead).length < 2) return 0;
   // archetype (alternate straight / pass along runs), rot, variant (no identical door-neighbours), unique seeds
   const used = new Set();
-  for (const o of rooms) {
-    const nb = o.doors.map((d) => rooms[d.to]).filter((p) => p.variant >= 0), k = o.doors.length, ms = o.doors.reduce((a, d) => a | 1 << d.side, 0);
-    o.arch = o.end ? 'end' : o.w != o.d ? 'nave' : k == 1 ? 'chamber' : k == 3 ? 'tee' : k == 4 ? 'cross' : ms == 5 || ms == 10 ? (nb.some((p) => p.arch == 'straight') ? 'pass' : nb.some((p) => p.arch == 'pass') ? 'straight' : r(3) ? 'straight' : 'pass') : 'bend';
-    const ok = [0, 1, 2, 3].filter((q) => rotMask(MASK[o.arch], q) == ms);
-    o.rot = o.arch == 'nave' ? 0 : ok[r(ok.length)];
-    for (let i = 0, s = r(5); i < 5; i++) { o.variant = (s + i) % 5; if (!nb.some((p) => p.arch == o.arch && p.rot == o.rot && p.variant == o.variant)) break; }
-    do o.seed = R(); while (used.has(o.seed)); used.add(o.seed);
-  }
+  for (const o of rooms) { cls(o, rooms, r); do o.seed = R(); while (used.has(o.seed)); used.add(o.seed); }
   const dn = rooms.filter((o) => o.dead); dn[r(dn.length)].arch = 'cistern'; // the reward: one dead end is a flooded cistern (mask 1 like the chamber; its only neighbour has >= 2 doors, so never the same archetype)
   return { seed, W, H, tries: 0, spawn: 0, end: E, path: rooms.slice(0, E + 1).map((o) => o.id), cell, rooms };
 };
