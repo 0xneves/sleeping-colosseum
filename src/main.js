@@ -30,7 +30,7 @@ async function main() {
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
-  let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0;
+  let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0, ok = 0;
   const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + moon shadow window for the drawable set; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
@@ -181,7 +181,7 @@ async function main() {
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14
       if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); if (walk) walk.pms.push(d), walk.pw.push({ ms: d, stage: dbg.s0 ? dbg.s0[1] + (dbg.stage[1] != dbg.s0[1] ? '>' + dbg.stage[1] : '') : 'idle', room: jb ? jb.id : null}); }
-      { const s = shellTick(maze, sh, SS.live, rooms, fx[0], fx[2], now / 1e3, jb && !jb.j.done); s.free.forEach((id) => draw.sh.del(id)); if (s.build >= 0) draw.sh.add(s.build, shellOf(maze, s.build)), sh.set(s.build, -1); (s.free.length || s.build >= 0) && refresh(); for (const [id, f] of sh) f >= 0 && draw.sh.fade(id, mmin(1, (now / 1e3 - f) / FADE + 0.01)); } // far-room shells: one build per frame, only while no room job runs; the full room takes over by a dither fade
+      { const s = shellTick(maze, sh, SS.live, rooms, fx[0], fx[2], now / 1e3, jb && !jb.j.done); s.free.forEach((id) => draw.sh.del(id)); if (s.build >= 0) draw.sh.add(s.build, shellOf(maze, s.build)), sh.set(s.build, -1); (s.free.length || s.build >= 0) && refresh(); for (const [id, f] of sh) f >= 0 && draw.sh.fade(id, mmin(1, (now / 1e3 - f) / FADE + 0.01)); ok = !jb && s.build < 0 && SS.live.every((id) => rooms.has(id)) && ![...sh.values()].some((f) => f >= 0); } // settled = every live room built, every wanted shell drawn, no fade running (the harness's __ready waits for it); far-room shells: one build per frame, only while no room job runs; the full room takes over by a dither fade
       sr = [cur, ...nbrs(maze, cur)].every((id) => rooms.has(id));
       if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
     }
@@ -194,7 +194,7 @@ async function main() {
       const on = gv.n; gv = gov(gv, st == 1 ? m : 0, now); if (gv.n != on) resize();
     } if (iv.length > 60) ivs -= iv.shift();
     window.__ms = ivs / iv.length;
-    if (++ready >= 4 && sr) window.__ready = true; // the page is ready once the walker's room and ring 1 are drawable
+    if (++ready >= 4 && sr && ok) window.__ready = true; // the page is ready once the walker's room and ring 1 are drawable and streaming has settled (all live rooms built, shells drawn, no fade)
     if (DEV) { dbg.frames++; dbg.cells = k; if (!sr0) dbg.preN = fr, (dbg.preMax = mmax(dbg.preMax, d)); } // preN / preMax: frames and the longest rAF gap before the first walkable room (a throttled hidden page shows up here)
     if (DEV && walk) walk.cpu.push(performance.now() - dbg.c0);
     requestAnimationFrame(frame);

@@ -447,6 +447,26 @@ const run = async (t) => {
     console.log(`  shell: ${(ms / nsh).toFixed(2)} ms each (${nsh} rooms), samples of a 1-cell room ${mxs}`);
     assert.ok(mxs <= 1000, 'samples ' + mxs);
   });
+  await t('shells: settled doorway views (seeds 7, 22, 1; door, door1, door2): the capture / __ready state (ring 1 built, rest streaming in) has fading + unbuilt-live shells (negative control), and once every live room is built no shell of a built room is held or fading and no plug is nearer than 20 m', () => {
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), info = (m) => (id) => roomInfo(m, id);
+    assert.ok(/\+\+ready >= 4 && sr && ok\)/.test(src), 'main.js: __ready waits for the settled flag');
+    let early = 0;
+    for (const s of [7, 22, 1]) for (const nm of ['door', 'door1', 'door2']) {
+      const m = gen(s), v = views(m)[nm], [x, , z] = v.position, u = update(mk(), m, x, z, new Set(), CAP, v.yaw), ring = new Set([u.cur, ...nbrs(m, u.cur)]), built = new Set(ring), ss = new Map(), q = u.live.filter((id) => !ring.has(id));
+      let fr = 0, fade = 0;
+      const tick = () => { const r = shellTick(m, ss, u.live, built, x, z, fr / 60, false); r.build >= 0 && ss.set(r.build, -1); fr++; for (const f of ss.values()) fade += f >= 0; };
+      for (let i = 0; i < 60; i++) tick(); // ring 1 is ready: shells of every other live room are drawn
+      if (q.length) assert.ok([...ss.keys()].some((id) => u.live.includes(id) && !built.has(id)), 'early state: unbuilt live rooms are drawn as shells');
+      for (const id of q) { built.add(id); for (let i = 0; i < 12; i++) tick(); } // one room completes every 12 frames: its shell fades
+      early += fade > 0 || q.length == 0;
+      for (let i = 0; i < 60; i++) tick(); // > FADE s later (60 frames = 1 s)
+      for (const [id, f] of ss) assert.ok(!built.has(id) && f < 0, `${s} ${nm}: shell ${id} of a built room still held / fading (f ${f})`);
+      assert.ok(u.live.every((id) => built.has(id)));
+      const pq = plugsShell(m, info(m), built.keys(), built, [...ss.keys()]).quads;
+      for (let i = 0; i < pq.length; i += 8) assert.ok(Math.hypot(pq[i] - x, pq[i + 2] - z) > 20, `${s} ${nm}: plug ${Math.hypot(pq[i] - x, pq[i + 2] - z).toFixed(1)} m away`);
+    }
+    assert.ok(early > 0, 'negative control: at least one pose shows a fade while the live rooms stream in');
+  });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('stream.test.mjs')) {
