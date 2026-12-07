@@ -181,7 +181,7 @@ async function main() {
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14
       if (DEV) { const d = performance.now() - pm; dbg.pump += d; dbg.pumpN++; dbg.pumpMax = mmax(dbg.pumpMax, d); if (walk) walk.pms.push(d), walk.pw.push({ ms: d, stage: dbg.s0 ? dbg.s0[1] + (dbg.stage[1] != dbg.s0[1] ? '>' + dbg.stage[1] : '') : 'idle', room: jb ? jb.id : null}); }
-      { const s = shellTick(maze, sh, SS.live, rooms, fx[0], fx[2], now / 1e3, jb && !jb.j.done); s.free.forEach((id) => draw.sh.del(id)); if (s.build >= 0) draw.sh.add(s.build, shellOf(maze, s.build)), sh.set(s.build, -1); (s.free.length || s.build >= 0) && refresh(); for (const [id, f] of sh) f >= 0 && draw.sh.fade(id, mmin(1, (now / 1e3 - f) / FADE + 0.01)); ok = !jb && s.build < 0 && SS.live.every((id) => rooms.has(id)) && ![...sh.values()].some((f) => f >= 0); } // settled = every live room built, every wanted shell drawn, no fade running (the harness's __ready waits for it); far-room shells: one build per frame, only while no room job runs; the full room takes over by a dither fade
+      { const s = shellTick(maze, sh, SS.live, rooms, fx[0], fx[2], now / 1e3, jb && !jb.j.done); s.free.forEach((id) => draw.sh.del(id)); if (s.build >= 0) draw.sh.add(s.build, shellOf(maze, s.build)), sh.set(s.build, -1); (s.free.length || s.build >= 0) && refresh(); for (const [id, f] of sh) f >= 0 && draw.sh.fade(id, mmin(1, (now / 1e3 - f) / FADE + 0.01)); DEV && (dbg.sb = s.build); ok = !jb && s.build < 0 && SS.live.every((id) => rooms.has(id)) && ![...sh.values()].some((f) => f >= 0); } // settled = every live room built, every wanted shell drawn, no fade running (the harness's __ready waits for it); far-room shells: one build per frame, only while no room job runs; the full room takes over by a dither fade
       sr = [cur, ...nbrs(maze, cur)].every((id) => rooms.has(id));
       if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
     }
@@ -199,6 +199,7 @@ async function main() {
     if (DEV && walk) walk.cpu.push(performance.now() - dbg.c0);
     requestAnimationFrame(frame);
   };
+  if (DEV) window.__rc = () => ({ ready, sr, ok, cur, live: [...SS.live], nb: nbrs(maze, cur), built: [...rooms.keys()], jb: jb ? jb.id : -1, sb: dbg.sb, fade: [...sh].filter(([, f]) => f >= 0).map(([id, f]) => [id, +mmin(1, (performance.now() / 1e3 - f) / FADE + 0.01).toFixed(2)]) }); // DEV read-only: the individual __ready conditions (probe)
   ui(st);
   requestAnimationFrame(frame);
 }
