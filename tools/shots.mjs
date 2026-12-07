@@ -30,20 +30,17 @@ import { evalDensityCPU } from '../src/field.js';
 import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, archViews, measureArg, walkArg, govLive, measureReport } from './viewport.mjs';
+import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 { const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
-const A = process.argv.slice(2), flag = (k) => A.includes(k), arg = (k, d) => (A.includes(k) ? A[A.indexOf(k) + 1] : d);
-const label = arg('--label', 'latest'), bench = flag('--bench');
-const probe = flag('--probe'), pr = probe ? probeOpts(A) : null; // --probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves
-const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : undefined), govs = bench ? govArg(A) : [];
-const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900')); // --viewport=WxH[,WxH...]: every shot is taken at every size; files get a -WxH suffix unless it is the single default 1600x900
+const A = process.argv.slice(2), flag = (k) => A.includes(k);
+// The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
+// --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
+const { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
 let [W, H] = vps[0];
-const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), vn = viewsArg(A), measure = measureArg(A) || [], devPage = flag('--dev') || measure.length > 0; // --seed=N[,M...] (several mazes, one launch), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output)
-const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses: arg('--poses', '') ? arg('--poses').split(',') : [] });
-const wantViews = vn !== undefined || (!menu && !cams.length && !arg('--poses', '')); // default run = the room views of seed 1
-const seedList = seeds || (wantViews ? [1] : []), viewNames = vn || VIEWS;
+const viewNames = vn || VIEWS, seedTxt = seedLabel(seedList);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
 const APP = process.env.CHROME || 'Google Chrome'; // only selects the app bundle given to `open -a`; Chrome is never spawned directly
 const relHtml = resolve(root, 'dist/index.html'), devHtml = resolve(root, 'dist/bench.html'); // the DEV build carries window.__bench (not shipped in release)
@@ -125,6 +122,16 @@ try {
   let adapter = '';
   const benchRows = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Every wait for window.__ready: one limit (READY_MS). On a timeout it prints `what` and which ready condition was false (window.__rc() on the DEV page; plain note on the release page), then fails the run as before.
+  const rcText = async () => rcLine(await page.evaluate(() => (typeof window.__rc == 'function' ? window.__rc() : null)).catch(() => null));
+  const waitReady = async (what, polling, extra = () => '', keepDetached = true) => {
+    try { await page.waitForFunction('window.__ready === true', { timeout: READY_MS, polling }); }
+    catch (e) {
+      if (keepDetached && /detached/i.test(e.message)) throw e;
+      console.error(`TIMEOUT waiting for __ready on ${what}${await extra()}\n${await rcText()}`);
+      throw new Error('ready timeout');
+    }
+  };
   const shoot = async ({ name: n, kind, cam }) => {
     const sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
@@ -132,19 +139,18 @@ try {
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
     const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : ''].filter(Boolean).join('&');
     await page.goto(`${base}${qp ? '?' + qp : ''}`, { waitUntil: 'load' });
-    try { await page.waitForFunction('window.__ready === true', { timeout: 60000, polling: 25 }); }
-    catch (e) { if (/detached/i.test(e.message)) throw e; console.error(`TIMEOUT waiting for __ready on pose ${n}; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`); throw new Error('ready timeout'); }
+    await waitReady(`pose ${n} (seed ${seedTxt})`, 25, async () => `; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`);
     const load = Math.round(performance.now() - tl);
     if (kind == 'pause') { await page.evaluate(() => { __go('lock'); __go('unlock'); }); await sleep(500); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await sleep(bench ? 2500 : 1500); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);
-    if (bench) { const r = { n: n + sx }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
-    const gen = bench && (await page.evaluate(() => { const d = window.__dbg; return d && `gen ${d.ms} ms, ${d.v} v, ${d.tris} t, ${d.cc} cull cells`; })); // DEV page only (the bench build)
+    if (bench) { const r = { n: n + sx, seed: seedTxt }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
+    const gen = bench ? genText(await page.evaluate(() => { const d = window.__dbg; return d && { ms: d.ms, v: d.v, tris: d.tris, cc: d.cc }; })) : ''; // DEV page only (the bench build); only the fields the page reports
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
     const file = join(out, `${n}${sx}.png`);
     writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64')); // raw CDP: page.screenshot() calls bringToFront (steals focus)
-    console.log(bench ? `${n}: load ${load} ms | ${gen || 'no __dbg'} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
+    console.log(bench ? `${n}: seed ${seedTxt} | load ${load} ms${gen ? ' | ' + gen : ''} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: seed ${seedTxt} | load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
   // Room views: per seed ONE page load at the spawn view, then window.__tp teleports to each other view and waits for the page's own __ready (walker room + ring 1 drawable) before the shot. Views are computed in Node from gen / rooms (with the CPU density twin, so none stands in rock).
@@ -160,8 +166,7 @@ try {
     for (const [i, n] of viewNames.entries()) {
       const t1 = performance.now();
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
-      try { await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 }); }
-      catch (e) { console.error(`TIMEOUT waiting for __ready on seed ${seed} view ${n}`); throw new Error('ready timeout'); }
+      await waitReady(`seed ${seed} view ${n}`, 50, () => '', false); // any failure here ends as a ready timeout (as before: no detached retry)
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
       if (!adapter) adapter = await page.evaluate(() => window.__gpu);
       const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
@@ -180,7 +185,7 @@ try {
     // A hidden page's rAF runs at ~1 Hz until something captures it: keep it observed with a tiny capture every 200 ms (from before __ready until the walk ends).
     const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
     try {
-      await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
+      await waitReady(`seed ${seed} walk`, 50, () => '', false);
       const r = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => 'evaluate failed: ' + e.message), sleep(100000).then(() => 'harness timeout (100 s)')]);
       console.log(`seed ${seed} WALK ${walkN} rooms: ${JSON.stringify(r)}`);
     } finally { clearInterval(tw); }
@@ -201,7 +206,7 @@ try {
     const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
     try {
       await page.goto(`${base}?seed=${seed}${old ? '&old=1' : ''}${slow ? '&slow=1' : ''}`, { waitUntil: 'load' });
-      await page.waitForFunction('window.__ready === true', { timeout: 120000, polling: 50 });
+      await waitReady(`seed ${seed} measure`, 50, () => '', false);
       const first = await page.evaluate(() => { const d = window.__dbg; return { ttfw: d.ttfw, preN: d.preN, preMax: d.preMax }; });
       await page.evaluate(() => { window.__go('lock'); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }); // enter play (what a click does, without a real pointer lock), then two frames at the play size
       const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(slow ? 170000 : 100000).then(() => ({ error: 'harness timeout' }))]);
@@ -245,8 +250,8 @@ try {
     const f = (x) => (x == null ? '     n/a' : x.toFixed(2).padStart(8)), ts = benchRows[0][govs[0]].ts;
     console.log(`\nframe time at ${W}x${H} CSS px, device scale factor ${dsf0}, tier ${tier}: unpresented back-to-back GPU-complete time (120 frames after 10 warm-up, each awaited on onSubmittedWorkDone; independent of rAF)\nGPU timestamp-query signal: ${ts ? 'ACTIVE' : 'NOT active (governor would use the wall-clock signal)'}`);
     for (const m of govs) {
-      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)`);
-      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * dsf0)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}`); }
+      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)  seed`);
+      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * dsf0)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}  ${b.seed}`); }
       console.log(`overall mean ${(benchRows.reduce((a, b) => a + b[m].mean, 0) / benchRows.length).toFixed(2)} ms`);
     }
   }

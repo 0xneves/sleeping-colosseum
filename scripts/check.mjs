@@ -187,6 +187,7 @@ await t('timing (informational)', () => {
   console.log(`     synthetic ${SW.join('x')}: field build ${tw.toFixed(0)} ms, surface nets ${tws.toFixed(0)} ms (${wm.vcount} v, ${wm.idx.length / 3} t)`);
 });
 await suite('./tools.test.mjs');
+await suite('./args.test.mjs');
 await suite('./measure.test.mjs');
 await suite('./decor.test.mjs');
 await suite('./light.test.mjs');
