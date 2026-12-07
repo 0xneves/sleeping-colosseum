@@ -6,7 +6,7 @@ import { gen, hash, ARCHS, MASK, rotMask, CELL, DX, DZ, LH, STAIRS, MOON_OFF } f
 const SEEDS = 1000, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const GOLD = [[1, 1344503925], [12345, 2551500689], [0xdeadbeef, 34894577]]; // the cistern assignment is part of the hash; re-pinned (B2: the nave enters the layout and ARCHS, east-west only, doors on its short sides only)
 
-const GOLD2 = [[1, 579030648], [12345, 2290052627], [0xdeadbeef, 2246593427]], OFFPIN = 3535876150; // level option ON goldens; OFF 200-seed combined hash (= bdb429c output)
+const GOLD2 = [[1, 579030648], [12345, 1063328027], [0xdeadbeef, 2143327250]], OFFPIN = 3535876150; // level option ON goldens; OFF 200-seed combined hash (= bdb429c output)
 
 // every invariant; returns a list of failure strings (empty = valid)
 export const check = (m) => {
@@ -152,7 +152,7 @@ const run = async (t) => {
     });
     assert.deepEqual(bad.slice(0, 5), []);
     const srt = ups.sort((a, b) => a - b), nf = SEEDS - fits.length;
-    assert.ok(nf <= SEEDS * 0.02, `cannot fit ${nf}`);
+    assert.ok(nf <= SEEDS * 0.045, `cannot fit ${nf}`); // B3b1: MOON_OFF gained [1,1],[2,1] (the real moon-ray test needed them): 3.8% cannot fit
     console.log(`     gen level 1: ${fits.length}/${SEEDS} mazes with a stair, ${nf} cannot fit; upper rooms min/median/max ${srt[0]}/${srt[srt.length >> 1]}/${srt[srt.length - 1]}; stairs per maze 1; climb sides used ${[...ids].sort()}; level 0 unchanged except the host room`);
   });
   await t('gen level 1: golden hashes with the option ON (cross-machine drift guard)', () => {

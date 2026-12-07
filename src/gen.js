@@ -29,7 +29,7 @@ export const CELL = 8, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], ARCHS = ['chamber
 //   level-0 room cell to the level-1 cells it forbids: the moon ray (light.js MOON) travels 1.252 m east / .266 m south per metre of rise from the floor patch (y .75, x 1..6 m,
 //   z 1..5.5 m in the cell) and crosses the level-1 band (y LH .. LH + 4.75) 9..15 m east, 1.9..3.2 m south: dx 0..2 (dx 0 = directly below), dz 0 (dz 1 only for a far-south patch at the top of the band;
 //   adding [0,1],[1,1],[2,1] is the strict version: ~12% of mazes then cannot fit a stair, vs ~1.5%).
-export const LH = 8, STAIRS = [0, 1, 2, 3], MOON_OFF = [[0, 0], [1, 0], [2, 0]];
+export const LH = 8, STAIRS = [0, 2, 3], MOON_OFF = [[0, 0], [1, 0], [2, 0], [1, 1], [2, 1]];
 export const GRID = 10, PATH_MAX = 22, PATH_MIN = 12; // default grid size (cells per side) and the main path's length limits (rooms before END: at most PATH_MAX, at least PATH_MIN)
 export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1, cistern: 1, nave: 0, stair: 5 };
 export const rotMask = (m, r) => ((m << r) | (m >> (4 - r))) & 15;

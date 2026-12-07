@@ -2,24 +2,24 @@
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
-import { CELL, DX, DZ } from './gen.js';
+import { CELL, DX, DZ, LH } from './gen.js';
 import { bakeOpen } from './light.js';
 import { roomSector, roomInfo, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
-// Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side.
-export const roomAt = (m, x, z) => {
+// Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side. Second level (maze.cell1, only with the generator's option): y >= 6 reads level 1 (the stair is in both maps); y defaults to level 0.
+export const roomAt = (m, x, z, y = 0) => {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
-  return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : m.cell[cz * m.W + cx];
+  return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : (y >= 6 && m.cell1 || m.cell)[cz * m.W + cx];
 };
 export const nbrs = (m, id) => [...new Set(m.rooms[id].doors.map((d) => d.to))];
 // World centre of a door's edge (x, z), and of a room (x, z).
 export const doorAt = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL];
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
 export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
-export function update(st, m, x, z, have = new Set(), cap = CAP, yaw) {
-  const c = roomAt(m, x, z), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
+export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
+  const c = roomAt(m, x, z, y), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
   const by = (a, b) => dist(a) - dist(b) || a - b, r1 = nbrs(m, cur).sort(by), must = [cur, ...r1], pre = [];
   for (const d of m.rooms[cur].doors) {
     const [a, b] = doorAt(d);
@@ -39,7 +39,7 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw) {
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
-  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1], (z1 + 1) * CELL]];
+  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
 };
 // Sample range [[i0, j0, k0], [i1, j1, k1]] (half-open sample edges, mesh.js `core`) of room o inside its sector sec: its own cell box on the shared lattice, whole height. Neighbours get complementary ranges, so every edge is meshed once.
 export const coreOf = ({ dims, origin, vox }, o) => { const c = (x, a) => Math.min(dims[a], Math.max(0, Math.ceil((x - origin[a]) / vox - 1e-9))); return [[c(o.x * CELL, 0), 0, c(o.z * CELL, 2)], [c((o.x + o.w) * CELL, 0), dims[1], c((o.z + o.d) * CELL, 2)]]; };
@@ -61,11 +61,11 @@ export const shellsOf = (m, live, reach = 6, x, z) => {
   const L = new Set(live), S = new Set();
   for (const id of L) for (const d of m.rooms[id].doors) {
     L.has(d.to) || S.add(d.to);
-    for (let k = 0, x = d.cx, z = d.cz, c = id, s = d.side; k < reach; k++) {
-      const a = x + DX[s], b = z + DZ[s], n = a < 0 || b < 0 || a >= m.W || b >= m.H ? -1 : m.cell[b * m.W + a];
-      if (n < 0 || n != c && !m.rooms[c].doors.some((e) => e.cx == x && e.cz == z && e.side == s)) break;
+    for (let k = 0, x = d.cx, z = d.cz, c = id, s = d.side, l = d.lv | 0; k < reach; k++) { // the sightline stays on its level: a door's lv (the stair's upper door: 1) picks the cell map beyond it
+      const a = x + DX[s], b = z + DZ[s], e = m.rooms[c].doors.find((e) => e.cx == x && e.cz == z && e.side == s), v = e ? e.lv | 0 : l, n = a < 0 || b < 0 || a >= m.W || b >= m.H ? -1 : (v ? m.cell1 : m.cell)[b * m.W + a];
+      if (n < 0 || n != c && !e) break;
       L.has(n) || S.add(n);
-      x = a; z = b; c = n;
+      x = a; z = b; c = n; l = v;
     }
   }
   if (x != null) for (const id of S) for (const e of m.rooms[id].doors) L.has(e.to) || Math.hypot(...doorAt(e).map((c, i) => c - [x, z][i])) > 21 || S.add(e.to); // with a walker (x, z): no door within 21 m of him ends in a plug, the neighbour of a near shell door is a shell too
@@ -75,8 +75,8 @@ export const shellsOf = (m, live, reach = 6, x, z) => {
 // No decor, flora or collision. {id, vbuf, vcount, idx, cells} = the mesh.js result (16 B vertices: f32x3 + snorm8x4 normal, material 0; draw it like a room mesh, skipping the GPU proj pass), D / dims / origin / vox = the density grid (negative = air),
 // min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft.
 export const shellOf = (m, id) => {
-  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), dims = [o.w * CELL + 3, 8, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1);
-  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT, o.z * CELL], max: [(o.x + o.w) * CELL, TOP, (o.z + o.d) * CELL],
+  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv ? LH : 0, up = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3, 8 + up - lo, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a level-1 room: the same box lifted by LH; the stair: both levels (16 samples tall)
+  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL, TOP + up, (o.z + o.d) * CELL],
     well: { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } };
 };
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).

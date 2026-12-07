@@ -16,7 +16,7 @@ const sectorPrims = (G, { box: [l, u] }) => {
   return { prims: new Float32Array(L), count: L.length / STRIDE };
 };
 import { MOON } from '../src/light.js';
-import { plugsOf } from '../src/stream.js';
+import { plugsOf, roomAt, nbrs } from '../src/stream.js';
 import { collideG, collideAdd } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
@@ -444,6 +444,145 @@ const run = async (t) => {
     });
     stats.wall = `thinnest wall (first air to the cell edge) ${mnw.toFixed(2)} m at floor + .5, ${mnu.toFixed(2)} m at floor + 1.2 where a light well may thin it (+ the neighbour's own wall beyond the edge)`;
   });
+  // SECOND LEVEL (option ON, gen(seed, 10, 10, 1)): the stair hall and the upper rooms
+  const ON = new Map(), on = (i) => { if (!ON.has(i)) ON.set(i, gen(seedOf(i), 10, 10, 1)); return ON.get(i); }, onList = (n) => { const l = []; for (let i = 0; l.length < n && i < 4 * n + 20; i++) if (on(i).lv) l.push(i); return l; };
+  const N_ON = SW ? Math.min(SW, 60) : 8, LHm = 8;
+  const stairOf = (m) => { const st = m.rooms.find((r) => r.arch == 'stair'), fi = roomInfo(m, st.id), s = st.rot, cv = [DXS[s], DZS[s]], lat = s & 1 ? [0, 1] : [1, 0], P0 = [(fi.cell[0] + fi.cell[2]) / 2 - 8 * cv[0], (fi.cell[1] + fi.cell[3]) / 2 - 8 * cv[1]]; return { st, fi, pt: (u, l) => [P0[0] + u * cv[0] + l * lat[0], P0[1] + u * cv[1] + l * lat[1]], uo: (x, z) => (x - P0[0]) * cv[0] + (z - P0[1]) * cv[1] }; };
+  await t(`rooms: SECOND LEVEL caps, ${N_ON} ON mazes: stair + upper rooms <= 255 per sector, own <= 100, doors open on both sides (upper door at level 1), moon ray + lit floor in EVERY room, two stairs differ, tower walls`, () => {
+    let mxs = 0, mxo = 0, nst = 0, nup = 0; const hs = new Set();
+    for (const i of onList(N_ON)) {
+      const m = on(i), c = roomsOf(m), d = mkDens(m);
+      for (const o of m.rooms) {
+        const s = roomSector(m, o.id), f = c.info[o.id], lv = o.lv | 0, up = lv || o.arch == 'stair';
+        assert.ok(s.n <= 255 && s.own == c.own[o.id].length / 12 && s.own <= 100, `seed ${i} room ${o.id} ${o.arch}: sector ${s.n} own ${s.own}`);
+        mxs = Math.max(mxs, s.n); mxo = Math.max(mxo, s.own); nup += lv;
+        if (o.arch == 'stair') { nst++; hs.add(f.hash); }
+        for (const dr of o.doors) { // both sides of every door opening are air at body height, on the door's own level
+          const fd = f.doors.find((q) => q.to == dr.to), y = fd.p[1] + 1.2, [a, b] = [DXS[dr.side], DZS[dr.side]];
+          for (const k of [-1.5, -0.5, 0.5, 1.5]) assert.ok(d(fd.p[0] + a * k, y, fd.p[2] + b * k) < 0, `seed ${i} room ${o.id} door ${dr.to} (lv ${dr.lv | 0}) shut at ${k}`);
+          assert.ok(dr.lv ? fd.p[1] >= LHm : lv ? fd.p[1] >= LHm : fd.p[1] < 1, `door level ${fd.p[1]}`);
+        }
+        const [x0, z0, x1, z1] = f.litBox, top = TOP + (up ? LHm : 0);
+        assert.ok(f.fy >= 0 && (lv ? f.fy >= LHm : 1), `room ${o.id} fy ${f.fy}`);
+        for (const [a, b] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const p = [(x0 + x1) / 2 + a * (x1 - x0) / 4, f.lit[1], (z0 + z1) / 2 + b * (z1 - z0) / 4];
+          assert.ok(stand(d, ...p), `seed ${i} room ${o.id} ${o.arch}: lit point ${p} does not stand`);
+          let ok = false;
+          for (let t = 0; ; t += (t < 9 ? 0.1 : 0.5)) { const q = [p[0] + U[0] * t, p[1] + 0.05 + U[1] * t, p[2] + U[2] * t]; if (q[1] > top + 6) { ok = true; break; } if (d(...q) >= 0) break; }
+          assert.ok(ok, `seed ${i} room ${o.id} ${o.arch} (lv ${lv}): moon ray blocked from ${p}`);
+        }
+      }
+    }
+    assert.ok(nst >= 1 && nup >= 2 && hs.size >= Math.min(nst, 3), `stairs ${nst}, upper rooms ${nup}, distinct stair hashes ${hs.size}`);
+    stats.on = `${nst} stairs, ${nup} upper rooms, sector max ${mxs}, own max ${mxo}`;
+  });
+  await t(`rooms: STAIR flight, ${N_ON} ON mazes: riser <= .33 m along the whole flight (measured on the density), tread >= .38 m, headroom >= 2.2 m, the real walker climbs it and comes back down, every fall off the top landing / the flight ends on walkable floor connected to the lower door`, () => {
+    let mxr = 0, mnt = 9, nfall = 0;
+    for (const i of onList(N_ON)) {
+      const m = on(i), { st, fi, pt, uo } = stairOf(m), s = roomSector(m, st.id), dd = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), top = (x, z, y0 = 10) => { let y = y0; while (y > -1 && dd(x, y, z) <= 0) y -= 0.04; let lo = y, hi = y + 0.04; for (let k = 0; k < 7; k++) { const mid = (lo + hi) / 2; dd(x, mid, z) > 0 ? (lo = mid) : (hi = mid); } return lo; };
+      let lo = null, hi = null; for (let l = -2.6; l <= 2.6; l += 0.1) { const p = pt(3.5, l); if (dd(p[0], 1, p[1]) > 0) { if (lo === null) lo = l; hi = l; } }
+      const lane = (lo + hi) / 2; assert.ok(hi - lo > 2.4 && hi - lo < 3.4, `seed ${i}: lane width ${hi - lo}`);
+      let prev = null, run = 0;
+      for (let u = 1.2; u <= 12.6; u += 0.05) {
+        const p = pt(u, lane), y = top(p[0], p[1]);
+        for (let h = 0.1; h <= 2.2; h += 0.1) assert.ok(dd(p[0], y + h, p[1]) < 0, `seed ${i} u ${u.toFixed(2)}: headroom < ${h.toFixed(1)} over y ${y.toFixed(2)}`);
+        if (prev !== null) { const r = y - prev; if (Math.abs(r) > 0.1) { mxr = Math.max(mxr, r); if (run) mnt = Math.min(mnt, run); run = 0; } else run += 0.05; assert.ok(r <= 0.345 && r >= -0.05, `seed ${i} u ${u.toFixed(2)}: riser ${r.toFixed(3)}`); }
+        prev = y;
+      }
+      assert.ok(Math.abs(prev - 8) < 0.12 && top(...pt(1.2, lane)) < 0.1, `flight spans both levels (${prev}, ${top(...pt(1.2, lane))})`);
+      // the real walker: through the stair sector alone (host aisle included), up the lane and back down
+      { const g = collideG(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox)); let r; while (!(r = g.next()).done); collideAdd(s, r.value, false); }
+      const lowD = fi.doors.find((q) => !m.rooms[st.id].doors.find((e) => e.to == q.to).lv), upD = fi.doors.find((q) => m.rooms[st.id].doors.find((e) => e.to == q.to).lv), way = [[lowD.p[0], 0, lowD.p[2]], ...[1.1, 2.5, 3.8, 5.1, 6.4, 7.7, 9, 10.3, 11.6, 12.9, 14].map((u) => { const p = pt(u, lane); return [p[0], 0, p[1]]; }), [upD.p[0], 0, upD.p[2]]];
+      const walk = (ws, y0, tol = 0.45) => {
+        pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [ws[0][0], y0 + 0.02, ws[0][2]]; pl.P[11] = pl.P[1] + 1.7;
+        for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
+        for (const w of ws.slice(1)) { let best = 1e9, stall = 0, n = 0; for (; n < 1200; n++) { const dist = Math.hypot(w[0] - pl.P[0], w[2] - pl.P[2]); if (dist < tol) break; pl.step(1, 0, Math.atan2(w[2] - pl.P[2], w[0] - pl.P[0]), 0, 0, 1 / 60); if (dist < best - 0.01) { best = dist; stall = 0; } else if (++stall > 180) assert.fail(`seed ${i}: snagged ${dist.toFixed(2)} m from ${w} (walker at ${[pl.P[0], pl.P[1], pl.P[2]].map((v) => v.toFixed(2))}, route ${ws.map((q) => q.map((v) => v.toFixed(1)))}; cell ${fi.cell} rot ${st.rot} lane ${lane.toFixed(2)} lo ${lo.toFixed(2)} hi ${hi.toFixed(2)} u(walker) ${uo(pl.P[0], pl.P[2]).toFixed(2)} pt(1.1,lane) ${pt(1.1, lane).map((v) => v.toFixed(2))} top ahead ${[0.2, 0.5, 1].map((s) => top(pl.P[0] + 0, pl.P[2] + s, 3).toFixed(2))})`); } assert.ok(n < 1200, `seed ${i}: did not reach ${w}`); }
+      };
+      walk(way, 0); assert.ok(pl.P[1] > 7.9 && pl.P[1] < 8.2 && pl.P[6] == 1, `seed ${i}: up the stair, y ${pl.P[1]}`);
+      walk([...way].reverse().map((w) => [w[0], 0, w[2]]), 8); assert.ok(Math.abs(pl.P[1]) < 0.15 && pl.P[6] == 1, `seed ${i}: back down, y ${pl.P[1]}`);
+      // no strand: from points of the top landing, the flight edges and the aisle edge the walker steps off in every direction and settles; wherever it ends is walkable ground connected to the lower door (density BFS from the door) and inside the hall
+      const starts = [];
+      for (const u of [12.5, 13.6, 14.9, 3, 6.4, 10]) for (const l of [-2.6, -1.4, 1.4, 2.6, lane + 1.7, lane - 1.7, lane]) { const p = pt(u, l), y = top(p[0], p[1]); if (y > -0.05 && y < 8.1 && stand(dd, p[0], y, p[1])) starts.push([p[0], y, p[1]]); }
+      for (const [sx, sy, sz] of starts.filter((_, k) => k % 3 == i % 3)) for (const a of [0, 1.5708, 3.1416, 4.7124]) {
+        pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [sx, sy + 0.02, sz]; pl.P[11] = pl.P[1] + 1.7;
+        for (let it = 0; it < 20; it++) pl.step(0, 0, a, 0, 0, 1 / 60);
+        for (let it = 0; it < 150; it++) pl.step(1, 0, a, 0, 0, 1 / 60); // 2.5 s walking off
+        for (let it = 0; it < 90; it++) pl.step(0, 0, a, 0, 0, 1 / 60);
+        const [x, y, z] = [pl.P[0], pl.P[1], pl.P[2]], cell = roomAt(m, x, z, y);
+        assert.ok(pl.P[6] == 1 && y > -0.1 && y < 8.6 && (cell == st.id || m.rooms[cell]?.lv && y > 7.9 || y < 0.5 && st.doors.some((e) => e.to == cell && !e.lv)), `seed ${i}: from ${[sx, sy, sz].map((v) => v.toFixed(1))} dir ${a}: ended ${[x, y, z].map((v) => v.toFixed(2))} grounded ${pl.P[6]} in room ${cell}`);
+        if (y < 0.5 && cell != st.id) { // walked out of the lower door into the host room: level-0 floor, grounded
+        } else if (y < 0.5) { // on the lower floor (the aisle): the walker walks on to the foot of the flight and out of the lower door
+          const u0 = uo(x, z), a0 = pt(u0, 0), a1 = pt(u0, 1), lc = (x - a0[0]) * (a1[0] - a0[0]) + (z - a0[1]) * (a1[1] - a0[1]), f1 = pt(0.9, lc), f0 = pt(0.9, 0); // along the aisle to the foot (not across the flight's side), then out
+          walk([[x, 0, z], [f1[0], 0, f1[1]], [f0[0], 0, f0[1]], way[0]], y); assert.ok(Math.abs(pl.P[1]) < 0.15, `seed ${i}: from the aisle at ${[x, y, z].map((v) => v.toFixed(2))} the walker did not reach the lower door`);
+        } else if (cell != st.id) { assert.ok(y > 7.9); // walked on through the upper door into an upper room: level-1 floor, connected to the landing by that door
+        } else { // on the flight or the top landing: the real walker goes on down the lane to the lower door
+          const u = uo(x, z), m1 = pt(u > 12.3 ? 12.9 : u, lane), k1 = Math.min(0.4, Math.hypot(m1[0] - x, m1[1] - z)) / (Math.hypot(m1[0] - x, m1[1] - z) || 1), ws = [[x + (m1[0] - x) * k1, 0, z + (m1[1] - z) * k1], [m1[0], 0, m1[1]], ...way.slice(1, -1).filter((w) => uo(w[0], w[2]) < u - 0.5).reverse(), way[0]];
+          walk(ws, y); assert.ok(Math.abs(pl.P[1]) < 0.15, `seed ${i}: from the flight at ${[x, y, z].map((v) => v.toFixed(2))} the walker did not get down (y ${pl.P[1]})`);
+        }
+        nfall++;
+      }
+    }
+    stats.flight = `max riser ${mxr.toFixed(3)} m, min tread ${mnt.toFixed(2)} m, ${nfall} step-off runs`;
+  });
+  // NO-STRAND, complete: the real walker (player.step) steps off every standable 0.5 m cell of the stair hall (both flight sides at every height, the mid landing, the whole top landing incl. the parapet gap, the aisle) and of every upper room in the 4 axis directions; wherever it ends it stands in air with rock under it, inside the world, grounded, on ground the density BFS connects to the spawn
+  const N_NS = SW ? Math.min(SW, 12) : 3;
+  await t(`rooms: SECOND LEVEL no strand, ${N_NS} ON mazes: the walker stepping off every standable 0.5 m cell of the stair hall and the upper rooms ends grounded on ground connected to the spawn, inside the world, not wedged`, () => {
+    const load = (m, ids) => ids.forEach((id, k) => { const s = roomSector(m, id), g = collideG(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox)); let r; while (!(r = g.next()).done); collideAdd(s, r.value, k > 0); });
+    let ns = 0, nstair = 0, nup = 0, nrooms = 0, nsk = 0;
+    for (const i of onList(N_NS)) {
+      const m = on(i), d = mkDens(m), c = roomsOf(m), { st, fi, uo } = stairOf(m), B0 = bfs(m, d), upD = fi.doors.find((q) => st.doors.find((e) => e.to == q.to).lv), B1 = bfs(m, d, [upD.p[0], upD.p[1], upD.p[2]]),
+        at = (B, x, z, y, tol = 0.6) => { const ix = Math.round((x - B.sp[0]) / 0.4), iz = Math.round((z - B.sp[2]) / 0.4), r = Math.ceil(tol / 0.4); for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { const v = B.N.get(B.key(ix + a, iz + b)); if (v != null && Math.abs(v - y) < (tol > 0.6 ? 1.2 : 0.6)) return true; } return false; }, // tol > .6: the wide check for a walker standing on a heap / hugging a wall (1 m, 1.2 m up or down)
+        top = (x, z) => { let y = 10; while (y > -1 && d(x, y, z) <= 0) y -= 0.08; return y < -0.9 ? null : y + 0.04; };
+      const { pt } = stairOf(m); let lo = null, hi = null; for (let l = -2.6; l <= 2.6; l += 0.1) { const p = pt(3.5, l); if (d(p[0], 1, p[1]) > 0) { if (lo === null) lo = l; hi = l; } }
+      const lane = (lo + hi) / 2;
+      const offs = (ids, starts, tag) => {
+        load(m, ids);
+        for (const [sx, sy, sz] of starts) for (const a of [0, 1.5708, 3.1416, 4.7124]) {
+          pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [sx, sy + 0.02, sz]; pl.P[11] = pl.P[1] + 1.7;
+          for (let it = 0; it < 20; it++) pl.step(0, 0, a, 0, 0, 1 / 60);
+          for (let it = 0; it < 100; it++) pl.step(1, 0, a, 0, 0, 1 / 60);
+          for (let it = 0; it < 60; it++) pl.step(0, 0, a, 0, 0, 1 / 60);
+          const [x, y, z] = [pl.P[0], pl.P[1], pl.P[2]], w = `${tag} seed ${i}: from ${[sx, sy, sz].map((v) => v.toFixed(2))} dir ${a}: ended ${[x, y, z].map((v) => v.toFixed(2))}`;
+          assert.ok(Number.isFinite(x + y + z) && pl.P[6] == 1 && y > -0.12 && y < 9 && roomAt(m, x, z, y) >= 0, `${w} grounded ${pl.P[6]} room ${roomAt(m, x, z, y)}`);
+          const gnd = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([a, b]) => d(x + a, y - 0.45, z + b) > 0); // rock under the capsule's foot circle (it may hang its edge over the lane side)
+          assert.ok(gnd && d(x, y + 0.9, z) < 0 && d(x, y + 1.5, z) < 0, `${w} is wedged in rock or hangs in air (${gnd} ${d(x, y + 0.9, z).toFixed(2)} ${d(x, y + 1.5, z).toFixed(2)})`);
+          if (tag != 'stair' && !(at(B0, sx, sz, sy) || at(B1, sx, sz, sy))) nsk++; // an upper-room start the BFS itself cannot reach (a pocket behind a heap): nothing to be connected from (every stair-hall start is checked)
+          else if (!(at(B0, x, z, y, 1) || at(B1, x, z, y, 1))) { // (within 1 m of BFS ground at the same height: the BFS keeps .25 m clearance at its centre, the walker may hug a wall) // the BFS does not hop the flight's steps: on the flight / its top edge the real walker must go on down the lane to the foot, where B0 (from the spawn) takes over
+            assert.ok(roomAt(m, x, z, y) == st.id, `${w} is on ground the BFS does not connect to the spawn`);
+            const u = uo(x, z), p0 = pt(u, 0), p1 = pt(u, 1), lc = (x - p0[0]) * (p1[0] - p0[0]) + (z - p0[1]) * (p1[1] - p0[1]), low = y < 0.5, ld = fi.doors.find((q) => !st.doors.find((e) => e.to == q.to).lv).p,
+              ws = [[x, y, z], ...(low ? [pt(0.9, lc), pt(0.9, 0), [ld[0], ld[2]]] : [pt(u > 12.3 ? 12.9 : u, lane), ...[11.6, 10.3, 9, 7.7, 6.4, 5.1, 3.8, 2.5, 1.2, 0.5].filter((v) => v < u - 0.4).map((v) => pt(v, lane))])]; // the aisle: along the aisle to the foot and out of the lower door (B0 reaches it)
+            pl.step(0, 0, 0, 0, 0, 1 / 60);
+            for (const q of ws.slice(1)) for (let n = 0; n < 600 && Math.hypot(q[0] - pl.P[0], q[1] - pl.P[2]) > 0.45; n++) pl.step(1, 0, Math.atan2(q[1] - pl.P[2], q[0] - pl.P[0]), 0, 0, 1 / 60);
+            assert.ok(pl.P[1] < 0.5 && pl.P[6] == 1 && (low ? Math.hypot(pl.P[0] - ld[0], pl.P[2] - ld[2]) < 0.7 : at(B0, pl.P[0], pl.P[2], pl.P[1])), `${w}: walking down the lane ended at ${[pl.P[0], pl.P[1], pl.P[2]].map((v) => v.toFixed(2))}, not on the spawn-connected foot (low ${low}, door ${ld.map((v) => v.toFixed(2))}, via ${ws.slice(1).map((q) => q.map((v) => v.toFixed(1)))})`);
+          }
+          ns++;
+        }
+      };
+      { // the stair hall: every standable cell of the footprint, its own sector plus its neighbours (the live set around the stair)
+        const starts = [], [x0, z0, x1, z1] = fi.cell;
+        for (let x = x0 + 0.5; x < x1; x += 0.5) for (let z = z0 + 0.5; z < z1; z += 0.5) { const y = top(x, z); if (y !== null && y > -0.05 && y < 8.1 && uo(x, z) > 0.8 && uo(x, z) < 15.3 && stand(d, x, y, z)) starts.push([x, y, z]); }
+        assert.ok(starts.length > 100 && starts.some((q) => q[1] > 7.9) && starts.some((q) => q[1] > 3.5 && q[1] < 4.2) && starts.some((q) => q[1] < 0.1), `seed ${i}: stair starts ${starts.length}`);
+        offs([st.id, ...nbrs(m, st.id)], starts, 'stair'); nstair += starts.length;
+      }
+      for (const o of m.rooms.filter((q) => q.lv)) { // every upper room: every standable cell, the room with its neighbours
+        const f = c.info[o.id], starts = [];
+        for (let x = o.x * CELL + 0.5; x < (o.x + 1) * CELL; x += 0.5) for (let z = o.z * CELL + 0.5; z < (o.z + 1) * CELL; z += 0.5) if (stand(d, x, f.fy, z)) starts.push([x, f.fy, z]);
+        assert.ok(starts.length > 20, `seed ${i} room ${o.id}: only ${starts.length} standable cells`);
+        offs([o.id, ...nbrs(m, o.id)], starts, `upper ${o.id}`); nup += starts.length; nrooms++;
+      }
+    }
+    stats.strand = `${ns} step-off runs (${nstair} stair-hall cells, ${nup} cells of ${nrooms} upper rooms, x4 directions; ${nsk} runs start on cells the BFS itself does not reach and are checked for grounded / not wedged / in the world only)`;
+  });
+  await t(`rooms: SECOND LEVEL walk,${Math.min(N_ON, 4)} ON mazes: density BFS (walker clearance) from the spawn reaches every level-0 room and the stair's lower door, a second BFS from the upper door reaches every upper room and door on level 1 (the flight itself is walked by the real walker in the flight test)`, () => {
+    for (const i of onList(Math.min(N_ON, 4))) {
+      const m = on(i), d = mkDens(m), c = roomsOf(m), B0 = bfs(m, d), { st } = stairOf(m), upD = c.info[st.id].doors.find((q) => st.doors.find((e) => e.to == q.to).lv), B1 = bfs(m, d, [upD.p[0], upD.p[1], upD.p[2]]),
+        at = (B, x, z, y, tol = 0.6) => { const ix = Math.round((x - B.sp[0]) / 0.4), iz = Math.round((z - B.sp[2]) / 0.4), r = Math.ceil(tol / 0.4); for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { const v = B.N.get(B.key(ix + a, iz + b)); if (v != null && Math.abs(v - y) < 0.6) return true; } return false; };
+      for (const o of m.rooms) {
+        const f = c.info[o.id]; if (o.arch != 'stair') assert.ok(at(o.lv ? B1 : B0, f.lit[0], f.lit[2], f.lit[1]), `seed ${i} room ${o.id} ${o.arch} lv ${o.lv | 0} not reached`);
+        for (const dr of f.doors) assert.ok(at(dr.p[1] > 1 ? B1 : B0, dr.p[0], dr.p[2], dr.p[1]), `seed ${i} door ${o.id}-${dr.to} not walked`);
+      }
+    }
+  });
   await t('rooms: REAL pipeline, 4 seeds: sector grids (CPU twin) -> sdf.collideG/collideAdd -> player.step walks from the spawn through 3 rooms across 2 doorways without snagging or falling', () => {
     let done = 0;
     {
@@ -478,6 +617,7 @@ const run = async (t) => {
   });
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
   console.log(`     rooms: ${stats.var}\n     rooms: ${stats.wall}\n     rooms: END view ${stats.endView}`);
+  console.log(`     rooms: second level ${stats.on}; flight ${stats.flight}; no strand ${stats.strand}`);
   console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: variety ${stats.var2}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
   await t('views: rew (outside the cistern door, looking in) and rew1 (inside, across the water) of seeds 1, 7, 22, 42: both in free air at 1.6 m, both look at the cistern patch, rew1 stands inside the cell, the two differ', () => {

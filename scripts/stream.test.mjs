@@ -498,6 +498,75 @@ const run = async (t) => {
     console.log(`     settled views: ${views_}, nearest plug ${worst.toFixed(1)} m`);
     assert.ok(early > 0, 'negative control: at least one pose shows a fade while the live rooms stream in');
   });
+  // SECOND LEVEL (option ON: gen(seed, 10, 10, 1)): level-aware lookup / neighbours / live set / shadow window / shells; the default (y omitted) is level 0
+  const NO = SW ? Math.min(SW, 60) : 6, ONL = []; for (let i = 0; ONL.length < NO && i < 6 * NO + 20; i++) { const m = gen(seedOf(i), 10, 10, 1); if (m.lv) ONL.push(m); }
+  await t(`stream: SECOND LEVEL, ${NO} ON mazes: roomAt(x, z, y) reads level 1 at y >= 6 (stair in both), nbrs / update cross the stair, live <= CAP with a stair in the set, shadow box holds both levels, stair + upper-room shells (samples stated), door-axis sightlines stay on their level, plugs`, () => {
+    let wl = 0, ws = 0, wsm = 0, nsh = 0, upSamples = 0, stSamples = 0, nd = 0;
+    for (const m of ONL) {
+      const st = m.rooms.find((o) => o.arch == 'stair'), ups = m.rooms.filter((o) => o.lv), [sx, sz] = mid(m, st.id), host = st.doors.find((d) => !d.lv).to;
+      assert.equal(roomAt(m, sx, sz), st.id); assert.equal(roomAt(m, sx, sz, 8), st.id); // the stair is in both maps
+      for (const o of ups) { const [x, z] = mid(m, o.id); assert.equal(roomAt(m, x, z, 8.5), o.id); assert.equal(roomAt(m, x, z, 0), m.cell[Math.floor(z / CELL) * m.W + Math.floor(x / CELL)]); assert.notEqual(roomAt(m, x, z, 0), o.id); assert.ok(nbrs(m, o.id).length >= 1 && nbrs(m, o.id).every((n) => m.rooms[n].lv || n == st.id)); }
+      assert.deepEqual(nbrs(m, st.id).sort((a, b) => a - b), [host, ...st.doors.filter((d) => d.lv).map((d) => d.to)].sort((a, b) => a - b));
+      // the walker stands on the top landing / in an upper room / at the foot: the live set keeps current + ring 1 (through the stair), cap respected
+      for (const [x, z, y, want] of [[sx, sz, 8, st.id], [sx, sz, 0, st.id], ...ups.map((o) => [...mid(m, o.id), 8.5, o.id])]) {
+        const u = update(mk(), m, x, z, new Set(), CAP, undefined, y);
+        assert.equal(u.cur, want); assert.ok(u.live.length <= CAP && u.live[0] == want && nbrs(m, want).every((n) => u.live.includes(n)), `maze ${m.seed} cur ${want}`);
+        wl = Math.max(wl, u.live.length); wsm = Math.max(wsm, u.live.reduce((a, id) => a + roomSector(m, id).dims.reduce((p, q) => p * q, 1), 0)); if (u.live.includes(st.id)) ws = Math.max(ws, u.live.reduce((a, id) => a + (m.rooms[id].lv || m.rooms[id].arch == 'stair' ? 1 : 0), 0));
+      }
+      const box = shadowBox(m, [st.id, ...ups.map((o) => o.id)]); assert.ok(box[0][1] <= -1.4 && box[1][1] >= 12.75, `shadow box y ${box[0][1]}..${box[1][1]}`); assert.ok(shadowBox(m, [0])[1][1] < 8, 'a level-0 window keeps its y range');
+      // sector cores of the stair and an upper room sit inside their sectors (complementary edges)
+      for (const o of [st, ups[0]]) { const s = roomSector(m, o.id), [a, b] = coreOf(s, o); assert.ok(a[0] < b[0] && a[2] < b[2] && b[0] <= s.dims[0] && b[2] <= s.dims[2] && b[1] == s.dims[1]); }
+      // shells
+      for (const o of [st, ...ups.slice(0, 3)]) {
+        const h = shell(m, o.id), f = roomInfo(m, o.id), n = h.dims[0] * h.dims[1] * h.dims[2]; nsh++;
+        if (o == st) stSamples = Math.max(stSamples, n); else upSamples = Math.max(upSamples, n);
+        assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16 && h.min[1] <= (o.lv ? 8 : -1) && h.max[1] >= TOP + (o.lv || o == st ? 8 : 0), `shell ${o.id} ${o.arch}`);
+        for (const d of f.doors) for (const k of [-2, -1, 0, 1]) { const s = o.doors.find((q) => q.to == d.to).side; assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `maze ${m.seed} ${o.arch} ${o.id} door ${d.to} shell density at ${k}`); }
+        const q = f.open; assert.ok(fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && h.well.open === f.open, `${o.id} breach`);
+        assert.ok(tri(h, f.lit[0], f.lit[1] + 1, f.lit[2]) < 0, `${o.arch} ${o.id}: shell lit patch open`);
+      }
+      // the live set round the top landing and the foot of the stair; shells of the rest; door-axis rays stay on their level and meet live / shell geometry or leave the maze
+      for (const [x, z, y] of [[sx, sz, 8], [...mid(m, host), 0]]) {
+        const u = update(mk(), m, x, z, new Set(), CAP, undefined, y), live = new Set(u.live), sh = new Set(shellsOf(m, u.live));
+        assert.ok(sh.size && [...sh].every((v) => !live.has(v)) && shellsOf(m, u.live).every((v, k, a) => !k || a[k - 1] < v));
+        for (const id of live) for (const d of m.rooms[id].doors) {
+          const [px, fy, pz] = roomInfo(m, id).doors.find((q) => q.to == d.to).p, lvl = d.lv | 0; nd++;
+          for (let t = 0.25; t <= 40; t += 0.5) {
+            const px2 = px + DX[d.side] * t, pz2 = pz + DZ[d.side] * t, r = roomAt(m, px2, pz2, lvl ? 8 : 0);
+            if (r < 0) break;
+            assert.ok(live.has(r) || sh.has(r), `maze ${m.seed}: door ${id}-${d.to} (lv ${lvl}) ray ends in a plug at ${t} m (room ${r})`);
+            if ((live.has(r) ? fine(m, px2, fy + 1.5, pz2, r) : tri(shell(m, r), px2, fy + 1.5, pz2)) > 0) break;
+          }
+        }
+        // plug rule: every door of a drawn room whose neighbour is neither built nor a shell gets a quad; nothing else
+        const info = (id) => roomInfo(m, id), S = new Set([...live, ...sh]), P = plugsShell(m, info, [...live], new Set(live), [...sh]);
+        assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
+        for (let i = 0; i < P.quads.length; i += 8) assert.ok(P.quads[i + 1] > -1 && P.quads[i + 1] < 12, 'plug height');
+      }
+      // shellTick with the stair in the live set: <= 1 build per call, <= SHC held
+      { const u = update(mk(), m, sx, sz, new Set(), CAP, undefined, 8), built = new Set(u.live.filter((id) => id == st.id || nbrs(m, st.id).includes(id))), ss = new Map(); let held = 0;
+        for (let f = 0; f < 400; f++) { const r = shellTick(m, ss, u.live, built, sx, sz, f / 60, false); if (r.build >= 0) { assert.ok(!ss.has(r.build)); ss.set(r.build, -1); } held = Math.max(held, ss.size); }
+        assert.ok(held <= SHC && held > 0, 'shells held ' + held); }
+    }
+    console.log(`  second level: ${ONL.length} mazes, ${nsh} shells; stair shell samples ${stSamples} (19 x 16 x 11), upper-room shell samples ${upSamples} (11 x 8 x 11); worst live ${wl} rooms (CAP ${CAP}) = ${wsm} density samples (f16 ${(wsm * 2 / 1e6).toFixed(2)} MB; the nave test's worst without a stair is 146160); most level-1 rooms + stair live at once ${ws}; ${nd} door-axis rays`);
+    assert.ok(wl <= CAP && stSamples > 0 && stSamples <= 3400 && upSamples <= 1000);
+  });
+  // LIVE BUDGET (stair): the walker in the stair room at the foot, on the flight, on the mid and the top landing, every yaw (and none), the previous live set already built (have) = the fullest live set update returns; density samples = the sector grids of the live rooms (what main.js holds)
+  const LIVE_MAX = 830000; // measured worst: 709,296 over the default 6 mazes (10 rooms), 815,136 over the SWEEP=500 60 mazes (12 rooms = CAP, 1.63 MB at f16)
+  await t(`stream: SECOND LEVEL live budget, ${ONL.length} ON mazes: the worst live set with the walker in the stair hall / on the top landing stays <= ${LIVE_MAX} density samples`, () => {
+    let wsm = 0, wl = 0, wtop = 0, at = '';
+    for (const m of ONL) {
+      const st = m.rooms.find((o) => o.arch == 'stair'), [sx, sz] = mid(m, st.id), sam = (id) => roomSector(m, id).dims.reduce((p, q) => p * q, 1), s = mk();
+      for (const [y, top] of [[0, 0], [3.8, 0], [8, 1]]) for (let dx = -6; dx <= 6; dx += 3) for (let dz = -6; dz <= 6; dz += 3) for (const yaw of [undefined, 0, 0.785, 1.571, 2.356, 3.1416, 3.927, 4.712, 5.498]) {
+        const x = sx + dx, z = sz + dz; if (roomAt(m, x, z, y) != st.id) continue;
+        const u = update(s, m, x, z, new Set(s.live), CAP, yaw, y), n = u.live.reduce((a, id) => a + sam(id), 0);
+        assert.ok(u.cur == st.id && u.live.length <= CAP, `maze ${m.seed} stair live ${u.live.length}`);
+        if (n > wsm) { wsm = n; at = `maze ${m.seed} y ${y} yaw ${yaw}`; } wl = Math.max(wl, u.live.length); if (top) wtop = Math.max(wtop, n);
+      }
+    }
+    console.log(`  live budget with the walker in the stair hall: worst ${wsm} density samples = ${(wsm * 2 / 1e6).toFixed(2)} MB at f16 (${(wsm * 4 / 1e6).toFixed(2)} MB at f32), ${wl} rooms (${at}); on the top landing ${wtop}`);
+    assert.ok(wsm > 0 && wsm <= LIVE_MAX && wtop > 0, `live budget ${wsm}`);
+  });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('stream.test.mjs')) {
