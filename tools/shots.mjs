@@ -213,7 +213,9 @@ try {
       const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight], canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height], css: [document.querySelector('canvas').clientWidth, document.querySelector('canvas').clientHeight] }));
       if (walk.error) throw new Error(walk.error);
       if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
-      console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk, env })));
+      const { diag, ...walkRest } = walk; // A1 stall probe: the walk's diag block (src/main.js `dg`) goes on its own lines, MEASURE stays as before
+      console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk: walkRest, env })));
+      if (diag) { const { tail, samples, ...dg0 } = diag; console.log('WALKDIAG ' + JSON.stringify(dg0)); console.log('WALKDIAG.tail ' + JSON.stringify(tail)); console.log('WALKDIAG.samples ' + JSON.stringify(samples)); }
     } finally { clearInterval(tw); }
     for (const l of logs) console.log('   ' + l);
   };
