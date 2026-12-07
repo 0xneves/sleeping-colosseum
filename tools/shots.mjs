@@ -153,7 +153,7 @@ try {
     return V;
   };
   const shootViews = async (seed) => {
-    const m = gen(seed), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
+    const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
     await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });

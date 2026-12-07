@@ -1,6 +1,7 @@
 // Room streaming logic (src/stream.js): live set, LRU cap, eviction safety, build order, cell lookup, deterministic regeneration, time slicer.
 import assert from 'node:assert/strict';
-import { gen, CELL, DX, DZ } from '../src/gen.js';
+import { gen as gen0, CELL, DX, DZ, LH } from '../src/gen.js';
+const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the second level is ON unless a test passes lv = 0
 import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
@@ -96,8 +97,9 @@ const run = async (t) => {
       const m = gen(seedOf(s));
       for (const r of m.rooms) for (const d of r.doors) {
         const [x, z] = doorAt(d);
-        assert.equal(roomAt(m, x - DX[d.side] * 0.01, z - DZ[d.side] * 0.01), r.id);
-        assert.equal(roomAt(m, x + DX[d.side] * 0.01, z + DZ[d.side] * 0.01), d.to);
+        const y = (d.lv | 0) * LH; // a level-1 door (an upper room's, or the stair's upper door) is read on level 1
+        assert.equal(roomAt(m, x - DX[d.side] * 0.01, z - DZ[d.side] * 0.01, y), r.id);
+        assert.equal(roomAt(m, x + DX[d.side] * 0.01, z + DZ[d.side] * 0.01, y), d.to);
         n++;
       }
     }
@@ -550,6 +552,22 @@ const run = async (t) => {
     }
     console.log(`  second level: ${ONL.length} mazes, ${nsh} shells; stair shell samples ${stSamples} (19 x 16 x 11), upper-room shell samples ${upSamples} (11 x 8 x 11); worst live ${wl} rooms (CAP ${CAP}) = ${wsm} density samples (f16 ${(wsm * 2 / 1e6).toFixed(2)} MB; the nave test's worst without a stair is 146160); most level-1 rooms + stair live at once ${ws}; ${nd} door-axis rays`);
     assert.ok(wl <= CAP && stSamples > 0 && stSamples <= 3400 && upSamples <= 1000);
+  });
+  // THE SHIPPED CONFIGURATION: src/main.js builds gen(seed, GRID, GRID, 1), reads / streams with the walker's y, and its respawn box holds the upper level (the box expression is taken from main.js itself)
+  await t(`stream: SHIPPED level ON (src/main.js): maze option, y reaches roomAt / update, respawn box holds the upper level; same (x, z) streams the level of y, ${ONL.length} ON mazes`, () => {
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), bx = /bnd = (\[\[.*?\]\])/.exec(src);
+    assert.ok(/maze = gen\(seed, GRID, GRID, 1\)/.test(src) && /roomAt\(maze, P\[0\], P\[2\], P\[1\]\)/.test(src) && /have, undefined, [^;]*cam\.yaw, fx\[1\]\)/.test(src), 'main.js passes the level option and y');
+    assert.ok(bx, 'respawn box found in main.js');
+    for (const m of ONL) {
+      const [lo, hi] = new Function('maze', 'CELL', 'LH', 'return ' + bx[1])(m, CELL, LH), ups = m.rooms.filter((o) => o.lv), st = m.rooms.find((o) => o.arch == 'stair');
+      assert.ok(ups.length >= 2 && hi[1] >= TOP + LH + 4 && lo[1] <= -3, `box y ${lo[1]}..${hi[1]}`);
+      for (const o of [st, ...ups]) { const I = roomInfo(m, o.id); assert.ok(I.cell[0] > lo[0] && I.cell[2] < hi[0] && I.cell[1] > lo[2] && I.cell[3] < hi[2] && I.fy + 1.6 < hi[1] && I.open[1] < hi[1], `maze ${m.seed} room ${o.id} inside the box`); }
+      for (const o of ups) {
+        const [x, z] = mid(m, o.id), low = m.cell[Math.floor(z / CELL) * m.W + Math.floor(x / CELL)], a = update(mk(), m, x, z, new Set(), CAP, undefined, LH + 0.5), b = update(mk(), m, x, z, new Set(), CAP, undefined, 0.5);
+        assert.equal(a.cur, o.id); assert.equal(b.cur, low >= 0 ? low : m.spawn); assert.notEqual(a.cur, b.cur); // y 8.5 streams the upper room, y 0.5 the level-0 room below (or the spawn when nothing is below)
+        assert.ok(a.live[0] == o.id && nbrs(m, o.id).every((n) => a.live.includes(n)));
+      }
+    }
   });
   // LIVE BUDGET (stair): the walker in the stair room at the foot, on the flight, on the mid and the top landing, every yaw (and none), the previous live set already built (have) = the fullest live set update returns; density samples = the sector grids of the live rooms (what main.js holds)
   const LIVE_MAX = 830000; // measured worst: 709,296 over the default 6 mazes (10 rooms), 815,136 over the SWEEP=500 60 mazes (12 rooms = CAP, 1.63 MB at f16)

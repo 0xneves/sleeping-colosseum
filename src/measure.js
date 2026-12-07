@@ -59,9 +59,9 @@ export const plugDists = (m, info, built, cam, yaw, th = 1.216, far = 40) => {
     const h = Math.hypot(vx, vz);
     if (f < 0.1 || l - d.w / 2 > f * th || h > far) continue;
     const tx = d.p[0] - ox * 0.05, tz = d.p[2] - oz * 0.05, k = Math.max(2, Math.ceil(Math.hypot(tx - cam[0], tz - cam[2]) / 0.25));
-    let a = roomAt(m, cam[0], cam[2]), ok = a == id || a >= 0 && built.has(a);
+    let a = roomAt(m, cam[0], cam[2], cam[1]), ok = a == id || a >= 0 && built.has(a);
     for (let i = 1; ok && i <= k; i++) {
-      const x = cam[0] + (tx - cam[0]) * i / k, z = cam[2] + (tz - cam[2]) * i / k, b = roomAt(m, x, z);
+      const x = cam[0] + (tx - cam[0]) * i / k, z = cam[2] + (tz - cam[2]) * i / k, b = roomAt(m, x, z, cam[1] + (d.p[1] - cam[1]) * i / k);
       if (b == a) continue;
       const g = b >= 0 && built.has(b) && info(a).doors.find((q) => q.to == b && Math.hypot(x - q.p[0], z - q.p[2]) <= q.w / 2 + 0.3);
       if (!g) ok = false; a = b;

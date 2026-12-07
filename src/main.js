@@ -1,6 +1,6 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
-import { gen, CELL } from './gen.js';
+import { gen, CELL, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
 import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, FADE, job, pump, bakeOpenG } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
@@ -23,10 +23,10 @@ async function main() {
   if (!g) return;
   if (DEV) window.__trk = trackDevice(g.device); // DEV: live GPU buffer / texture accounting (window.__walk's memory estimate); every DEV hook hangs off window so none of it survives in the release
   // World: seed = ?seed= (unsigned integer) or a fresh random uint32 per load. gen(seed) -> maze; rooms are built one at a time as mini-sectors by `build` below and streamed around the walker (src/stream.js decides which).
-  const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed), V = views(maze);
+  const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed, GRID, GRID, 1), V = views(maze);
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0 });
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
-  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9, maze.H * CELL + 2]]; // respawn box = the maze extent
+  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9 + LH, maze.H * CELL + 2]]; // respawn box = the maze extent
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
@@ -137,7 +137,7 @@ async function main() {
     if (DEV) dbg.c0 = performance.now(); // DEV: main-thread work of this frame callback (cpuFrame)
     const dt = mmin((now - last) / 1000, 0.05); last = now;
     if (DEV && walk) {
-      const w = walk.way[walk.i], dx = w[0] - P[0], dz = w[2] - P[2], d = Math.hypot(dx, dz), W = walk, id = roomAt(maze, P[0], P[2]);
+      const w = walk.way[walk.i], dx = w[0] - P[0], dz = w[2] - P[2], d = Math.hypot(dx, dz), W = walk, id = roomAt(maze, P[0], P[2], P[1]);
       W.pn && W.gaps.push(now - W.pn); W.pn = now;
       { const m = window.__mem(); if (m.totalBytes > W.peak.totalBytes) W.peak = m; }
       if (id != W.seen.at(-1)) W.seen.push(id);
@@ -173,7 +173,7 @@ async function main() {
     }
     fr++;
     {
-      const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have, undefined, DEV && qs.has('old') ? undefined : cam.yaw), pm = DEV && performance.now();
+      const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have, undefined, DEV && qs.has('old') ? undefined : cam.yaw, fx[1]), pm = DEV && performance.now();
       cur = r.cur;
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }

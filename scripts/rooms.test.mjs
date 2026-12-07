@@ -2,7 +2,8 @@
 // capsule walkability spawn -> END (density BFS + the real sdf/player pipeline), negative controls. SWEEP=1000 runs the long version.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gen } from '../src/gen.js';
+import { gen as gen0 } from '../src/gen.js';
+const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the sweeps run on level-ON mazes; the golden pins below pass lv = 0 explicitly
 import { roomsOf, roomRecs, roomInfo, roomSector, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { STRIDE } from '../src/layout.js';
@@ -20,7 +21,7 @@ import { plugsOf, roomAt, nbrs } from '../src/stream.js';
 import { collideG, collideAdd } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { views } from '../src/poses.js';
-import { archViews } from '../tools/viewport.mjs';
+import { archViews, VIEW_NAMES as viewNames } from '../tools/viewport.mjs';
 import { extras } from './views.mjs';
 // the capture-only views (rew, rew1, hall, hall1) live in scripts/views.mjs (Node only, zero release bytes): their ?cam= strings as { room, position, yaw }
 const pv = (m) => Object.fromEntries(Object.entries(extras(m.seed).out).filter(([, v]) => v?.cam).map(([k, v]) => { const a = v.cam.split(',').map(Number); return [k, { room: v.room, position: a.slice(0, 3), yaw: a[3] }]; }));
@@ -75,7 +76,7 @@ const run = async (t) => {
           assert.ok(s.n <= 255 && s.n >= s.own && s.own == n, `seed ${i} room ${o.id}: sector ${s.n} own ${s.own}/${n}`);
           mxo = Math.max(mxo, n); mno = Math.min(mno, n); sum += n; nr++; mxs = Math.max(mxs, s.n);
           s.origin.forEach((v, a) => { const k = (v - ORG[a]) / VOX; assert.ok(Math.abs(k - Math.round(k)) < 1e-9); });
-          assert.equal(s.dims[1], NY);
+          assert.equal(s.dims[1], NY + (o.arch == 'stair' ? 8 / VOX : 0)); // the stair hall spans both levels (LH 8 m taller); an upper room is the same box lifted by LH
           if (i < 40) { const f = sectorPrims({ prims: c.recs, count: c.n }, { box: [s.origin.map((v) => v - 1.6), s.origin.map((v, a) => v + s.dims[a] * s.vox + 1.6)] }); assert.equal(f.prims.length, s.prims.length); assert.ok(f.prims.every((v, q) => Object.is(v, s.prims[q]))); }
         }
       }
@@ -95,7 +96,7 @@ const run = async (t) => {
         }
       }
     });
-    for (const [s, h] of GOLD) assert.equal(mhash(gen(s)), h, 'golden ' + s);
+    for (const [s, h] of GOLD) assert.equal(mhash(gen(s, undefined, undefined, 0)), h, 'golden ' + s); // level OFF: the pinned hashes predate the second level
   });
   await t('rooms: no copies (rooms of one archetype differ in their records, door halves agree: width, height, floor within the .4 m step, same edge point)', () => {
     T('cheap', () => {
@@ -255,6 +256,7 @@ const run = async (t) => {
       for (let i = 0; i < 3; i++) {
         const m = mz(i), d = mkDens(m);
         for (const o of m.rooms) {
+          if (o.lv || o.arch == 'stair') continue; // level-1 rooms and the stair hall: the SECOND LEVEL tests below (this lattice reads level 0)
           const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox;
           let cnt = 0;
           for (let x = x0 + 0.125; x < x1; x += 0.25) for (let z = z0 + 0.125; z < z1; z += 0.25) if (stand(d, x, f.lit[1], z) && litRay(d, [x, f.lit[1], z])) cnt++;
@@ -271,7 +273,7 @@ const run = async (t) => {
       for (let i = 0; i < N_SIGHT; i++) {
         const m = mz(i), d = mkDens(m);
         for (const o of m.rooms) {
-          if (o.end || o.arch == 'nave') continue; // the nave has its own rule (see its test: a big pool, no sightline cone)
+          if (o.end || o.arch == 'nave' || o.lv || o.arch == 'stair') continue; // level-1 rooms / the stair hall: the SECOND LEVEL tests; the nave has its own rule (see its test: a big pool, no sightline cone)
           const f = roomInfo(m, o.id), [x0, z0, x1, z1] = f.litBox, h = Math.min(x1 - x0, z1 - z0) / 2 - 0.12, pas = o.arch == 'straight' || o.arch == 'pass';
           for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = a && b ? 0.7072 : 1, x = (x0 + x1) / 2 + a * ((x1 - x0) / 2 + h * q), z = (z0 + z1) / 2 + b * ((z1 - z0) / 2 + h * q); assert.ok(d(x, f.fy + 0.5, z) < 0 && d(x, f.fy + 1.5, z) < 0 && d(x, f.fy - 0.1, z) > 0, `seed ${i} room ${o.id}: floor at ${x.toFixed(2)},${z.toFixed(2)} (${h} m outside the patch, round) is not open`); }
           for (const D of f.doors) {
@@ -344,8 +346,8 @@ const run = async (t) => {
       for (let i = 0; i < N_WALK; i++) {
         const m = mz(i), d = mkDens(m), c = roomsOf(m), B = bfs(m, d);
         nodes += [...B.N.values()].filter((v) => v !== null).length;
-        for (const o of m.rooms) { const f = c.info[o.id]; assert.ok(reached(B, (f.cell[0] + f.cell[2]) / 2, (f.cell[1] + f.cell[3]) / 2, 3), 'room ' + o.id); nr++; }
-        for (const o of m.rooms) for (const dr of c.info[o.id].doors) assert.ok(reached(B, dr.p[0], dr.p[2]), `seed ${i} door ${o.id}-${dr.to} not walked`);
+        for (const o of m.rooms) { if (o.lv || o.arch == 'stair') continue; const f = c.info[o.id]; assert.ok(reached(B, (f.cell[0] + f.cell[2]) / 2, (f.cell[1] + f.cell[3]) / 2, 3), 'room ' + o.id); nr++; } // level 0 of the shipped maze (the stair and the upper level are walked by the SECOND LEVEL tests)
+        for (const o of m.rooms) if (!o.lv && o.arch != 'stair') for (const dr of c.info[o.id].doors) if (!dr.lv) assert.ok(reached(B, dr.p[0], dr.p[2]), `seed ${i} door ${o.id}-${dr.to} not walked`);
         for (const r of c.info[m.end].sigil.ring) assert.ok(reached(B, r[0], r[2], 1), `seed ${i} END ring ${r}`);
         assert.ok(reached(B, c.info[m.end].lit[0], c.info[m.end].lit[2]), `seed ${i} END ring centre`);
         if (i < 4) { // seal the END door (a rock slab in the doorway): the END and its ring become unreachable
@@ -427,7 +429,7 @@ const run = async (t) => {
         const m = mz(i), d = mkDens(m);
         for (const o of m.rooms) {
           const f = roomInfo(m, o.id), [X, Z, E, S] = f.cell, cx = (X + E) / 2, cz = (Z + S) / 2;
-          if (o.end) continue;
+          if (o.end || o.lv || o.arch == 'stair') continue; // level 0 rooms; the SECOND LEVEL tests cover the tower walls
           for (let s = 0; s < 4; s++) {
             if (f.doors.some((q) => q.side == s)) continue;
             const dx = [0, 1, 0, -1][s], dz = [-1, 0, 1, 0][s];
@@ -620,6 +622,19 @@ const run = async (t) => {
   console.log(`     rooms: second level ${stats.on}; flight ${stats.flight}; no strand ${stats.strand}`);
   console.log(`     rooms: ${stats.ray}\n     rooms: ${stats.area}\n     rooms: sight ${stats.sight}\n     rooms: variety ${stats.var2}\n     rooms: ${stats.walk}; real pipeline ${stats.real}\n     rooms: seams ${stats.seam}`);
   console.log('     rooms time ms: ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
+  await t('views: stair (at the foot, looking up the flight) and stair1 (top landing at the upper door, looking out into the lit upper room) of seeds 1, 2: free air, stair at level 0 looking up, stair1 at level 1 looking at the upper room patch; cistern (rew, rew1) and nave (hall, hall1) resolve on seeds 1, 2; a seed without a stair (5) has no stair view and no crash; names registered', () => {
+    const VN = ['stair', 'stair1', 'rew', 'rew1', 'hall', 'hall1'];
+    assert.ok(VN.every((n) => viewNames.includes(n)));
+    for (const seed of [1, 2]) {
+      const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), E = extras(seed).out, st = m.rooms.find((o) => o.arch == 'stair'), up = m.rooms[st.doors.find((q) => q.lv).to];
+      assert.ok(m.rooms.some((o) => o.arch == 'cistern') && m.rooms.some((o) => o.arch == 'nave'), `${seed}: cistern + nave present`);
+      for (const n of VN) assert.ok(E[n]?.cam, `${seed} ${n} resolves`);
+      const [a, b, c1, yw, pt] = E.stair.cam.split(',').map(Number), [a1, b1, c2, yw1, pt1] = E.stair1.cam.split(',').map(Number), L = roomInfo(m, up.id).lit;
+      assert.ok(E.stair.room == st.id && b == 1.65 && pt > 0.2 && d(a, b, c1) < -0.3, `${seed} stair: foot, level 0, looks up`);
+      assert.ok(E.stair1.room == st.id && Math.abs(b1 - (8 + 1.65)) < 1e-9 && d(a1, b1, c2) < -0.3 && roomAt(m, a1, c2, b1) == st.id && Math.abs(Math.atan2(Math.sin(yw1 - Math.atan2(L[2] - c2, L[0] - a1)), Math.cos(yw1 - Math.atan2(L[2] - c2, L[0] - a1)))) < 3e-3 && pt1 < 0, `${seed} stair1: top landing, looks down at the upper room patch`);
+    }
+    const E5 = extras(5), m5 = E5.m; assert.ok(!m5.rooms.some((o) => o.arch == 'stair') && !E5.out.stair && !E5.out.stair1 && E5.out.seam1, 'seed 5: no stair fits, the other views still resolve');
+  });
   await t('views: rew (outside the cistern door, looking in) and rew1 (inside, across the water) of seeds 1, 7, 22, 42: both in free air at 1.6 m, both look at the cistern patch, rew1 stands inside the cell, the two differ', () => {
     for (const seed of [1, 7, 22, 42]) {
       const m = gen(seed), c = roomsOf(m), d = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = pv(m), cs = m.rooms.find((o) => o.arch == 'cistern'), f = c.info[cs.id], [x0, z0, x1, z1] = f.cell;
