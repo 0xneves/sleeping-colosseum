@@ -1,3 +1,4 @@
+import { LH } from './gen.js';
 // Shared by the density and solid passes (identical SDF code, same P binding).
 const SDF = `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
@@ -353,7 +354,7 @@ if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sk
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
 let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
 var tq=.15;var cl=9.;for(var k=0;k<18;k=k+1){let dv=-dd(p+rf*tq);cl=min(cl,dv/tq);tq=tq+max(dv,.3);} // march the reflected ray through the hall: does it leave through the breach?
-let vis=ss(0.,.03,cl)*ss(RP[0].x-1.2,RP[0].x,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
+let lo=${LH}.*step(RP[0].x+.25,p.y);let vis=ss(0.,.03,cl)*ss(RP[0].x+lo-1.2,RP[0].x+lo,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
 let gz=pow(1.-clamp(dot(nw,-r0),0.,1.),3.);let fr=min(1.,(.12+.88*gz));
 let rs=(sky(rf,u.F.w)+u.amb.rgb*.5)*vis+(u.amb.rgb*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis);
 col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.6,wa);}
@@ -485,7 +486,7 @@ fn plg(w:V3,m:f32)->f32{var k=1.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let c=RP[1u
 let q=vec2<i32>(p.xy);let fs=V2(textureDimensions(D));let dm=vec2<i32>(fs)-1;var d=120.;
 for(var i=0;i<4;i=i+1){d=min(d,dd(min(q*2+vec2(i&1,i>>1),dm)));}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
-if e.y>.01{tm=min(tm,(RP[0].x+.25+8.*step(RP[0].x+.25,O.y)-O.y)/e.y);} // roof plane of the camera's level (level 1 = +8 m, gen.js LH): above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
+if e.y>.01{tm=min(tm,(RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y)-O.y)/e.y);} // roof plane of the camera's level (level 1 = +LH m, gen.js LH): above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
 var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
@@ -512,7 +513,7 @@ return s/ws;}
 // scene colour in -> fog, shafts, bloom out (linear HDR). view distance a (dd) in m, 120 = sky; the colour has no alpha.
 fn hook(c:V3,h:V4,px:vec2<i32>)->V3{
 let fs=V2(textureDimensions(H));let a=dd(px);let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=a;
-if a>100.{t=70.;if e.y>.01{t=clamp((RP[0].x+1.-y0)/e.y,0.,t);}}
+if a>100.{t=70.;if e.y>.01{t=clamp((RP[0].x+1.+${LH}.*step(RP[0].x+.25,y0)-y0)/e.y,0.,t);}}
 let ke=max(endk(u.cam.xyz),endk(u.cam.xyz+e*t*.5));let tr=exp(-ftau(y0,e.y,t)*(1.-.3*ss(.3,.8,e.y)*step(100.,a))*(1.-.7*ke));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(vec3(.014,.034,.056),vec3(.09,.15,.24),m*.3);
 let sh=shf(px,a)*(1.-.55*plg(u.cam.xyz+e*a,.1+a*a*1e-4)*step(a,100.));return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*.06*(1.-.7*step(100.,a)),vec3(.0035,.009,.012),step(100.,a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { MOON, EL, lightMatrix, occ, bakeOpen, bakeGlow } from '../src/light.js';
 import { fix } from './fixture.mjs';
-import { gen } from '../src/gen.js';
+import { gen, LH } from '../src/gen.js';
 import { roomSector, roomInfo, TOP } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 
-export default async (t) => {
+const run = async (t) => {
   const { s } = fix(); // a room of seed 1 (the frustum test)
   const deg = (r) => r * 180 / Math.PI;
   await t('light: moon is a unit vector, low and raking (28-40 deg)', () => {
@@ -74,4 +75,20 @@ export default async (t) => {
     assert.match(POST_WGSL, /exp\(-w\.y\*\.09-\.012\*t\)\*\(\.35\+\.65\*ss\(\.5,4\.,t\)\)/);
     assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.12\*/);
   });
+  await t('light: level-1 views: the shaft march, the sky-path clamp and the water-mirror visibility add the camera/hit level offset LH (gen.js), no bare level height', () => {
+    const lh = `${LH}.*step(RP[0].x+.25,`;
+    assert.ok(LH > 0);
+    assert.ok(POST_WGSL.includes(`RP[0].x+.25+${lh}O.y)-O.y)/e.y`), 'shaft march');
+    assert.ok(POST_WGSL.includes(`RP[0].x+1.+${lh}y0)-y0)/e.y`), 'sky-path clamp');
+    assert.ok(SOLID_WGSL.includes(`let lo=${lh}p.y);`) && SOLID_WGSL.includes('ss(RP[0].x+lo-1.2,RP[0].x+lo,p.y+rf.y*tq)'), 'water visibility');
+    const src = readFileSync(new URL('../src/shaders.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /\d\.\*step\(RP\[0\]\.x\+\.25,/, 'a bare number before the level step');
+    assert.equal(src.split('${LH}.*step(RP[0].x+.25,').length - 1, 3, 'three LH ties in the source');
+  });
 };
+export default run;
+if (process.argv[1] && process.argv[1].endsWith('light.test.mjs')) {
+  let p = 0, f = 0;
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 90)); } catch (x) { f++; console.log('FAIL', n.slice(0, 90), x.message.slice(0, 400)); } });
+  console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
+}
