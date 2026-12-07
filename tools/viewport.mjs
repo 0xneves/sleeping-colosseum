@@ -70,7 +70,7 @@ export function govArg(A) {
 // --seed=N[,M...] (unsigned integers, several mazes in one launch; undefined when absent) and --views=spawn,lit,door,end (undefined when absent).
 export const ARCH_VIEWS = ['straight', 'bend', 'tee', 'chamber'];
 export const EXTRA_VIEWS = ['pass', 'cross', 'seam1', 'seam2', 'seam3', 'rew', 'rew1', 'hall', 'hall1', 'stair', 'stair1']; // computed per seed by scripts/views.mjs extras() (Node only, zero release bytes)
-export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'end', ...ARCH_VIEWS, ...EXTRA_VIEWS];
+export const VIEW_NAMES = ['spawn', 'lit', 'door', 'door1', 'door2', 'door-l0', 'door-l1', 'end', ...ARCH_VIEWS, ...EXTRA_VIEWS];
 // END view: outside the ring on the moon side (east, 4-5 m from the court centre: the far stones' inner faces face the moon), eye 1.6 m, half-angle .55, aimed across the ring centre at 1.1 m; the lateral offset (>= 0, the +z side shows the +z faces of the north stones) with the most unoccluded stones (CPU twin).
 const look = (name, room, p, t, fov) => ({ name, room, position: p, yaw: Math.atan2(t[2] - p[2], t[0] - p[0]), pitch: Math.atan2(t[1] - p[1], Math.hypot(t[0] - p[0], t[2] - p[2])), fov, target: t });
 const rayAir = (dens, p, q, stop) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); for (let t = 0.08; t < L - stop; t += 0.08) if (dens(p[0] + (q[0] - p[0]) * t / L, p[1] + (q[1] - p[1]) * t / L, p[2] + (q[2] - p[2]) * t / L) > 0) return 0; return 1; };
@@ -150,7 +150,7 @@ export function viewsArg(A) {
 }
 // Room-view PNG names a shots run must have written for these forwarded flags: seeds x views (default: the four default views of seed 1), minus views the harness reported absent ("seed N: no V view (archetype absent)").
 export function expectedViewShots(A, harnessOut, defaults) {
-  const seeds = seedArg(A) || [1], views = viewsArg(A) || defaults, absent = new Set([...String(harnessOut).matchAll(/seed (\d+): no (\w+) view \(archetype absent\)/g)].map((m) => `${m[1]}:${m[2]}`));
+  const seeds = seedArg(A) || [1], views = viewsArg(A) || defaults, absent = new Set([...String(harnessOut).matchAll(/seed (\d+): no ([\w-]+) view \(archetype absent\)/g)].map((m) => `${m[1]}:${m[2]}`));
   return seeds.flatMap((z) => views.filter((v) => !absent.has(`${z}:${v}`)).map((v) => `seed${z}-${v}`));
 }
 // --measure=WxH[@dsf][,WxH[@dsf]...] (needs the DEV page, implied): one measurement configuration each = viewport in CSS px + device scale factor 1..3 (default 1); undefined when absent, throws on junk or a bare flag.

@@ -188,6 +188,7 @@ await t('timing (informational)', () => {
 });
 await suite('./tools.test.mjs');
 await suite('./args.test.mjs');
+await suite('./lvviews.test.mjs');
 await suite('./measure.test.mjs');
 await suite('./decor.test.mjs');
 await suite('./light.test.mjs');

@@ -1,0 +1,47 @@
+// Level-aware capture / bench views (door-l0, door-l1): pure Node, no Chrome. The existing names keep their rooms (pinned below) so earlier images stay comparable.
+import assert from 'node:assert/strict';
+import { gen, LH } from '../src/gen.js';
+import { roomsOf, roomInfo } from '../src/rooms.js';
+import { evalDensityCPU } from '../src/field.js';
+import { views } from '../src/poses.js';
+import { archViews, VIEW_NAMES, viewsArg, expectedViewShots } from '../tools/viewport.mjs';
+
+const lvOf = (m, id) => m.rooms[id].lv | 0;
+const cap = (seed) => { const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z); return { m, V: { ...views(m, dn), ...archViews(m, dn) }, P: views(m) }; }; // V = the capture set (shots.mjs), P = the page's ?pose= set (src/main.js)
+const SINGLE = 5; // no second level (also 26, 31, 55, 75, ...)
+
+const run = async (t) => {
+  await t('views: door-l0 / door-l1 on seeds 1, 7, 22: the rooms are level 0 / level 1, eye 1.6 above the room floor (9.6 = 1.6 + LH on seeds 7, 22 level 1 rooms with floor at LH; 9.85 on a .25 raised floor), inside the cell, capture and page agree on the room', () => {
+    for (const s of [1, 7, 22]) {
+      const { m, V, P } = cap(s);
+      for (const [n, lv] of [['door-l0', 0], ['door-l1', 1]]) {
+        for (const S of [V, P]) {
+          const v = S[n]; assert.ok(v, `seed ${s} ${n} present`); assert.equal(v.name, n); assert.equal(lvOf(m, v.room), lv, `seed ${s} ${n} room ${v.room} level`);
+          const F = roomInfo(m, v.room), [x0, z0, x1, z1] = F.cell; assert.ok(Math.abs(v.position[1] - (F.fy + 1.6)) < 1e-9, `seed ${s} ${n} eye y ${v.position[1]} vs floor ${F.fy}`);
+          assert.ok(v.position[0] > x0 && v.position[0] < x1 && v.position[2] > z0 && v.position[2] < z1, `seed ${s} ${n} inside cell`);
+          if (lv) assert.ok(v.position[1] >= LH + 1.6 - 1e-9 && v.position[1] <= LH + 1.6 + 0.25 + 1e-9);
+        }
+        assert.equal(V[n].room, P[n].room, `seed ${s} ${n} same room in capture and pose`);
+      }
+    }
+    assert.equal(cap(7).V['door-l1'].position[1], 1.6 + LH); assert.equal(cap(1).P['door-l1'].room, 30);
+  });
+  await t('views: a single-level seed (5) has door-l0 but no door-l1; VIEW_NAMES lists both and --views accepts them', () => {
+    const { m, V, P } = cap(SINGLE); assert.ok(!m.rooms.some((r) => r.lv)); assert.ok(V['door-l0'] && !V['door-l1'] && !P['door-l1']);
+    assert.ok(VIEW_NAMES.includes('door-l0') && VIEW_NAMES.includes('door-l1')); assert.deepEqual(viewsArg(['--views=door-l0,door-l1']), ['door-l0', 'door-l1']);
+  });
+  await t('views: the harness absent line for a hyphenated view name removes it from the expected files', () => {
+    assert.deepEqual(expectedViewShots(['--seed=5,7', '--views=door-l0,door-l1'], 'seed 5: no door-l1 view (archetype absent)\n', []), ['seed5-door-l0', 'seed7-door-l0', 'seed7-door-l1']);
+  });
+  await t('views: the existing names keep their rooms (pinned: door, door1, door2, end, spawn, lit of the capture set)', () => {
+    const want = { 1: { door: 1, door1: 2, door2: 3, end: 14, spawn: 0, lit: 1 }, 7: { door: 1, door1: 30, door2: 2, end: 13, spawn: 0, lit: 1 }, 22: { door: 1, door1: 35, door2: 2, end: 15, spawn: 0, lit: 1 } };
+    for (const s of [1, 7, 22]) { const { m, V } = cap(s); for (const [n, id] of Object.entries(want[s])) assert.equal(V[n].room, id, `seed ${s} ${n}`); }
+    assert.equal(lvOf(cap(1).m, 2), 0, 'seed 1 door1 is level 0'); assert.equal(lvOf(cap(7).m, 30), 1); assert.equal(lvOf(cap(22).m, 35), 1);
+  });
+};
+export default run;
+if (process.argv[1] && process.argv[1].endsWith('lvviews.test.mjs')) {
+  let p = 0, f = 0;
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 90)); } catch (x) { f++; console.log('FAIL', n.slice(0, 90), x.message.slice(0, 400)); } });
+  console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
+}
