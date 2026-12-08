@@ -20,10 +20,11 @@ const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, 
 export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
 export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
   const c = roomAt(m, x, z, y), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
-  const by = (a, b) => dist(a) - dist(b) || a - b, dd = (id) => Math.min(...m.rooms[cur].doors.filter((d) => d.to == id).map((d) => { const [a, b] = doorAt(d); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); })), r1 = nbrs(m, cur).sort((a, b) => dd(a) - dd(b) || a - b), must = [cur, ...r1], pre = []; // ring 1: by the door that leads to the room (distance x view weight): the room behind the door the walker closes on is first
+  const by = (a, b) => dist(a) - dist(b) || a - b, dd = (id) => Math.min(...m.rooms[cur].doors.filter((d) => d.to == id).map((d) => { const [a, b] = doorAt(d); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); })), r1 = nbrs(m, cur).sort((a, b) => dd(a) - dd(b) || a - b), must = [cur, ...r1], pre = [], dn = {}; // ring 1: by the door that leads to the room (distance x view weight): the room behind the door the walker closes on is first; dn = ring-1 room -> metres to its nearest door (no view weight)
   for (const d of m.rooms[cur].doors) {
     const [a, b] = doorAt(d);
     const h = Math.hypot(a - x, b - z);
+    dn[d.to] = Math.min(dn[d.to] ?? 1e9, h);
     if (h <= PRE || yaw != null && h <= AIM && cs(a, b) > 0.65) for (const n of nbrs(m, d.to)) for (const q of [n, ...(cs(...mid(m, n)) > 0.65 ? nbrs(m, n) : [])]) if (!must.includes(q) && !pre.includes(q)) pre.push(q); // ring 2 behind the door, and ring 3 behind each ring-2 room that is also in the view: a long sightline is built to its end
   }
   const ap = nbrs(m, r1[0] ?? cur); // HEADING FOR = current + ring 1 + the rooms behind the approached door (the first ring-1 room) except the current room: they come right after ring 1 in the live order (nh = their end), ahead of sightline-only rooms
@@ -35,7 +36,7 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
   const live = [...must, ...pre, ...old].slice(0, Math.max(cap, must.length)), prev = st.live, keep = new Set(live);
   for (const id of st.use.keys()) if (!keep.has(id)) st.use.delete(id);
   st.live = live;
-  return { cur, live, nm: must.length, nh, queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
+  return { cur, live, nm: must.length, nh, dn, queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
 }
 // Slot preemption (main.js): the one build slot must not keep the room the walker needs behind another job's GPU wait (a readback with no timeout). A job whose wait has lasted PARK ms (jb.w = when it began, kept here) is dropped when the queue head is a
 // more urgent room (earlier in the live order) among the HEADING-FOR rooms (the first r.nh live rooms: current + ring 1 + one step through the approached door); the dropped room is not in `have` any more, so it simply queues again. A job that is not waiting is never touched.
@@ -44,7 +45,9 @@ export const PARK = 350;
 // (PARK > 2x the longest normal wait, 167 ms; urgent runs first and may drop it) leaves the wait: jb.c.cpu makes fieldG compute the grid on the CPU (evalGridG, sliced), j.sw abandons the promise (a late settle is ignored by pump).
 export const needed = (r, id) => r.live.slice(0, Math.min(2, r.nm)).includes(id);
 export const rescue = (jb, now, r) => jb.c.rd && jb.w != null && now - jb.w >= PARK && needed(r, jb.id) && !jb.c.cpu && (jb.c.cpu = 1, jb.j.sw(), 1);
-export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id); return jb.w != null && now - jb.w >= PARK && a >= 0 && a < (r.nh ?? r.nm) && (b < 0 || a < b); };
+// Closing on the queue head: it is a ring-1 room whose door is within PRE m and nearer than the job's door (the job's room is not the current room). Such a head is dropped for even when the job is ahead of it in the live order (the live order follows the gaze, the door the walker pushes against may be another one):
+// a job that has waited PARK ms, or one on the CPU path (jb.c.cpu: not in a wait, so the rule below never reaches it, and it would hold the slot for 80..190 CPU frames), is dropped (partial work lost, the room queues again) before it can be rescued.
+export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id), h = r.dn?.[r.queue[0]], cl = jb.id != r.cur && h <= PRE && h < (r.dn[jb.id] ?? 1e9); return cl && (jb.c?.cpu || jb.w != null && now - jb.w >= PARK) || jb.w != null && now - jb.w >= PARK && a >= 0 && a < (r.nh ?? r.nm) && (b < 0 || a < b); };
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;

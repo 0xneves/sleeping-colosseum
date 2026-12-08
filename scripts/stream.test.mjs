@@ -365,9 +365,9 @@ const run = async (t) => {
   const CPUF = { one: 80, nave: 170, end: 190 }, cpuF = (o) => o.arch == 'end' ? CPUF.end : o.arch == 'nave' ? CPUF.nave : CPUF.one * Math.max(1, o.w * o.d);
   const NB = Math.max(20, SW), STALL = 60, PARKF = Math.ceil(PARK * 0.06), WMAX = PARKF + 2, JOBF = 21, LAGF = 3, SLACK = 6, STAND_C = 6, slotCache = new Map();
   // Longest stand (frames in which the walker has reached the door waypoint and the room behind it is unbuilt: he pushes against the plug) allowed at the plug of room o. C: a few frames. A: the PARK drop of the job holding the slot (WMAX) + one normal job (JOBF: start lag 3, readback <= 5, 7 budget frames, projection <= 5, commit) + SLACK.
-  // B: the slot may hold the job of ANOTHER needed room (the first ring-1 room by the walker's gaze, not the door he closes on): waiting PARK (+ lag) for its readback, then its CPU grid (at most CPUF.end: a job on the CPU path is not in a wait, urgent never drops it), then the later stages (LATERF: 7 budget frames,
-  // projection wait <= 5, 3 frames of hand-over); then the room's own job starts, waits PARK for its readback (+ lag), is rescued and runs its CPU grid (cpuF), then the later stages (LATERF); + SLACK.
-  const LATERF = 15, standMax = (mode, o) => mode == 0 ? STAND_C : mode == 1 ? WMAX + JOBF + SLACK : 2 * (PARKF + LAGF) + CPUF.end + cpuF(o) + 2 * LATERF + SLACK;
+  // B: ONE job: the slot never stays with another room's job at the plug (urgent drops a CPU-path job for the room he closes on), so the room's own job starts, waits PARK for its readback (+ lag), is rescued and runs its CPU grid (cpuF), then the later stages (LATERF: 7 budget frames,
+  // projection wait <= 5, 3 frames of hand-over); + SLACK. (Before: two jobs in sequence, 2 x (PARKF + LAGF) + CPUF.end + cpuF + 2 x LATERF + SLACK.)
+  const LATERF = 15, standMax = (mode, o) => mode == 0 ? STAND_C : mode == 1 ? WMAX + JOBF + SLACK : PARKF + LAGF + cpuF(o) + LATERF + SLACK;
   // Waypoints of one room: a path from a to b on the room's collision grid g (sdf at three heights over the lattice must clear 0.5 m), straightened by line of sight; null when b is not reachable. Goal = within tol m of b.
   const planLeg = (sc, g, fy, [bx0, bz0, bx1, bz1], a, b, tol) => {
     sdfInit(g, sc.dims, sc.origin, sc.vox); sdfPlugs([]);
@@ -405,7 +405,7 @@ const run = async (t) => {
     const { s, m, info, path, sp, grid, secOf, door, way } = X, SS = mk(), have = new Set(), rooms = new Map(), clk = { t: 0 }, waits = [], onPath = new Set(path), ever = new Set(), cpuIds = [], stand = new Map(), reach = new Set();
     pl.setWorld([[-2, -3, -2], [m.W * 8 + 2, 9, m.H * 8 + 2]], [...sp.pos, sp.yaw]);
     const ev = []; // slot events (frame:what room), the last ones go into a failure message
-    let cw = 0, miss = 0, first = '', f = 0, jb = 0, pre = 0, starts = 0, maxWait = 0, wrun = 0, hung = 0, wd = 0, snag = 0, here = m.spawn, atPlug = 0;
+    let cw = 0, f = 0, jb = 0, pre = 0, starts = 0, maxWait = 0, wrun = 0, hung = 0, wd = 0, snag = 0, here = m.spawn, atPlug = 0;
     const refresh = () => sdfPlugs(plugsOf(m, info, rooms.keys(), rooms).boxes), wait = (n) => ({ then(ok) { n == null ? hung++ : waits.push([f + n, ok]); } });
     const mock = function* (id, never, c) { // the page's job: a budget frame per yield (3.5 ms), density readback wait (c.rd as fieldG sets it), the CPU grid when rescued, CPU stages, projection wait, commit
       const hs = Math.imul(id + 1, 2654435761) >>> 0, w1 = 1 + hs % 5, w2 = 1 + (hs >>> 8) % 5, sc = secOf(id);
@@ -432,10 +432,13 @@ const run = async (t) => {
       if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); starts++; ev.push(`${f}:start ${id}`); jb ={ id, c, j: job(mock(id, mode == 2 || mode == 1 && !onPath.has(id), c)) }; } // mode 1: a path room's OWN readback is not hung (the earlier test's premise); mode 2 hangs it too
       if (jb) pump(jb.j, 3.5, () => clk.t);
       const need = !rooms.has(here) ? here : near && !rooms.has(T) ? T : -1; // the room the walker needs now: its own, or the one behind the door it is closing on (<= PRE m)
-      // modes 0 and 1 (the earlier test's invariants) assert; in mode 2 (every readback hung, rooms build slowly, so a side room that the walker's gaze favours is still unbuilt) they are counted and printed: the claim is the stand bound
-      if (need >= 0 && !(jb && jb.id == need) && r.queue[0] != need) { if (mode == 2) miss++, first ||= `seed ${s} frame ${f}: needed room ${need} behind the queue head (queue ${r.queue}, ${state()})`; else assert.equal(r.queue[0], need, `seed ${s} frame ${f}: needed room ${need} is not at the queue head (queue ${r.queue}, ${state()})`); }
-      wrun = need >= 0 && jb && jb.id != need && jb.j.wait ? wrun + 1 : 0; maxWait = Math.max(maxWait, wrun);
-      assert.ok(wrun <= WMAX || mode == 2, `seed ${s} frame ${f}: room ${need} queued ${wrun} frames behind the GPU wait of job ${jb.id}`);
+      // every mode asserts: the needed room is the slot's job or the queue head, no other room's job sits in a GPU wait past WMAX frames in front of it, and no other room's job on the CPU path holds the slot while it waits. Modes 0 and 1: the needed room is the one within PRE m (as before).
+      // Mode 2 (every readback hung, the gaze may favour a side room while he is still PRE m from his door): the room he is CLOSING ON = his own room, or the one behind the plug he pushes against (the STAND condition below).
+      const nd = mode < 2 ? need : !rooms.has(here) ? here : T >= 0 && !rooms.has(T) && cw > k ? T : -1;
+      if (nd >= 0 && !(jb && jb.id == nd) && r.queue[0] != nd) assert.equal(r.queue[0], nd, `seed ${s} frame ${f}: needed room ${nd} is not at the queue head (queue ${r.queue}, ${state()})`);
+      wrun = nd >= 0 && jb && jb.id != nd && jb.j.wait ? wrun + 1 : 0; maxWait = Math.max(maxWait, wrun);
+      assert.ok(wrun <= WMAX, `seed ${s} frame ${f}: room ${nd} queued ${wrun} frames behind the GPU wait of job ${jb.id}`);
+      if (nd >= 0 && jb && !jb.j.done && jb.id != nd && jb.c.cpu) assert.fail(`seed ${s} frame ${f}: room ${nd} waits behind the CPU-path job of room ${jb.id} (queue ${r.queue}, ${state()})`);
       atPlug = 0;
       if (T >= 0 && !rooms.has(T) && cw > k) { // STAND: the walker has reached the door waypoint of the room he is in (his next waypoint lies beyond it) and the room behind it is unbuilt: he pushes against its solid plug
         atPlug = 1; reach.add(T);
@@ -459,7 +462,7 @@ const run = async (t) => {
         }
       }
       const END = path.at(-1), ok = !snag && roomAt(m, pl.P[0], pl.P[2]) == END && rooms.has(END);
-      return { miss, first, f, pre, starts, maxWait, hung, wd, snag, ok, resc: cpuIds.length, rescOff: cpuIds.filter((id) => !onPath.has(id)).length, unbuilt: path.filter((id) => !ever.has(id)), stands: [...reach].map((T) => [stand.get(T) || 0, T, m.rooms[T].arch]) };
+      return { f, pre, starts, maxWait, hung, wd, snag, ok, resc: cpuIds.length, rescOff: cpuIds.filter((id) => !onPath.has(id)).length, unbuilt: path.filter((id) => !ever.has(id)), stands: [...reach].map((T) => [stand.get(T) || 0, T, m.rooms[T].arch]) };
     } finally { sdfPlugs([]); rooms.forEach((g) => sdfDel(g)); }
   };
   // The three scenarios share one sweep (the collision grids are built once per seed and reused); each test asserts its own scenario and reads the sweep's results.
@@ -500,13 +503,12 @@ const run = async (t) => {
     assert.ok(a.hung > 0 && a.pre > 0, `vacuous: ${a.hung} promises hung, ${a.pre} preemptions`);
     assert.ok(a.wd > 0 && a.wd <= a.hung, `abandoned jobs run their finally (generator return): ${a.wd} of ${a.hung}`);
   });
-  await t(`stream: BUILD SLOT, scenario B: EVERY density readback hangs, the path rooms' too: the END is reached, every main-path room is built, no stand at a plug > 2 x (PARK ${PARKF} + start lag ${LAGF}) + the largest CPU grid in flight (${CPUF.end}) + the CPU frames of the room (${CPUF.one} / nave ${CPUF.nave} / END ${CPUF.end}) + 2 x ${LATERF} later-stage frames + ${SLACK}; only a needed room (current, first ring 1) takes the CPU path`, () => {
+  await t(`stream: BUILD SLOT, scenario B: EVERY density readback hangs, the path rooms' too: the END is reached, every main-path room is built, no stand at a plug > ONE job: (PARK ${PARKF} + start lag ${LAGF}) + the CPU frames of the room (${CPUF.one} / nave ${CPUF.nave} / END ${CPUF.end}) + ${LATERF} later-stage frames + ${SLACK}; the room he closes on is at the queue head and no other room's CPU-path job holds the slot; only a needed room (current, first ring 1) takes the CPU path`, () => {
     const R = sweep(); fail(R.B);
     for (const h of R.B) { assert.ok(h.ok, `seed ${h.s}: the END was not reached`); assert.deepEqual(h.unbuilt, [], `seed ${h.s}: main-path rooms never built`); }
     const a = line('B (every readback hung)', R.B);
     assert.ok(a.hung > 0 && a.resc > 0 && a.pre > 0, `vacuous: ${a.hung} promises hung, ${a.resc} CPU-path rooms, ${a.pre} preemptions`);
-    const ms = R.B.filter((h) => h.miss);
-    console.log(`     slot B: ${(a.resc / a.seeds).toFixed(1)} CPU-path rooms per walk (${a.rescOff} off the path); needed room behind the queue head in ${ms.reduce((x, h) => x + h.miss, 0)} frames of ${ms.length} walks, worst queued behind another job's wait ${Math.max(...R.B.map((h) => h.maxWait))} frames${ms.length ? '; first: ' + ms[0].first : ''}; sweep time ms C / A / B: ${R.ms.map((x) => x.toFixed(0)).join(' / ')}`);
+    console.log(`     slot B: ${(a.resc / a.seeds).toFixed(1)} CPU-path rooms per walk (${a.rescOff} off the path); needed room at the queue head in every frame (asserted), worst queued behind another job's wait ${Math.max(...R.B.map((h) => h.maxWait))} frames; sweep time ms C / A / B: ${R.ms.map((x) => x.toFixed(0)).join(' / ')}`);
   });
   // HEADING FOR (B3): the drop rule reaches one step further. HEADING-FOR rooms = current + ring 1 + the rooms behind the approached door (the first ring-1 room, live[1]) other than the current room (ring 2 through that one door).
   // The slot logic is main.js's (update, then urgent -> drop, then the start of the queue head); positions are scripted (no physics): the walker goes in a straight line through the doors and room centres of the main path, 4.5 m/s, 1/60 s frames.
