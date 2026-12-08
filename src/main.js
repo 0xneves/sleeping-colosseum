@@ -42,19 +42,22 @@ async function main() {
     const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox, ctl); mark('density');
     if (DEV && ctl.cpu) window.__dtry(() => dbg.cp.push([id, ctl.f, fr - ctl.f, mround(performance.now() - ctl.t)])); // CPU path: [room, frame switched, frames the CPU grid took, wall ms]
     const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;
+    let vb, kept = 0; // dt / vb are freed by the finally below on every exit but the commit: an evicted job, a preempted one (g.return() at any yield after the grid phase) or an error
+    try {
     for (let z = 0; z < nz; z += 24) { const e = mmin(nz, z + 24) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
-    const vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
+    vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, TOP); mark('open');
     const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
     placeSigil(info, dens); yield; mark('sigil'); // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
-    if (!SS.live.includes(id)) { DEV && window.__dtry(() => dbg.cx.push([id, fr, fr - f0, 'evicted', 'none', 'commit', mround(performance.now() - t0), 0, -1])); vb.destroy(); dt.destroy(); have.delete(id); return; } // evicted while it was building
-    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); rooms.set(id, DEV ? { grid, cpu: { collision: grid.byteLength, meshVertices: mesh.vbuf.byteLength, meshIndices: mesh.idx.byteLength, instances: dec.inst.byteLength + fl.inst.byteLength } } : { grid }); have.add(id); refresh(); mark('commit');
+    if (!SS.live.includes(id)) { DEV && window.__dtry(() => dbg.cx.push([id, fr, fr - f0, 'evicted', 'none', 'commit', mround(performance.now() - t0), 0, -1])); have.delete(id); return; } // evicted while it was building
+    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); kept = 1; rooms.set(id, DEV ? { grid, cpu: { collision: grid.byteLength, meshVertices: mesh.vbuf.byteLength, meshIndices: mesh.idx.byteLength, instances: dec.inst.byteLength + fl.inst.byteLength } } : { grid }); have.add(id); refresh(); mark('commit');
     if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });
     if (DEV) window.__dtry(() => { const e = dbg.rooms[dbg.rooms.length - 1]; e.cpu = !!ctl.cpu; e.ms = mround(performance.now() - t0); }); // how this build ran (CPU-path grid or GPU) and its wall ms, for the walk report's per-room line
+    } finally { kept || (vb && vb.destroy(), dt.destroy()); }
   }
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };

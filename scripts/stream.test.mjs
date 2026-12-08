@@ -863,6 +863,31 @@ const run = async (t) => {
       assert.equal(R.jb.j.out[0], 7, 'the job used the GPU readback data');
     }
   });
+  await t('stream: LEAK (N1), main.js build: a job dropped after its grid phase (CPU path, or in the projection wait) destroys its density texture and vertex buffer; a committed room keeps them', () => {
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), a = src.indexOf('function* build('), b = src.indexOf('// Input + camera'), text = src.slice(a, b).trim().replace(/\}\s*$/, '}'); // the real build generator, evaluated over fakes (main() itself needs a GPU page)
+    assert.ok(a > 0 && b > a, 'build() not found in main.js');
+    const names = ['DEV', 'dbg', 'fr', 'mround', 'mmin', 'roomSector', 'maze', 'coreOf', 'dev', 'fp', 'fieldG', 'GPUTextureUsage', 'Float16Array', 'surfaceNetsG', 'projG', 'gridDens', 'bakeOpenG', 'OPEN_STEP', 'TOP', 'roomInfo', 'draw', 'kinds', 'q', 'growG', 'rubbleG', 'evalDensityCPU', 'bakeGlow', 'collideG', 'placeSigil', 'SS', 'have', 'collideAdd', 'rooms', 'refresh', 'window'];
+    const mkBuild = (stop, inLive = true) => {
+      const n = { dt: 0, vb: 0 }, st = { hit: 0 }, y1 = (v) => function* () { yield; return v; }, never = { then() {} };
+      const dev = { createTexture: () => ({ destroy: () => n.dt++ }), queue: { writeTexture() {} } }, draw = { geo: { PG: { v: 1 }, DG: 1 }, add() {} }, rooms = new Map(), have = new Set([7]);
+      const at = (name, v) => function* () { if (stop == name) { st.hit = 1; if (name == 'project') yield never; } yield; return v; }; // the stage `stop`: the projection waits on a promise that never settles, collide just stands at a slice boundary (st.hit)
+      const vals = [false, { cpu: 0 }, 0, (x) => x, Math.min, () => ({ dims: [2, 2, 2], origin: [0, 0, 0], vox: 1, prims: [], n: 0 }), { rooms: { 7: {} }, path: [] }, () => [[0, 0, 0], [2, 2, 2]], dev, {}, y1(new Float32Array(8)), { TEXTURE_BINDING: 1, COPY_DST: 2 }, Float32Array,
+        y1({ vbuf: {}, vcount: 1, idx: [] }), at('project', { destroy: () => n.vb++ }), () => ({}), y1({}), 0.5, 1, () => ({}), draw, [], { flora: 1 }, y1({ fg: [], inst: { byteLength: 0 } }), y1({ inst: { byteLength: 0 } }), () => 0, () => {}, at('collide', new Float32Array(1)), () => {}, { live: inLive ? [7] : [] }, have, () => {}, rooms, () => {}, {}];
+      return { n, st, have, rooms, make: () => new Function(...names, 'return ' + text)(...vals)(7, [], { cpu: 1 }) };
+    };
+    const drop = (g) => { for (let i = 0; i < 200; i++) if (g.next().done) return 'done'; return 'running'; };
+    // CPU path, dropped by `urgent` in its CPU-path clause after the grid phase (the walker closes on room 5, which is nearer than job 7)
+    const r = { cur: 3, live: [3, 5, 7], queue: [5], nm: 2, nh: 3, dn: { 5: 2, 7: 6 } };
+    for (const stop of ['collide', 'project']) {
+      const B = mkBuild(stop), jb = { id: 7, c: { cpu: 1 }, j: job(B.make()) };
+      let c = 0; while (!B.st.hit && !jb.j.wait && !jb.j.done) pump(jb.j, 0.5, () => c++);
+      assert.ok(B.st.hit && !jb.j.done && jb.j.wait == +(stop == 'project'), 'the job stands at the stage ' + stop);
+      if (stop == 'collide') assert.ok(urgent(jb, 0, r), 'the CPU-path job is dropped for the nearer ring-1 room after its grid phase');
+      jb.j.g.return();
+      assert.deepEqual(B.n, stop == 'collide' ? { dt: 1, vb: 1 } : { dt: 1, vb: 0 }, `dropped at ${stop}: destroyed {dt, vb}`);
+    }
+    for (const [inLive, want] of [[true, { dt: 0, vb: 0 }], [false, { dt: 1, vb: 1 }]]) { const B = mkBuild('', inLive); assert.equal(drop(B.make()), 'done'); assert.deepEqual(B.n, want, inLive ? 'a committed room keeps its texture and buffer' : 'evicted at the commit: both destroyed (once)'); }
+  });
   await t('stream: CPU DENSITY FALLBACK (B2), measured: evalGridCPU ms and pump frames at 3.5 ms (printed; agrees with evalGridCPU)', () => {
     const budget = 3.5;
     for (const [k, sc] of Object.entries(cpuRooms)) {
