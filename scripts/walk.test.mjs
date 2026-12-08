@@ -43,10 +43,17 @@ export default async (t) => {
     assert.ok(Math.abs(sdf(5, 1, 4) - 1) < 1e-6 && Math.abs(sdf(5, -0.5, 4) + 0.5) < 1e-6);
   });
   await t('walk: the maze spawn stands clear on a floor facing its door; a drop in a flat room lands and rests with no drift', () => {
-    all(4); // S1: seed 1 -> 4. clear() > 0 at the spawn floor is a +-1 mm grid-quantisation margin (seed 1 was +0.0011 m at the base, -0.0004 m with the new mazes; the walker rests on it fine); seed 4 is +0.0007 m, same spawn y 0
+    // clear() at the spawn is ~0 by construction: the spawn stands on the floor surface and the collision field is a +-1-2 mm trilinear grid quantisation of it, so its sign is noise and a strict > 0 on one seed proves nothing.
+    // Swept over seeds 1..200 (measured 2026-12-08): min -0.00198 m (seeds 55, 75, 77, 96, 108, ...), max +0.00219, mean +0.00017, 93 of 200 below 0, none below -0.002; seed 1 is -0.00039, seed 4 +0.00072.
+    // Bound -0.0025 m = the measured min with 0.5 mm headroom, so the ideal-input noise passes and a real penetration of a few mm fails. Tighten it if the measured min rises; the min is printed so drift is visible.
+    let lo = 9, loSeed = 0;
+    for (let sd = 1; sd <= 200; sd++) { all(sd); respawn(); const c = clear(); if (c < lo) { lo = c; loSeed = sd; } }
+    console.log('  spawn clearance over seeds 1..200: min ' + lo.toFixed(5) + ' m (seed ' + loSeed + ')');
+    assert.ok(lo > -0.0025, 'spawn clearance min ' + lo + ' at seed ' + loSeed);
+    all(4);
     const m = fix(4).m, sp = roomInfo(m, m.spawn).spawn;
     respawn();
-    assert.ok(clear() > 0 && P[0] === sp.pos[0] && P[2] === sp.pos[2]);
+    assert.ok(P[0] === sp.pos[0] && P[2] === sp.pos[2]);
     run(2, idle); assert.ok(P[6] === 1 && Math.abs(P[1] - sp.pos[1]) < 0.06, 'rests on the spawn floor ' + P[1]);
     real();
     put(-12, 3, 1);
