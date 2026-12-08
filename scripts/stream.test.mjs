@@ -6,7 +6,7 @@ import { roomSector, roomsOf } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent } from '../src/stream.js';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent, needed, rescue } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
 import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
@@ -17,7 +17,7 @@ import { roomInfo as rInfo, TOP, placeSigil } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
-import { evalGridCPU } from '../src/field.js';
+import { evalGridCPU, evalGridG, fieldG } from '../src/field.js';
 import * as pl from '../src/player.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 import { roomBlock } from '../src/light.js';
@@ -638,6 +638,71 @@ const run = async (t) => {
       }
     }
   });
+  // CPU DENSITY FALLBACK (B2): the density readback of the slot's job that has not returned after PARK ms is replaced by evalGridG (the CPU grid, one row per slice) when the room is `needed` (the walker's room or the room behind the door he closes on).
+  // The slot logic is main.js's (urgent, then rescue, then pump), driven here with the REAL fieldG on a stub device whose readback promise the test resolves, rejects or never settles.
+  const stubDev = (sc, onMap) => {
+    globalThis.GPUBufferUsage ??= { UNIFORM: 1, COPY_DST: 2, STORAGE: 4, COPY_SRC: 8, MAP_READ: 16 }; globalThis.GPUMapMode ??= { READ: 1 };
+    const bufs = [], enc = { beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }), copyBufferToBuffer() {}, finish() {} }, len = sc.dims[0] * sc.dims[1] * sc.dims[2];
+    return { bufs, device: { createBuffer: () => { const b = { destroyed: 0, destroy() { b.destroyed = 1; b.rej && b.no && b.no(new Error('destroyed')); }, mapAsync: () => new Promise((ok, no) => { b.ok = ok; b.no = no; onMap(b); }), getMappedRange: () => new Float32Array(len).fill(7).buffer, unmap() {} }; bufs.push(b); return b; }, queue: { writeBuffer() {}, submit() {} }, createBindGroup() {}, createCommandEncoder: () => enc } };
+  };
+  const slotRun = async (sc, id, rf, { at, rej = 0, frames = 3000, stop = (R) => R.jb.j.done }) => { // rf(frame) = the update() result the page would hold; at = the frame the readback resolves (undefined: never); rej: destroy rejects the pending map (the WebGPU behaviour) or leaves it pending
+    let rb = 0; const { bufs, device } = stubDev(sc, (b) => { b.rej = rej; rb = b; }), c = {}, jb = { id, c, j: job(fieldG(device, { main: { getBindGroupLayout() {} } }, sc.prims, sc.n, sc.dims, sc.origin, sc.vox, c)) };
+    const R = { jb, bufs, f: 0, sw: -1, maxPump: 0, freedAtSw: 0, get rb() { return rb; } };
+    for (let f = 1; f <= frames && !stop(R); f++) {
+      R.f = f; await 0; const now = f * 1000 / 60, r = rf(f);
+      if (!jb.j.done && !urgent(jb, now, r) && rescue(jb, now, r) && R.sw < 0) R.sw = f;
+      if (at === f && rb) rb.ok();
+      const t = performance.now(); pump(jb.j, 3.5); R.maxPump = Math.max(R.maxPump, performance.now() - t);
+      if (R.sw == f) R.freedAtSw = bufs.every((b) => b.destroyed) ? 1 : 0; // the switch frame's own pump step ran the generator's finally
+    }
+    return R;
+  };
+  const cpuRooms = (() => { const out = {}; for (let s = 0; s < 40 && Object.keys(out).length < 3; s++) { const m = gen(seedOf(s)); for (const o of m.rooms) { const k = o.arch == 'end' ? 'END court' : o.arch == 'nave' ? 'nave' : o.w * o.d == 1 && o.arch == 'chamber' ? 'one-cell room' : 0; if (k && !out[k]) out[k] = roomSector(m, o.id); } } return out; })();
+  const PUMP_TOL = 12; // ms over the 3.5 ms budget: one slice is one row of <= 74 samples (about 1 ms), the rest is load jitter
+  const unhandled = []; process.on('unhandledRejection', (e) => unhandled.push(e));
+  await t('stream: CPU DENSITY FALLBACK (B2), the readback of a needed room never returns: after PARK ms the grid is the CPU grid, sliced inside the pump budget, the readback is abandoned cleanly (buffers freed, a late resolve / reject is inert)', async () => {
+    const sc = cpuRooms['one-cell room'], ref = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), rf = () => ({ live: [5, 9, 3], nm: 2, queue: [], cur: 5 });
+    for (const [rej, late] of [[0, 'ok'], [0, 'no'], [1, 'no']]) {
+      const R = await slotRun(sc, 9, rf, { rej }), j = R.jb.j; // room 9 = the first ring-1 room: needed
+      assert.ok(j.done && !j.err, `rej ${rej}: the job must finish (done ${j.done}, err ${j.err})`);
+      assert.ok(R.sw >= 20 && R.sw <= 30, `switched at frame ${R.sw}, expected about PARK ms = ${Math.ceil(PARK * 0.06)} frames after the wait began`);
+      assert.ok(R.freedAtSw, 'the abandoned readback buffers are destroyed when the job leaves the wait');
+      assert.equal(Buffer.compare(Buffer.from(j.out.buffer), Buffer.from(ref.buffer)), 0, 'the job continues with exactly the evalGridCPU grid');
+      assert.ok(R.maxPump <= 3.5 + PUMP_TOL, `a pump step took ${R.maxPump.toFixed(1)} ms (budget 3.5 + ${PUMP_TOL})`);
+      const w = j.wait, o = j.out, d = j.done; late == 'ok' ? R.rb.ok() : R.rb.no(new Error('late')); await 0; await 0; await new Promise((r) => setImmediate(r));
+      assert.ok(j.wait == w && j.out === o && j.done == d && !j.err, 'a late resolve / reject must not touch the job');
+    }
+    assert.equal(unhandled.length, 0, 'unhandled rejection: ' + unhandled[0]);
+  });
+  await t('stream: CPU DENSITY FALLBACK (B2), a room that is not needed keeps waiting on the GPU (no CPU, droppable by PARK) and switches at once when it becomes needed', async () => {
+    const sc = cpuRooms['one-cell room'], far = { live: [5, 9, 3], nm: 2, queue: [], cur: 5 }, head = { live: [5, 9, 3], nm: 2, queue: [5], cur: 5 }; // room 3 = ring 2+: not needed
+    assert.ok(needed(far, 5) && needed(far, 9) && !needed(far, 3) && !needed({ live: [5], nm: 1, queue: [] }, 9), 'needed = current + the first ring-1 room only');
+    const R = await slotRun(sc, 3, () => far, { frames: 100, stop: () => 0 });
+    assert.equal(R.sw, -1); assert.ok(!R.jb.c.cpu && R.jb.j.wait && !R.jb.j.done && R.bufs.every((b) => !b.destroyed), 'not needed: still parked in the readback, buffers alive, no CPU slice run');
+    let drop = -1; for (let f = 101; f < 140 && drop < 0; f++) urgent(R.jb, f * 1000 / 60, head) && (drop = f);
+    assert.ok(drop > 0, 'a waiting job of a non-needed room stays droppable by the PARK rule');
+    // becomes needed after having waited far longer than PARK: switches in the very frame
+    const S = await slotRun(sc, 3, (f) => (f < 100 ? far : { live: [5, 3, 9], nm: 2, queue: [], cur: 5 }), {});
+    assert.equal(S.sw, 100, `switched at frame ${S.sw}`); assert.ok(S.jb.j.done && !S.jb.j.err);
+  });
+  await t('stream: CPU DENSITY FALLBACK (B2), readbacks that return in time (1..5 frames): no room takes the CPU path', async () => {
+    for (let k = 1; k <= 5; k++) {
+      const sc = cpuRooms['one-cell room'], R = await slotRun(sc, 9, () => ({ live: [5, 9], nm: 2, queue: [], cur: 5 }), { at: k + 1 });
+      assert.ok(R.jb.j.done && !R.jb.j.err && R.sw < 0 && !R.jb.c.cpu, `readback after ${k} frames took the CPU path`);
+      assert.equal(R.jb.j.out[0], 7, 'the job used the GPU readback data');
+    }
+  });
+  await t('stream: CPU DENSITY FALLBACK (B2), measured: evalGridCPU ms and pump frames at 3.5 ms (printed; agrees with evalGridCPU)', () => {
+    const budget = 3.5;
+    for (const [k, sc] of Object.entries(cpuRooms)) {
+      const N = sc.dims[0] * sc.dims[1] * sc.dims[2], t0 = performance.now(), ref = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), ms = performance.now() - t0;
+      const j = job(evalGridG(sc.prims, sc.n, sc.dims, sc.origin, sc.vox)); let fr = 0, mx = 0; while (!j.done) { const a = performance.now(); pump(j, budget); mx = Math.max(mx, performance.now() - a); fr++; assert.ok(fr < 1e5); }
+      assert.equal(Buffer.compare(Buffer.from(j.out.buffer), Buffer.from(ref.buffer)), 0, k + ': evalGridG == evalGridCPU');
+      console.log(`  CPU density ${k}: ${sc.dims.join('x')} = ${N} samples, evalGridCPU ${ms.toFixed(0)} ms, ${fr} frames at the ${budget} ms pump budget (${(fr / 60).toFixed(1)} s at 60 fps), worst pump step ${mx.toFixed(1)} ms`);
+      assert.ok(fr > 1 && ms < 120000);
+    }
+  });
+  // CPU against GPU grids: no GPU-free comparison exists in the repo (the WGSL runs only in a browser; check.mjs / gpu.test.mjs read the shader text), so none is asserted here.
   // LIVE BUDGET (stair): the walker in the stair room at the foot, on the flight, on the mid and the top landing, every yaw (and none), the previous live set already built (have) = the fullest live set update returns; density samples = the sector grids of the live rooms (what main.js holds)
   const LIVE_MAX = 830000; // measured worst: 709,296 over the default 6 mazes (10 rooms), 815,136 over the SWEEP=500 60 mazes (12 rooms = CAP, 1.63 MB at f16)
   await t(`stream: SECOND LEVEL live budget, ${ONL.length} ON mazes: the worst live set with the walker in the stair hall / on the top landing stays <= ${LIVE_MAX} density samples`, () => {

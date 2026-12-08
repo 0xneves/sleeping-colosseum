@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, urgent } from './stream.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, urgent, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -24,7 +24,7 @@ async function main() {
   if (DEV) window.__trk = trackDevice(g.device); // DEV: live GPU buffer / texture accounting (window.__walk's memory estimate); every DEV hook hangs off window so none of it survives in the release
   // World: seed = ?seed= (unsigned integer) or a fresh random uint32 per load. gen(seed) -> maze; rooms are built one at a time as mini-sectors by `build` below and streamed around the walker (src/stream.js decides which).
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed, GRID, GRID, 1), V = views(maze);
-  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
+  const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9 + LH, maze.H * CELL + 2]]; // respawn box = the maze extent
   setWorld(bnd, SPW);
@@ -34,12 +34,13 @@ async function main() {
   const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + moon shadow window for the drawable set; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
-  function* build(id, tm) {
+  function* build(id, tm, ctl) {
     if (DEV) dbg.stage = [id, 'density'];
     const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]), (dbg.stage = [id, { density: 'f16', f16: 'mesh', mesh: 'project', project: 'open', open: 'grow', grow: 'glow', glow: 'collide', collide: 'sigil', sigil: 'commit', commit: 'next room' }[k] || k]); }; // [stage, frames since the job began, ms since it began]; DEV: dbg.stage = [room, the stage running next] for the worstPump report
     const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP, lift: 0.2 }; // lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
     const core = coreOf(sc, o);
-    const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox); mark('density');
+    const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox, ctl); mark('density');
+    if (DEV && ctl.cpu) window.__dtry(() => dbg.cp.push([id, ctl.f, fr - ctl.f, mround(performance.now() - ctl.t)])); // CPU path: [room, frame switched, frames the CPU grid took, wall ms]
     const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;
     for (let z = 0; z < nz; z += 24) { const e = mmin(nz, z + 24) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
     mark('f16');
@@ -115,7 +116,7 @@ async function main() {
       job: jb ? { id: jb.id, done: jb.j.done, wait: jb.j.wait, err: jb.j.err ? String(jb.j.err) : 0, startFrame: J && J.f0, ageFrames: J && fr - J.f0, ageMs: J && mround(performance.now() - J.t0), startedWhileWalkerIn: J && J.cur, startQueue: J && J.q, startLiveIdx: J && J.li, stage: dbg.stage, startsOfThisRoom: dbg.js[jb.id], ...fl(jb.id), waitOpen: dbg.we ? { room: dbg.we[0], stage: dbg.we[1], frames: fr - dbg.we[2], ms: mround(performance.now() - dbg.we[3]) } : 0 } : null,
       queue: q.map((id, k) => ({ k, kind: 'room', ...fl(id) })), shellsWantedNotDrawn: sw.filter((id) => !sh.has(id)).map((id) => ({ kind: 'shell', id, dist: R(id) })), shellsDrawn: [...sh].map(([id, f]) => [id, f]), shellNext: dbg.sb,
       live: L.map((id, k) => ({ k, ...fl(id) })), evictedSinceWalkStart: dbg.ev - W.ev,
-      counts: { roomBuilds: dbg.rooms.length - W.rooms, shellBuilds: dbg.sn - W.sn, cancelled: dbg.cx.slice(W.cx0), jobStarts: Object.fromEntries(Object.entries(dbg.js).filter(([k, v]) => v != (W.js0[k] | 0)).map(([k, v]) => [k, v - (W.js0[k] | 0)])), pumpFramesByWhy: W.rc, pumpFrames: W.pms.length, pumpMsSum: mround(W.pms.reduce((a, b) => a + b, 0) * 100) / 100, pumpFramesUnder005ms: W.pms.filter((x) => x < 0.05).length, shellSectionMsMax: mround(Math.max(0, ...W.tr.map((x) => x[18])) * 100) / 100 },
+      counts: { roomBuilds: dbg.rooms.length - W.rooms, shellBuilds: dbg.sn - W.sn, cancelled: dbg.cx.slice(W.cx0), cpuPathRooms: dbg.cp.length, cpuPath: dbg.cp, jobStarts: Object.fromEntries(Object.entries(dbg.js).filter(([k, v]) => v != (W.js0[k] | 0)).map(([k, v]) => [k, v - (W.js0[k] | 0)])), pumpFramesByWhy: W.rc, pumpFrames: W.pms.length, pumpMsSum: mround(W.pms.reduce((a, b) => a + b, 0) * 100) / 100, pumpFramesUnder005ms: W.pms.filter((x) => x < 0.05).length, shellSectionMsMax: mround(Math.max(0, ...W.tr.map((x) => x[18])) * 100) / 100 },
       waits: { n: wl.length, sumMs: mround(wm.reduce((a, b) => a + b, 0)), maxMs: Math.max(0, ...wm), episodes: wl.slice(-40) }, tail: W.tr, samples: W.smp, probeErrors: dbg.ne | 0, probeError: dbg.e1 || 0 };
   } catch (e) { return { why, err: String(e), stack: String(e && e.stack).slice(0, 1500), frame: fr, walkerRoom: W && W.id, wp: W && W.i, wpOf: W && W.way && W.way.length, waits: dbg.wl.slice(-40), tail: (W && W.tr) || [], samples: (W && W.smp) || [], probeErrors: dbg.ne | 0, probeError: dbg.e1 || 0 }; } });
   if (DEV) window.__walk = (n = 8) => new Promise((ok) => {
@@ -193,7 +194,8 @@ async function main() {
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
       if (jb && urgent(jb, now, r)) { jb.j.g.return(); have.delete(jb.id); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt'])); jb = 0; } // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
-      if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job(build(id, [])) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
+      if (jb && rescue(jb, now, r)) jb.c.f = fr, jb.c.t = performance.now(); // a needed room whose density readback has not returned after PARK ms: the grid is computed on the CPU, inside the pump budget
+      if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); jb = { id, c, j: job(build(id, [], c)) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
       DEV && window.__dtry(() => (dbg.pre = jb ? jb.j.done ? 'done' : jb.j.wait ? 'wait' : 'run' : 'nojob', dbg.r = r, dbg.we && !(jb && jb.j.wait) && (dbg.wl.push([dbg.we[0], dbg.we[1], fr - dbg.we[2], mround(performance.now() - dbg.we[3])]), (dbg.we = 0)))); // pre = the build slot at the start of the pump: nojob / run / wait (on a GPU promise) / done
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14

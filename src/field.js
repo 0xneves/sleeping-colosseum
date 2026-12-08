@@ -137,13 +137,13 @@ export function projectCPU(P, count, [x0, y0, z0], feat = true, vox = 99) {
   return { p, n: [-g[0], -g[1], -g[2]], id: primAt(P, count, ...p) };
 }
 // Whole grid: index = i + nx * (j + ny * k), sample at origin + (i,j,k) * vox.
-export function evalGridCPU(P, count, [nx, ny, nz], [ox, oy, oz], vox) {
+export function* evalGridG(P, count, [nx, ny, nz], [ox, oy, oz], vox) { // sliced: one row (nx samples, about 1 ms at most) per step; the streamer's CPU fallback for a density readback that does not return (stream.js `rescue`)
   const D = new Float32Array(nx * ny * nz);
   let n = 0;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
-    D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) { for (let i = 0; i < nx; i++) D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox); yield; }
   return D;
 }
+export const evalGridCPU = (...a) => { const g = evalGridG(...a); let r; while (!(r = g.next()).done); return r.value; };
 // GPU path (browser only). One dispatch per room. The shader module and both pipelines are built ONCE (fieldPipes) and shared by every sector; each call's buffers are destroyed on return, so peak GPU memory = the largest sector.
 export async function fieldPipes(device) {
   const module = device.createShaderModule({ code: DENS_WGSL });
@@ -154,7 +154,7 @@ export async function fieldPipes(device) {
 }
 // Generators for the streamer (src/stream.js `pump`). Each submits its GPU work, yields a Promise (readback / queue drain) and returns the result: fieldG the density grid (Float32Array),
 // projG the GPU vertex buffer. A room grid is small (42 x 30 x 42 samples, END 74 x 30 x 74: 0.2 - 0.7 MB), so the density is ONE dispatch (no slabs: buffer offsets would have to be 256-aligned); the projection is chunked per 32k vertices.
-export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
+export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU
   const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
   const ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
   new Uint32Array(ud, 0, 4).set([...dims, count]);
@@ -167,11 +167,10 @@ export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
   e.copyBufferToBuffer(db, 0, rb, 0, bytes);
   device.queue.submit([e.finish()]);
   try { // finally also runs when the streamer drops the job in this wait (stream.js `urgent`: generator.return): destroying rb rejects the pending mapAsync, pump's handler ignores it
-    yield rb.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(rb.getMappedRange().slice(0));
-    rb.unmap();
-    return out;
-  } finally { [ub, pb, db, rb].forEach((b) => b.destroy()); }
+    ctl.rd = 1; yield rb.mapAsync(GPUMapMode.READ); ctl.rd = 0;
+    if (!ctl.cpu) { const out = new Float32Array(rb.getMappedRange().slice(0)); rb.unmap(); return out; }
+  } finally { ctl.rd = 0; [ub, pb, db, rb].forEach((b) => b.destroy()); }
+  return yield* evalGridG(P, count, dims, origin, vox); // abandoned readback: the destroy above rejects the pending map, pump ignores it
 }
 export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
   const mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, tmp = [], CH = 32768; // 32768 vertices x 16 B = a 256-aligned offset step

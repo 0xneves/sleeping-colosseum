@@ -38,6 +38,10 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
 // Slot preemption (main.js): the one build slot must not keep the room the walker needs behind another job's GPU wait (a readback with no timeout). A job whose wait has lasted PARK ms (jb.w = when it began, kept here) is dropped when the queue head is a
 // more urgent room (earlier in the live order) of current + ring 1 (the first r.nm live rooms); the dropped room is not in `have` any more, so it simply queues again. A job that is not waiting is never touched.
 export const PARK = 350;
+// CPU fallback for the density readback (B2). `needed` = the rooms the walker waits on: the current room and the first ring-1 room (the door he closes on; widen it here). A needed job whose density readback (jb.c.rd, set by fieldG) has waited PARK ms
+// (PARK > 2x the longest normal wait, 167 ms; urgent runs first and may drop it) leaves the wait: jb.c.cpu makes fieldG compute the grid on the CPU (evalGridG, sliced), j.sw abandons the promise (a late settle is ignored by pump).
+export const needed = (r, id) => r.live.slice(0, Math.min(2, r.nm)).includes(id);
+export const rescue = (jb, now, r) => jb.c.rd && jb.w != null && now - jb.w >= PARK && needed(r, jb.id) && !jb.c.cpu && (jb.c.cpu = 1, jb.j.sw(), 1);
 export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id); return jb.w != null && now - jb.w >= PARK && a >= 0 && a < r.nm && (b < 0 || a < b); };
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
 export const shadowBox = (m, ids) => {
@@ -98,14 +102,14 @@ export const shellTick = (m, ss, live, built, x, z, t, busy) => {
   return { build: busy || ss.size >= SHC ? -1 : [...near].find((id) => !ss.has(id)) ?? -1, free };
 };
 // Time-sliced job runner. job = {g: generator, wait, done, out, err}; the generator yields undefined (a slice boundary) or a Promise (wait for it, no CPU). pump runs it for about `ms`.
-export const job = (g) => ({ g, wait: 0, done: 0, out: 0, err: 0 });
+export const job = (g) => { const j = { g, wait: 0, done: 0, out: 0, err: 0, p: 0, sw: () => (j.p = 0, j.wait = 0) }; return j; }; // sw: leave the current wait (the promise is abandoned: pump ignores its late settle)
 export function pump(j, ms, now = () => performance.now()) {
   const t = now();
   while (!j.done && !j.wait) {
     let r;
     try { r = j.g.next(); } catch (e) { j.err = e; j.done = 1; return; }
     if (r.done) { j.out = r.value; j.done = 1; return; }
-    if (r.value && r.value.then) { j.wait = 1; r.value.then(() => (j.wait = 0), (e) => ((j.err = e), (j.done = 1))); return; }
+    if (r.value && r.value.then) { const p = j.p = r.value; j.wait = 1; p.then(() => j.p == p && (j.wait = 0), (e) => j.p == p && ((j.err = e), (j.done = 1))); return; }
     if (now() - t >= ms) return;
   }
 }
