@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -12,11 +12,13 @@ const run = async (t) => {
     assert.deepEqual(parseArgs(['--poses', 'lit', '--seed', '9']).seedList, [9]);
     assert.deepEqual(parseArgs(['--poses', 'lit', '--seed=4,5']).seedList, [4, 5]);
   });
-  await t('args: no --poses keeps today\'s behaviour: default run = room views of seed 1; --menu / --cam alone give no seed (random maze, reported as "random")', () => {
+  await t('args: no --poses: default run = room views of seed 1; --menu / --cam alone now also default to seed 1 (was: no seed, "random"), an explicit --seed still wins', () => {
     assert.deepEqual(parseArgs([]).seedList, [1]); assert.equal(parseArgs([]).wantViews, true);
     assert.deepEqual(parseArgs(['--seed=3']).seedList, [3]);
-    const m = parseArgs(['--menu']); assert.deepEqual(m.seedList, []); assert.equal(m.wantViews, false); assert.equal(seedLabel(m.seedList), 'random');
-    assert.deepEqual(parseArgs(['--cam', '0,1,2,0,0']).seedList, []);
+    const m = parseArgs(['--menu']); assert.deepEqual(m.seedList, [1]); assert.equal(m.wantViews, false); assert.equal(seedLabel(m.seedList), '1');
+    assert.deepEqual(parseArgs(['--cam', '0,1,2,0,0']).seedList, [1]); assert.deepEqual(parseArgs(['--menu=start']).seedList, [1]);
+    assert.deepEqual(parseArgs(['--cam', '0,1,2,0,0', '--seed=5']).seedList, [5]); assert.deepEqual(parseArgs(['--menu', '--seed', '8']).seedList, [8]);
+    assert.equal(seedLabel([]), 'random'); // the label helper still handles an empty list
     assert.deepEqual(parseArgs(['--views=spawn']).seedList, [1]);
   });
   await t('args: --bench, --tier=, --label, --viewport, --dsf, --gov parse as today', () => {
@@ -117,6 +119,43 @@ const run = async (t) => {
     const l = errLines({ rejections: { count: 4, first: ['a', 'b', 'c', 'd'] }, errors: { count: 1, first: ['boom'] } });
     assert.equal(l[0], 'UNHANDLED REJECTIONS 4: "a" | "b" | "c"'); assert.equal(l[1], 'PAGE ERRORS 1: "boom"');
     assert.deepEqual(errLines(undefined), ['UNHANDLED REJECTIONS n/a', 'PAGE ERRORS n/a']);
+  });
+  await t('args: --bench with --measure is refused (message says why and names --starved); --bench or --measure alone and the plain runs pass', () => {
+    for (const A of [['--bench', '--measure=2560x1440', '--seed=1'], ['--measure=1600x900', '--bench'], ['--bench', '--measure', '1x1']]) {
+      const g = benchMeasureGate(A); assert.equal(g.ok, false, A.join(' '));
+      assert.ok(g.message.includes('--starved') && /starve GPU readbacks/.test(g.message) && /artefact/.test(g.message) && g.message.includes('--disable-gpu-vsync') && g.message.includes('Nothing was launched'), g.message);
+    }
+    assert.equal(EXIT_REFUSED, 4);
+    for (const A of [[], ['--bench', '--poses', 'spawn'], ['--measure=2560x1440', '--tier=High'], ['--poses', 'lit', '--cam', '0,1,2,0,0'], ['--bench', '--gov=off']]) assert.deepEqual(benchMeasureGate(A), { ok: true }, A.join(' '));
+  });
+  await t('args: --starved allows exactly --bench + --measure (with the banner), and is refused without both', () => {
+    const g = benchMeasureGate(['--bench', '--gov=off', '--poses', 'spawn', '--measure=2560x1440', '--starved']);
+    assert.equal(g.ok, true); assert.equal(g.banner, STARVED_BANNER); assert.ok(/STARVED CONFIGURATION/.test(g.banner) && /ARTEFACT/.test(g.banner));
+    for (const A of [['--starved'], ['--bench', '--starved'], ['--measure=2560x1440', '--starved'], ['--poses', 'lit', '--starved']]) {
+      const r = benchMeasureGate(A); assert.equal(r.ok, false, A.join(' ')); assert.ok(r.message.includes('--starved') && r.message.includes('both --bench and --measure'), r.message);
+    }
+  });
+  await t('args: run limit = max(300 s, 120 s + 60 s per page load); SHOTS_TIMEOUT_MS (a positive number) overrides; junk falls back to the formula', () => {
+    assert.equal(runLimitMs(0), 300000); assert.equal(runLimitMs(1), 300000); assert.equal(runLimitMs(3), 300000); assert.equal(runLimitMs(4), 360000); assert.equal(runLimitMs(10), 720000);
+    assert.equal(runLimitMs(undefined), 300000); assert.equal(runLimitMs(NaN), 300000); assert.equal(runLimitMs(-5), 300000);
+    assert.equal(runLimitMs(10, '900000'), 900000); assert.equal(runLimitMs(0, '1000'), 1000); assert.equal(runLimitMs(10, 'abc'), 720000); assert.equal(runLimitMs(10, ''), 720000); assert.equal(runLimitMs(10, '0'), 720000);
+    assert.equal(runLimitLine(720000, 10, false), 'run limit 720 s (max(300 s, 120 s + 60 s x 10 page loads))'); assert.equal(runLimitLine(900000, 10, true), 'run limit 900 s (SHOTS_TIMEOUT_MS override)');
+  });
+  await t('args: ready time formatting: whole ms, n/a for a missing or non-finite value, never undefined', () => {
+    assert.equal(readyText(1234.6), '1235 ms'); assert.equal(readyText(0), '0 ms');
+    for (const v of [undefined, null, NaN, Infinity, -1]) assert.equal(readyText(v), 'n/a');
+    assert.equal(readyLine('measure seed 1 2560x1440@1', 10432.2), 'READY measure seed 1 2560x1440@1: 10432 ms (navigation -> window.__ready)'); assert.ok(readyLine('x', undefined).includes('n/a'));
+  });
+  await t('args: errTally counts one rejection once even when both listeners see it; distinct events and repeats still count', () => {
+    const e = errTally(); assert.deepEqual(e.snapshot(), { rejections: { count: 0, first: [] }, errors: { count: 0, first: [] } });
+    e.note('rej', 'Error: boom\n    at f (x.js:1:1)'); e.note('err', 'Uncaught (in promise) Error: boom'); // the same rejection through both listeners
+    let s = e.snapshot(); assert.equal(s.rejections.count, 1); assert.equal(s.errors.count, 0);
+    e.note('err', 'TypeError: real page error'); e.note('err', 'Error: boom'); // a pageerror alone, and a second pageerror of the same text with no rejection twin
+    s = e.snapshot(); assert.equal(s.rejections.count, 1); assert.equal(s.errors.count, 2); assert.deepEqual(s.errors.first, ['Uncaught (in promise) Error: boom', 'TypeError: real page error']);
+    e.note('rej', 'Error: boom'); e.note('rej', 'Error: boom'); // two more rejections: the earlier pageerror twin now pairs up with one of them
+    s = e.snapshot(); assert.equal(s.rejections.count, 3); assert.equal(s.errors.count, 1); // 3 rejections 'boom', 2 pageerrors 'boom' -> paired away; only the TypeError remains
+    assert.equal(errKey('Uncaught (in promise) Error: x\nat y'), 'Error: x'); assert.equal(errKey('Uncaught TypeError: z'), 'TypeError: z');
+    assert.deepEqual(errLines(e.snapshot()), ['UNHANDLED REJECTIONS 3: "Error: boom\\n    at f (x.js:1:1)"', 'PAGE ERRORS 1: "TypeError: real page error"']);
   });
 };
 export default run;

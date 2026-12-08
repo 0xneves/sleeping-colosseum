@@ -11,6 +11,8 @@
 //   (rAF cadence + GPU-awaited frame time). Limits: --probe-states start,pause,play (default start; first viewport only), --probe-frames N (1..8, default 8), --probe-cap SECONDS (1..240, default 60: prints what it has and moves on). A probe failure never fails the run or loses the shots. --probe-dsf=2 adds a second pass of the same rows at deviceScaleFactor 2 (same CSS viewport, 2x backing store: 3200x1800 at 1600x900).
 // --bench: every shot is taken from the DEV page (window.__bench), 120 frames each after warm-up; prints pose / p50 / p95 / worst per governor mode. Bench options: --dsf=1..3 (device scale factor, default 1; e.g. --viewport=1600x900 --dsf=2 = 3200x1800 device pixels), --tier=Low|Medium|High (default High in a bench), --gov=off,on (default both: off = native size x tier scale; on = pixel cap + the shipped governor settled on a virtual clock, then measured).
 // --dsf / --tier also work for plain shots (release page).
+// --bench together with --measure is REFUSED (exit 4, nothing launched): the bench Chrome flags starve GPU readbacks, so walk figures under them are an artefact. --starved is the one override (only with both flags), prints a banner. --poses / --cam / --menu without --seed load seed 1 (printed).
+// Run limit: max(300 s, 120 s + 60 s x page loads), printed at start; SHOTS_TIMEOUT_MS overrides. Pose-path pages get the same 200 ms wake capture as the walk until ready (stopped before any measured or saved frame). Ready times (navigation -> __ready) print per pose, per bench row and per measure walk.
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
 // Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
@@ -31,11 +33,15 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
-{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
+// REFUSAL first of all (before the stamp gate, build, server, Chrome): --bench + --measure starves the walk (see benchMeasureGate in tools/args.mjs); --starved is the one explicit override.
+const bm = benchMeasureGate(A);
+if (!bm.ok) { console.error(bm.message); process.exit(EXIT_REFUSED); }
+{ const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
+if (bm.banner) console.log(bm.banner);
 // The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
 // --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
 const { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
@@ -62,7 +68,8 @@ if (flag('--server')) {
 }
 const out = resolve(root, 'shots', label);
 mkdirSync(out, { recursive: true });
-const HARD_MS = +(process.env.SHOTS_TIMEOUT_MS || 300000);
+const nLoads = plan.length * vps.length, HARD_MS = runLimitMs(nLoads, process.env.SHOTS_TIMEOUT_MS); // whole-run limit: floor 300 s, grows with the pose count (tools/args.mjs runLimitMs)
+console.log(runLimitLine(HARD_MS, nLoads, process.env.SHOTS_TIMEOUT_MS !== undefined && HARD_MS === Number(process.env.SHOTS_TIMEOUT_MS)));
 const profile = mkdtempSync(join(tmpdir(), `97kb-${process.env.SHOTS_MARK || ''}`));
 const marker = `--user-data-dir=${profile}`;
 const win = { width: W, height: H };
@@ -87,7 +94,10 @@ function cleanup() { // idempotent: every caller (and any later signal) awaits t
     server && server.close();
   })();
 }
-const die = (msg, c) => { console.error(msg); fail ||= c; killTree(); cleanup().then(() => process.exit(c)); };
+const tally = errTally(); // whole run: unhandled rejections (page-side listener) and page errors (pageerror), one event counted once (tools/args.mjs errTally); hoisted so EVERY exit path can print them
+let errPrinted = false;
+const printErr = () => { if (errPrinted) return; errPrinted = true; try { for (const l of errLines(tally.snapshot())) console.log(l); } catch {} }; // once per run, an explicit 0 when none
+const die = (msg, c) => { console.error(msg); printErr(); fail ||= c; killTree(); cleanup().then(() => process.exit(c)); };
 process.on('exit', () => { try { killTree(); wipe(); } catch {} }); // last resort if anything exits early
 for (const sg of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sg, () => die(`harness: ${sg}, closing chrome`, 130));
 process.on('uncaughtException', (e) => die(`HARNESS FAILED: uncaught exception: ${e?.stack || e}`, 1));
@@ -113,9 +123,8 @@ try {
   const page = await (await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 30000 })).page();
   const logs = [];
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
-  const rej = { count: 0, first: [] }, perr = { count: 0, first: [] }, note = (o, t) => { o.count++; o.first.length < 5 && o.first.push(String(t).slice(0, 400)); }; // whole run: unhandled promise rejections (page-side 'unhandledrejection' listener, survives navigations) and page errors (uncaught exceptions; Chrome may report a rejection here too)
-  page.on('pageerror', (e) => { note(perr, e.message); logs.push('[pageerror] ' + e.message); });
-  await page.exposeFunction('__harnessRej', (t) => note(rej, t));
+  page.on('pageerror', (e) => { tally.note('err', e.message); logs.push('[pageerror] ' + e.message); }); // page errors (uncaught exceptions; Chrome may report a rejection here too: errTally counts that once)
+  await page.exposeFunction('__harnessRej', (t) => tally.note('rej', t)); // unhandled promise rejections (page-side 'unhandledrejection' listener, survives navigations)
   await page.evaluateOnNewDocument(() => { addEventListener('unhandledrejection', (e) => { try { window.__harnessRej(String(e.reason && e.reason.stack || e.reason)); } catch {} }); });
   const cdp = await page.createCDPSession();
   let dsf = dsf0;
@@ -125,6 +134,13 @@ try {
   let adapter = '';
   const benchRows = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // THE wake capture (one mechanism for the walk, the measure walk and the pose / cam / menu / bench page loads): a hidden page's rAF runs at ~1 Hz until something captures it, so a tiny 32x18 jpeg capture every 200 ms keeps it observed.
+  // keepAwake() starts it and returns an async stop() that clears the timer AND awaits the capture still in flight (bounded 2 s), so no capture can straddle whatever is measured or saved after stop().
+  const keepAwake = () => {
+    let busy = Promise.resolve();
+    const tw = setInterval(() => { busy = cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0); }, 200);
+    return async () => { clearInterval(tw); await Promise.race([busy, sleep(2000)]); };
+  };
   // Every wait for window.__ready: one limit (READY_MS). On a timeout it prints `what` and which ready condition was false (window.__rc() on the DEV page; plain note on the release page), then fails the run as before.
   const rcText = async () => rcLine(await page.evaluate(() => (typeof window.__rc == 'function' ? window.__rc() : null)).catch(() => null));
   const waitReady = async (what, polling, extra = () => '', keepDetached = true) => {
@@ -141,19 +157,24 @@ try {
     // start / pause load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
     const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : ''].filter(Boolean).join('&');
-    await page.goto(`${base}${qp ? '?' + qp : ''}`, { waitUntil: 'load' });
-    await waitReady(`pose ${n} (seed ${seedTxt})`, 25, async () => `; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`);
-    const load = Math.round(performance.now() - tl);
+    // Wake capture from before the navigation until the page is ready, and ONLY then: it is stopped (and its in-flight capture awaited) before the settle wait, the 120 measured bench frames, the HUD read and the saved screenshot, so none of those can contain a wake capture.
+    const stopWake = keepAwake();
+    let load;
+    try {
+      await page.goto(`${base}${qp ? '?' + qp : ''}`, { waitUntil: 'load' });
+      await waitReady(`pose ${n} (seed ${seedTxt})`, 25, async () => `; page text: ${await page.evaluate(() => document.body.innerText.slice(0, 200)).catch(() => '?')}`);
+      load = Math.round(performance.now() - tl); // read before the stop: the in-flight wait is not part of the ready time
+    } finally { await stopWake(); }
     if (kind == 'pause') { await page.evaluate(() => { __go('lock'); __go('unlock'); }); await sleep(500); }
     if (!adapter) adapter = await page.evaluate(() => window.__gpu); // the PAGE's adapter
     await sleep(bench ? 2500 : 1500); // let the 60-frame average settle
     let ms = await page.evaluate(() => window.__ms);
-    if (bench) { const r = { n: n + sx, seed: seedTxt }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
+    if (bench) { const r = { n: n + sx, seed: seedTxt, ready: load }; for (const m of govs) r[m] = await page.evaluate((m) => window.__bench(120, 10, m == 'on' ? 1 : 0), m); ms = r[govs[0]].mean; benchRows.push(r); } // GPU-awaited, rAF-independent
     const gen = bench ? genText(await page.evaluate(() => { const d = window.__dbg; return d && { ms: d.ms, v: d.v, tris: d.tris, cc: d.cc }; })) : ''; // DEV page only (the bench build); only the fields the page reports
     const hud = await page.evaluate(() => document.getElementById('m').textContent || document.getElementById('dbg')?.textContent || '');
     const file = join(out, `${n}${sx}.png`);
     writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64')); // raw CDP: page.screenshot() calls bringToFront (steals focus)
-    console.log(bench ? `${n}: seed ${seedTxt} | load ${load} ms${gen ? ' | ' + gen : ''} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: seed ${seedTxt} | load ${load} ms | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
+    console.log(bench ? `${n}: seed ${seedTxt} | ready ${readyText(load)}${gen ? ' | ' + gen : ''} | bench ${ms.toFixed(2)} ms/frame -> ${file}` : `${n}: seed ${seedTxt} | ready ${readyText(load)} | ${ms.toFixed(2)} ms/frame (${(1000 / ms).toFixed(0)} fps)${hud ? ' | ' + hud : ''} -> ${file}`);
     for (const l of logs) console.log('   ' + l);
   };
   // Room views: per seed ONE page load at the spawn view, then window.__tp teleports to each other view and waits for the page's own __ready (walker room + ring 1 drawable) before the shot. Views are computed in Node from gen / rooms (with the CPU density twin, so none stands in rock).
@@ -186,12 +207,12 @@ try {
     logs.length = 0;
     await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
     // A hidden page's rAF runs at ~1 Hz until something captures it: keep it observed with a tiny capture every 200 ms (from before __ready until the walk ends).
-    const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
+    const stopWake = keepAwake();
     try {
       await waitReady(`seed ${seed} walk`, 50, () => '', false);
       const r = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => 'evaluate failed: ' + e.message), sleep(100000).then(() => 'harness timeout (100 s)')]);
       console.log(`seed ${seed} WALK ${walkN} rooms: ${JSON.stringify(r)}`);
-    } finally { clearInterval(tw); }
+    } finally { await stopWake(); }
     for (const l of logs) console.log('   ' + l);
   };
   for (const vp of vps) {
@@ -206,10 +227,11 @@ try {
   // of the main path (window.__walk). The hidden page is kept observed from BEFORE the navigation (a 200 ms capture), so rAF is not throttled. One `MEASURE {json}` line per configuration.
   const measureOne = async (cfg, seed, gov, old = 0, slow = 0) => { // old: the page keeps the base (distance-only) build order, ?old=1 (DEV), for the BEFORE column of walk.plugs
     [W, H] = [cfg.w, cfg.h]; dsf = cfg.dsf; await setVp(); logs.length = 0;
-    const wake = () => cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 10, clip: { x: 0, y: 0, width: 32, height: 18, scale: 1 } }).catch(() => 0), tw = setInterval(wake, 200);
+    const stopWake = keepAwake(), tn = performance.now();
     try {
       await page.goto(`${base}?seed=${seed}${old ? '&old=1' : ''}${slow ? '&slow=1' : ''}`, { waitUntil: 'load' });
       await waitReady(`seed ${seed} measure`, 50, () => '', false);
+      const readyMs = performance.now() - tn; // navigation -> window.__ready of this walk page
       const first = await page.evaluate(() => { const d = window.__dbg; return { ttfw: d.ttfw, preN: d.preN, preMax: d.preMax }; });
       await page.evaluate(() => { window.__go('lock'); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }); // enter play (what a click does, without a real pointer lock), then two frames at the play size
       const walk = await Promise.race([page.evaluate((n) => window.__walk(n), walkN).catch((e) => ({ error: 'evaluate failed: ' + e.message })), sleep(slow ? 170000 : 100000).then(() => ({ error: 'harness timeout' }))]);
@@ -217,10 +239,12 @@ try {
       if (walk.error) throw new Error(walk.error);
       if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
       const { diag, ...walkRest } = walk; // A1 stall probe: the walk's diag block (src/main.js `__dg`) goes on its own lines, MEASURE stays as before and is printed first
+      if (bm.banner) console.log(bm.banner);
       console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk: walkRest, env })));
+      console.log(readyLine(`measure seed ${seed} ${cfg.w}x${cfg.h}@${cfg.dsf}${old ? ' old-order' : ''}${slow ? ' slow-pace' : ''}`, readyMs));
       // diagLines (tools/args.mjs, pure, tested): one JSON document per line plus the stand / cancel / cpuFrame / per-room lines and the legend. Never throws; MEASURE is already out.
       for (const l of diagLines(diag)) console.log(l);
-    } finally { clearInterval(tw); }
+    } finally { await stopWake(); }
     for (const l of logs) console.log('   ' + l);
   };
   if (measure.length) {
@@ -256,14 +280,14 @@ try {
     const f = (x) => (x == null ? '     n/a' : x.toFixed(2).padStart(8)), ts = benchRows[0][govs[0]].ts;
     console.log(`\nframe time at ${W}x${H} CSS px, device scale factor ${dsf0}, tier ${tier}: unpresented back-to-back GPU-complete time (120 frames after 10 warm-up, each awaited on onSubmittedWorkDone; independent of rAF)\nGPU timestamp-query signal: ${ts ? 'ACTIVE' : 'NOT active (governor would use the wall-clock signal)'}`);
     for (const m of govs) {
-      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)  seed`);
-      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * dsf0)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}  ${b.seed}`); }
+      console.log(`\ngovernor ${m.toUpperCase()}${m == 'on' ? ' (cap + shipped controller, settled on a virtual clock)' : ' (native size x tier scale, no cap)'}\npose        p50 ms   p95 ms  worst ms  mean ms  canvas      gov n/20  eff.scale  gpu-ts mean ms (n)  seed  page ready (navigation -> __ready)`);
+      for (const b of benchRows) { const r = b[m]; console.log(`${b.n.padEnd(10)}${f(r.p50)} ${f(r.p95)} ${f(r.worst)} ${f(r.mean)}  ${(r.w + 'x' + r.h).padEnd(10)}  ${m == 'on' ? String(r.n).padStart(2) + '/20' : '  - '}      ${(r.w / (W * dsf0)).toFixed(3)}   ${r.gpu == null ? 'n/a' : r.gpu.toFixed(2) + ' (' + r.gpuN + ')'}  ${b.seed}  ${readyText(b.ready)}`); }
       console.log(`overall mean ${(benchRows.reduce((a, b) => a + b[m].mean, 0) / benchRows.length).toFixed(2)} ms`);
     }
   }
-  for (const l of errLines({ rejections: rej, errors: perr })) console.log(l); // always printed, an explicit 0 when none
+  printErr(); // always printed, an explicit 0 when none (the failure path prints them from the catch below)
   console.log(`adapter: ${adapter}\nviewports ${vps.map((v) => v.join('x')).join(', ')} dsf ${dsf0}`);
   console.log(`chrome: 1 launch, hidden (open -g -j), profile ${profile}`);
-} catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
+} catch (e) { console.error('HARNESS FAILED: ' + e.message); printErr(); code = 1; }
 await cleanup();
 process.exit(fail || code);

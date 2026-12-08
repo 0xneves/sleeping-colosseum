@@ -13,11 +13,47 @@ export function parseArgs(A) {
   const poses = arg('--poses', '') ? arg('--poses').split(',') : [];
   const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses });
   const wantViews = vn !== undefined || (!menu && !cams.length && !poses.length);
-  const seedList = seeds || (wantViews || poses.length ? [DEFAULT_SEED] : []); // no --seed: the room views (and now the poses) use the one fixed maze
+  const seedList = seeds || [DEFAULT_SEED]; // no --seed: the room views, the poses, --cam and --menu all use the one fixed maze (never a random one)
   return { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, vn, measure, devPage, poses, plan, wantViews, seedList };
 }
-// The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL).
+// The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL; no longer reachable from parseArgs).
 export const seedLabel = (seedList) => (seedList.length ? String(seedList[0]) : 'random');
+// --bench launches Chrome with --disable-gpu-vsync --disable-frame-rate-limit: GPU readbacks and fences starve, so a --measure walk run in the same launch measures an artefact. Pure, on the raw argv, decided before the stamp gate / build / server / Chrome.
+export const EXIT_REFUSED = 4; // distinct from 2 (platform), 3 (no stamp), 124 (hard timeout), 130 (signal)
+export const STARVED_BANNER = '*** STARVED CONFIGURATION (--starved): --bench flags --disable-gpu-vsync --disable-frame-rate-limit are active together with --measure. GPU readbacks and fences starve; the walk figures are an ARTEFACT for a regression proof, NOT what a visitor sees. ***';
+export function benchMeasureGate(A) {
+  const bench = A.includes('--bench'), measure = A.some((a) => a == '--measure' || a.startsWith('--measure=')), starved = A.includes('--starved');
+  if (bench && measure && !starved) return { ok: false, message: 'REFUSED: --bench together with --measure. The bench launches Chrome with --disable-gpu-vsync --disable-frame-rate-limit, which starve GPU readbacks and fences, so the walk figures measured under them are an artefact (seconds to the first room, multi-second stands at doors) that a normal visitor never sees. Run them as two separate invocations: --measure alone for the walk, --bench alone for the table. For a deliberate regression proof of the starved configuration only, add --starved. Nothing was launched.' };
+  if (starved && !(bench && measure)) return { ok: false, message: 'REFUSED: --starved is only valid together with both --bench and --measure (it allows exactly that combination, for a deliberate regression proof). Remove --starved, or give both flags. Nothing was launched.' };
+  return starved ? { ok: true, banner: STARVED_BANNER } : { ok: true };
+}
+// Whole-run limit in ms: floor 300 s, grown with the number of page loads (poses x viewports): 120 s + 60 s each. SHOTS_TIMEOUT_MS (a positive number) overrides everything.
+export const RUN_FLOOR_MS = 300000, RUN_BASE_MS = 120000, RUN_PER_POSE_MS = 60000;
+export function runLimitMs(nPoses, envMs) {
+  const e = Number(envMs);
+  if (envMs !== undefined && envMs !== '' && Number.isFinite(e) && e > 0) return e;
+  const n = Number.isFinite(nPoses) && nPoses > 0 ? Math.floor(nPoses) : 0;
+  return Math.max(RUN_FLOOR_MS, RUN_BASE_MS + RUN_PER_POSE_MS * n);
+}
+export const runLimitLine = (ms, nPoses, envSet) => `run limit ${Math.round(ms / 1000)} s (${envSet ? 'SHOTS_TIMEOUT_MS override' : `max(${RUN_FLOOR_MS / 1000} s, ${RUN_BASE_MS / 1000} s + ${RUN_PER_POSE_MS / 1000} s x ${nPoses} page loads)`})`;
+// Ready time (navigation -> window.__ready) as printed on a pose row, a bench row and the measure walk.
+export const readyText = (ms) => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms)} ms` : 'n/a');
+export const readyLine = (what, ms) => `READY ${what}: ${readyText(ms)} (navigation -> window.__ready)`;
+// Whole-run page error bookkeeping, one rejection counted once. note('rej'|'err', text): 'rej' = the page-side unhandledrejection listener, 'err' = the pageerror event (Chrome may report the same rejection there too). Same text (first line, "Uncaught (in promise)" stripped)
+// seen by both listeners = one event: it counts under rejections only; pageerror counts only what has no rejection twin. snapshot() -> the { rejections, errors } shape errLines takes. Distinct texts are capped (200 per listener).
+export const errKey = (t) => String(t).split('\n')[0].replace(/^\s*Uncaught\s*(\(in promise\)\s*)?/i, '').trim().slice(0, 200);
+export function errTally() {
+  const m = { rej: new Map(), err: new Map() };
+  const note = (kind, text) => { const mm = m[kind]; let k = errKey(text); if (mm.size >= 200 && !mm.has(k)) k = '(more distinct errors)'; const e = mm.get(k); if (e) e.n++; else mm.set(k, { n: 1, text: String(text).slice(0, 400) }); };
+  const snapshot = () => {
+    const rejections = { count: 0, first: [] }, errors = { count: 0, first: [] };
+    for (const e of m.rej.values()) { rejections.count += e.n; rejections.first.push(e.text); }
+    for (const [k, e] of m.err) { const n = e.n - Math.min(e.n, m.rej.get(k)?.n || 0); if (n) { errors.count += n; errors.first.push(e.text); } }
+    rejections.first = rejections.first.slice(0, 5); errors.first = errors.first.slice(0, 5);
+    return { rejections, errors };
+  };
+  return { note, snapshot };
+}
 // Bench stats line: only the fields the page really reports (finite numbers); '' when there are none. Never prints undefined.
 export function genText(d) {
   if (!d) return '';
