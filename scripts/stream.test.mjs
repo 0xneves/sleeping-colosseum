@@ -888,6 +888,38 @@ const run = async (t) => {
     }
     for (const [inLive, want] of [[true, { dt: 0, vb: 0 }], [false, { dt: 1, vb: 1 }]]) { const B = mkBuild('', inLive); assert.equal(drop(B.make()), 'done'); assert.deepEqual(B.n, want, inLive ? 'a committed room keeps its texture and buffer' : 'evicted at the commit: both destroyed (once)'); }
   });
+  await t('stream: FLIP-FLOP (N2), standing between two ring-1 doors, gaze swept through every offset, the slot in a GPU wait past PARK: no two rooms drop each other (order and drop rule agree)', () => {
+    const OFF = Array.from({ length: 24 }, (_, i) => (i / 24) * 2 * Math.PI), FR = Math.ceil(6 * PARK * 0.06); // 6 PARK periods at 60 fps
+    let worst = 0, at = '', runs = 0, withFlip = 0;
+    const flips = (m, id, x, z, yaw, B) => { // the page's order of calls: update, urgent (drop), start the queue head; every job waits on the GPU forever
+      const st = mk(), have = new Set([id]), ev = []; let jb = 0; // the walker's own room is built
+      update(st, m, x, z, have, undefined, yaw); have.add(B); jb = { id: B, c: {}, j: { wait: 1 } };
+      for (let f = 1; f <= FR; f++) {
+        const now = f * 1000 / 60, r = update(st, m, x, z, have, undefined, yaw);
+        if (jb && urgent(jb, now, r)) { ev.push([jb.id, r.queue[0]]); have.delete(jb.id); jb = 0; }
+        if (!jb && r.queue.length) { const q = r.queue[0]; have.add(q); jb = { id: q, c: {}, j: { wait: 1 } }; }
+      }
+      return ev.filter(([a, b], i) => ev.slice(0, i).some(([c, d]) => c == b && d == a)).length; // drops whose reverse (b dropped for a) happened before: room a dropped for b after b was dropped for a
+    };
+    for (let s = 0; s < 30; s++) {
+      const m = gen(seedOf(s + 700));
+      for (const o of m.rooms) {
+        const ds = [...new Map(o.doors.map((d) => [d.to, d])).values()]; if (ds.length < 2) continue;
+        for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length; j++) {
+          const [ax, az] = doorAt(ds[i]), [bx, bz] = doorAt(ds[j]), x = ax + (bx - ax) * 0.45, z = az + (bz - az) * 0.45;
+          if (roomAt(m, x, z) != o.id || Math.hypot(ax - x, az - z) > PRE || Math.hypot(bx - x, bz - z) > PRE) continue;
+          const base =Math.atan2(bz - az, bx - ax);
+          for (const off of OFF) {
+            const yaw = base + off, r0 = update(mk(), m, x, z, new Set(), undefined, yaw), B = r0.live.indexOf(ds[i].to) > r0.live.indexOf(ds[j].to) ? ds[i].to : ds[j].to, n = flips(m, o.id, x, z, yaw, B);
+            runs++; withFlip += n > 1; if (n > worst) worst = n, at = `seed ${s + 700} room ${o.id} doors ${ds[i].to}/${ds[j].to} at (${x.toFixed(1)}, ${z.toFixed(1)}) yaw offset ${(off * 180 / Math.PI).toFixed(0)} deg`;
+          }
+        }
+      }
+    }
+    console.log(`     flip-flop sweep: ${runs} stand / gaze cases, ${withFlip} with more than one mutual drop, worst ${worst} (${at || '-'})`);
+    assert.ok(runs > 200, 'the sweep ran ' + runs + ' cases');
+    assert.equal(worst, 0, `${withFlip} of ${runs} cases flip-flop (mutual drops over ${FR} frames): worst ${worst} at ${at}`);
+  });
   await t('stream: CPU DENSITY FALLBACK (B2), measured: evalGridCPU ms and pump frames at 3.5 ms (printed; agrees with evalGridCPU)', () => {
     const budget = 3.5;
     for (const [k, sc] of Object.entries(cpuRooms)) {
