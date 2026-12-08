@@ -427,6 +427,94 @@ const run = async (t) => {
     assert.ok(a.wd > 0 && a.wd <= a.hung, `abandoned jobs run their finally (generator return): ${a.wd} of ${a.hung}`);
     console.log(`     slot: ${walked} seeds (${skipped} skipped: straight-line snag), ${a.f} frames, ${a.starts} job starts, ${a.hung} hung promises, ${a.pre} preemptions, worst stall ${a.maxStall} frames, worst queued-behind-wait ${a.maxWait} frames`);
   });
+  // HEADING FOR (B3): the drop rule reaches one step further. HEADING-FOR rooms = current + ring 1 + the rooms behind the approached door (the first ring-1 room, live[1]) other than the current room (ring 2 through that one door).
+  // The slot logic is main.js's (update, then urgent -> drop, then the start of the queue head); positions are scripted (no physics): the walker goes in a straight line through the doors and room centres of the main path, 4.5 m/s, 1/60 s frames.
+  const hwPts = (m, info, ids) => { const md = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, info(id).fy, (info(id).cell[1] + info(id).cell[3]) / 2], w = [md(ids[0])]; for (let k = 0; k < ids.length - 1; k++) w.push(info(ids[k]).doors.find((d) => d.to == ids[k + 1]).p, md(ids[k + 1])); return w; };
+  const hwWalk = (s, hold) => { // hold = frames until the hung job's wait resolves (null: never)
+    const m = gen(seedOf(s + 300)), c = roomsOf(m), info = (id) => c.info[id], path = m.path, A = 1;
+    if (path.length < A + 3) return 0;
+    const R = path[A + 2], near = new Set(path.slice(0, A + 3).flatMap((id) => [id, ...nbrs(m, id)])), X = m.rooms.findIndex((o, i) => !near.has(i));
+    if (X < 0) return 0;
+    const SS = mk(), have = new Set(m.rooms.map((o, i) => i)), waits = [], pts = hwPts(m, info, path.slice(0, A + 3));
+    have.delete(R);
+    let f = 0, jb = { id: X, j: job((function* () { yield { then(ok) { hold == null || waits.push([f + hold, ok]); } }; })()) }, drop = -1, dropHere = -1, startR = -1, startHere = -1, tQ = -1, nd = 0;
+    pump(jb.j, 0, () => 0); // X's job sits in its GPU wait from the first frame (started while the walker is in path[0])
+    const tick = (x, y, z, yaw) => {
+      f++; const now = f * 1000 / 60;
+      for (let i = waits.length - 1; i >= 0; i--) if (waits[i][0] <= f) waits.splice(i, 1)[0][1]();
+      const r = update(SS, m, x, z, have, undefined, yaw, y);
+      if (tQ < 0 && r.cur == path[A] && r.live[1] == path[A + 1] && r.queue.includes(R)) tQ = f; // R is queued while the walker is in path[A], closing on the door of path[A + 1]: heading-for
+      if (jb && jb.j.done) jb = 0;
+      if (jb && urgent(jb, now, r)) { jb.j.g.return(); have.delete(jb.id); jb = 0; nd++; if (drop < 0) drop = f, dropHere = r.cur; }
+      if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job((function* () { yield; yield; yield; })()) }; if (id == R && startR < 0) startR = f, startHere = r.cur; }
+      if (jb) pump(jb.j, 0, () => 0);
+    };
+    let x = pts[0][0], y = pts[0][1], z = pts[0][2];
+    for (const p of pts.slice(1)) for (let n = 0; n < 600; n++) {
+      const dx = p[0] - x, dz = p[2] - z, d = Math.hypot(dx, dz), st = Math.min(d, 4.5 / 60);
+      if (d < 0.05) break;
+      x += dx / d * st; z += dz / d * st; y += (p[1] - y) * Math.min(1, st / d); tick(x, y, z, Math.atan2(dz, dx));
+    }
+    return { f, drop, dropHere, startR, startHere, tQ, nd, A, path, R, X };
+  };
+  const HW_SLACK = 3, HW_SEEDS = 8;
+  await t(`stream: HEADING FOR (B3), ${HW_SEEDS} seeds: a job in a GPU wait that never resolves (a room off the walker's way, started in path[0]) is dropped and the job of R = path[3] started within PARK + ${HW_SLACK} frames of R being queued as heading-for, while the walker is still in path[1]`, () => {
+    let ran = 0, skipped = 0, worst = 0;
+    for (let s = 0; s < HW_SEEDS * 2 && ran < HW_SEEDS; s++) {
+      const h = hwWalk(s, null); if (!h || h.tQ < 0) { skipped++; continue; } ran++;
+      const lim = Math.max(h.tQ, 1 + Math.ceil(PARK * 0.06)); // the wait began in frame 1: PARK ms old at frame 22
+      assert.ok(h.drop >= 0 && h.startR >= 0, `seed ${s}: dropped ${h.drop}, R=${h.R} started ${h.startR}`);
+      assert.equal(h.dropHere, h.path[h.A], `seed ${s}: dropped at frame ${h.drop} with the walker in ${h.dropHere}, not in ${h.path[h.A]} (R queued as heading-for at frame ${h.tQ})`);
+      assert.ok(h.drop <= lim + 1 && h.startR <= lim + HW_SLACK && h.startHere == h.path[h.A], `seed ${s}: R=${h.R} queued heading-for at ${h.tQ}, wait PARK-old at 22, dropped ${h.drop}, R started ${h.startR} in room ${h.startHere}`);
+      worst = Math.max(worst, h.startR - lim);
+    }
+    assert.ok(ran >= 4, `vacuous: ${ran} seeds ran (${skipped} skipped)`);
+    console.log(`     heading-for: ${ran} seeds (${skipped} skipped), R started at most ${worst} frames after max(R queued, wait = PARK)`);
+  });
+  await t('stream: HEADING FOR (B3), waits under PARK: zero preemptions; a job that is not waiting is never dropped; a waiting job of a heading-for room at least as urgent as the head is kept', () => {
+    for (let s = 0, ran = 0; s < 12 && ran < 4; s++) { const h = hwWalk(s, 10); if (!h || h.tQ < 0) continue; ran++; assert.equal(h.nd, 0, `seed ${s}: ${h.nd} preemptions with a 10-frame wait`); assert.ok(h.startR >= 0); }
+    const live = [10, 11, 12, 13, 14], r = (q) => ({ live, nm: 2, nh: 4, queue: [q], cur: 10 }), jb = (id, wait = 1) => ({ id, w: 0, j: { wait } });
+    const U = (q, id, now = 1000, wait = 1) => urgent(jb(id, wait), now, r(q));
+    assert.ok(U(12, 14), 'the head (heading-for) beats a sightline job');
+    assert.ok(U(12, 99), 'the head (heading-for) beats a job of a room that left the live set');
+    assert.ok(U(11, 12) && U(12, 13), 'earlier in the live order beats later (ring 1 over heading-for, heading-for over heading-for)');
+    assert.ok(!U(13, 12) && !U(12, 11) && !U(12, 12), 'a waiting job at least as urgent as the head is kept');
+    assert.ok(!U(14, 99) && !U(14, 13), 'a head beyond the heading-for rooms (sightline only) drops nothing');
+    assert.ok(!U(12, 14, 1e6, 0), 'a job that is not waiting is never dropped'); const nw = jb(14, 0); urgent(nw, 1e6, r(12)); assert.equal(nw.w, null);
+    assert.ok(!U(12, 14, 349.9) && U(12, 14, 350), 'only after PARK ms in the wait');
+    assert.ok(!urgent(jb(14), 1000, { live, nm: 2, queue: [12], cur: 10 }), 'a result without nh counts current + ring 1 only');
+  });
+  await t('stream: HEADING FOR (B3), two needed rooms (the current room and the first ring-1 room) both starved: the more urgent one gets the slot or the CPU path first (main.js: urgent, then rescue)', () => {
+    const step = (jb, now, r) => urgent(jb, now, r) ? 'drop' : rescue(jb, now, r) ? 'cpu' : 'keep', mkjb = (id) => ({ id, w: 0, c: { rd: 1 }, j: { wait: 1, sw() {} } });
+    const n = { drop: 0, cpu: 0 };
+    for (const nm of [1, 2, 3]) for (const nh of [nm, nm + 1, nm + 2]) for (let a = 0; a < 6; a++) for (let b = -1; b < 6; b++) {
+      if (a == b) continue; const live = [0, 1, 2, 3, 4, 5], r = { live, nm, nh, queue: [a], cur: 0 }, o = step(mkjb(b < 0 ? 99 : b), 1000, r), more = a < Math.min(2, nm) && (b < 0 || a < b);
+      if (more) { assert.equal(o, 'drop', `head ${a} job ${b} nm ${nm}`); n.drop++; } else if (o == 'cpu') { n.cpu++; assert.ok(b >= 0 && b < 2, 'cpu only for a needed job'); }
+    }
+    assert.ok(n.drop > 0 && n.cpu > 0, JSON.stringify(n));
+    for (let s = 0; s < 4; s++) { // real update: current room queued while the first ring-1 room's job holds the slot (drop), and the reverse (the CPU path for the current room)
+      const m = gen(seedOf(s + 300)), c = roomsOf(m), P = c.info[m.spawn].spawn.pos, u = update(mk(), m, P[0], P[2], new Set(), undefined, 0, P[1]);
+      if (u.nm < 2) continue;
+      const q = (id) => ({ ...u, queue: [id] });
+      assert.equal(step(mkjb(u.live[1]), 1000, q(u.live[0])), 'drop', `seed ${s}: current queued behind the ring-1 job`);
+      assert.equal(step(mkjb(u.live[0]), 1000, q(u.live[1])), 'cpu', `seed ${s}: ring 1 queued behind the current room's job: the current room keeps the slot and takes the CPU path`);
+    }
+  });
+  await t('stream: HEADING FOR (B3), order invariant: ring 1, then the rooms behind the approached door (nh), then the sightline-only rooms; every yaw, turned around and none', () => {
+    let nHd = 0, nRest = 0, nS = 0;
+    for (let s = 0; s < 8; s++) {
+      const m = gen(seedOf(s + 300)), c = roomsOf(m), info = (id) => c.info[id], pts = hwPts(m, info, m.path.slice(0, 7));
+      for (let k = 0; k + 1 < pts.length; k += 2) for (const fr of [0, 0.5, 0.9]) for (const yo of [0, Math.PI, null]) {
+        const [a, b] = [pts[k], pts[k + 1]], yaw = yo == null ? undefined : Math.atan2(b[2] - a[2], b[0] - a[0]) + yo, x = a[0] + (b[0] - a[0]) * fr, z = a[2] + (b[2] - a[2]) * fr, r = update(mk(), m, x, z, new Set(), undefined, yaw, a[1]);
+        if (r.cur != m.path[k >> 1]) continue; nS++;
+        const must = r.live.slice(0, r.nm), ap = r.live.length > 1 ? nbrs(m, r.live[1]).filter((q) => !must.includes(q)) : [];
+        assert.ok(r.nh >= r.nm && r.nh <= r.live.length, `seed ${s} k ${k}: nh ${r.nh} nm ${r.nm}`);
+        r.live.forEach((q, i) => { if (i < r.nm) return; assert.equal(i < r.nh, ap.includes(q), `seed ${s} k ${k} fr ${fr} yaw ${yo}: room ${q} at live index ${i} (nm ${r.nm} nh ${r.nh}, heading-for ${ap}, live ${r.live})`); });
+        nHd += r.nh - r.nm; nRest += r.live.length - r.nh;
+      }
+    }
+    assert.ok(nS > 20 && nHd > 0 && nRest > 0, `vacuous: ${nS} samples, ${nHd} heading-for rooms, ${nRest} others`);
+  });
   const tri = (h, x, y, z) => { // trilinear density of a shell grid (clamped)
     const [i, j, k] = [x, y, z].map((v, a) => Math.min(Math.max((v - h.origin[a]) / h.vox, 0), h.dims[a] - 1 - 1e-9)), [a, b, c] = [i, j, k].map(Math.floor), [u, v, w] = [i - a, j - b, k - c], g = (p, q, r) => h.D[a + p + h.dims[0] * (b + q + h.dims[1] * (c + r))];
     let s = 0; for (let n = 0; n < 8; n++) { const p = n & 1, q = (n >> 1) & 1, r = n >> 2; s += g(p, q, r) * (p ? u : 1 - u) * (q ? v : 1 - v) * (r ? w : 1 - w); }
