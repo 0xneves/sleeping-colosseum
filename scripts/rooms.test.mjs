@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gen as gen0 } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the sweeps run on level-ON mazes; the golden pins below pass lv = 0 explicitly
-import { roomsOf, roomRecs, roomInfo, roomSector, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
+import { roomsOf, roomRecs, roomInfo, roomSector, worldBox, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { STRIDE } from '../src/layout.js';
 // Independent oracle for roomSector's record filter. The records of G = {prims, count} whose box (ZONE: its ellipsoid's), grown by 1 m, meets sector s's box: ORDER KEPT (carves keep working), 12 f32 each, at most MAXP. 1 m covers the smooth-blend radius (k <= 0.1 m) and the field's surface-projection reach; a record that misses the box by more cannot change any sample of it. CYL / ARCH extrude along their axis; a STAIR is boxed conservatively (base - rise .. base + rise).
@@ -629,6 +629,7 @@ const run = async (t) => {
         assert.ok(s.origin[0] + (s.dims[0] - 1) * VOX >= S.x1 + 1 - VOX && s.origin[2] <= S.z0 - 1 + 1e-6 && s.origin[2] + (s.dims[2] - 1) * VOX >= S.z1 + 1 - VOX, `${at}: sector box`);
         assert.ok(coreOf(s, o)[1][0] * VOX + s.origin[0] >= S.x1 - 1e-6 && coreOf(s, o)[1][0] <= s.dims[0], `${at}: core clamps the stub away`);
         for (const [x, y, z] of [[E + 1, fy + 1, F.z], [E + 3.5, fy + 2, F.z + 1.5], [E + 2, fy + 1, F.z - 3], [E + 4.5, fy + 1, F.z], [E - 1, 3.4, F.z]]) assert.ok(Math.abs(d(x, y, z) - evalDensityCPU(c.recs, c.n, x, y, z)) < 1e-4, `${at}: sector and global density differ at ${[x, y, z]}`);
+        { const B = worldBox(m); assert.ok(B[1][0] == S.x1 + 2 && B[0][0] <= -2 && B[1][2] == m.H * CELL + 2 && B[1][0] >= S.x1, `${at}: respawn box x ${B[1][0]} must reach the stub end ${S.x1}`); }
         // door + stub: the capsule on the floor at END fy, from 4.5 m inside the court to 0.4 m short of the closed end, centre line and +-1.5 m off it (the door is 4 m wide)
         for (const lat of [0, 1.5, -1.5]) for (let x = E - 4.5; x <= S.x1 - 0.4; x += 0.25) assert.ok(stand(d, x, fy, F.z + lat), `${at}: capsule blocked at x ${x} (${lat} off the door axis) [fy ${fy}]`);
         // settled height: free to 3.15 in the doorway and in the stub, rock from 3.4; the wall beside the door (2.5 m off the axis) is solid
@@ -645,7 +646,7 @@ const run = async (t) => {
         assert.ok(q.length > 100, `${at}: flood saw only ${q.length} cells`); fl += q.length;
         if (i < N_RW) { // the real pipeline: END sector grid -> collideG / collideAdd -> player.step from the court through the door to the stub end, then against the far end and both sides
           const g = collideG(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox)); let r; while (!(r = g.next()).done); collideAdd(s, r.value, false); sdfPlugs([]);
-          pl.setWorld([[-1e3, -1e3, -1e3], [1e3, 1e3, 1e3]], [0, 0, 0]); // other suites leave their own respawn box in the walker; src/main.js's own box ends 2 m east of the maze, short of the 4 m stub (reported, not part of this slice)
+          pl.setWorld(worldBox(m), [0, 0, 0]); // the page's own respawn box (src/main.js: worldBox(maze)); the walk below must never be respawned
           pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
           for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
           assert.ok(pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.1, `${at}: settled on the END floor (y ${pl.P[1]}, fy ${fy})`);

@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL, GRID, LH } from './gen.js';
-import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
+import { roomSector, roomInfo, roomsOf, TOP, placeSigil, worldBox } from './rooms.js';
 import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, urgent, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
@@ -26,7 +26,7 @@ async function main() {
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed, GRID, GRID, 1), V = views(maze);
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
-  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = [[-2, -3, -2], [maze.W * CELL + 2, 9 + LH, maze.H * CELL + 2]]; // respawn box = the maze extent
+  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze); // respawn box = the maze extent + the END stub (rooms.js)
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike

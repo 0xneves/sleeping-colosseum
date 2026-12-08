@@ -280,6 +280,7 @@ export const roomsOf = (m) => {
   return c;
 };
 export const roomRecs = (m, id) => roomsOf(m).own[id];
+export const worldBox = (m) => [[-2, -3, -2], [m.fin.stub.x1 + 2, 9 + LH, m.H * CELL + 2]]; // the walker's respawn box: the maze extent plus the END's east stub (fin.stub.x1), 2 m margin
 export const roomInfo = (m, id) => roomsOf(m).info[id];
 export const roomSector = (m, id) => {
   const c = roomsOf(m);

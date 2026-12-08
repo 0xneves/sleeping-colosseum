@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { gen as gen0, CELL, DX, DZ, LH } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the second level is ON unless a test passes lv = 0
-import { roomSector, roomsOf } from '../src/rooms.js';
+import { roomSector, roomsOf, worldBox } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
@@ -795,11 +795,11 @@ const run = async (t) => {
   });
   // THE SHIPPED CONFIGURATION: src/main.js builds gen(seed, GRID, GRID, 1), reads / streams with the walker's y, and its respawn box holds the upper level (the box expression is taken from main.js itself)
   await t(`stream: SHIPPED level ON (src/main.js): maze option, y reaches roomAt / update, respawn box holds the upper level; same (x, z) streams the level of y, ${ONL.length} ON mazes`, () => {
-    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), bx = /bnd = (\[\[.*?\]\])/.exec(src);
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), bx = /bnd = (worldBox\(maze\))/.exec(src); // the box is rooms.js worldBox(maze); main.js must call exactly that
     assert.ok(/maze = gen\(seed, GRID, GRID, 1\)/.test(src) && /roomAt\(maze, P\[0\], P\[2\], P\[1\]\)/.test(src) && /have, undefined, [^;]*cam\.yaw, fx\[1\]\)/.test(src), 'main.js passes the level option and y');
     assert.ok(bx, 'respawn box found in main.js');
     for (const m of ONL) {
-      const [lo, hi] = new Function('maze', 'CELL', 'LH', 'return ' + bx[1])(m, CELL, LH), ups = m.rooms.filter((o) => o.lv), st = m.rooms.find((o) => o.arch == 'stair');
+      const [lo, hi] = new Function('maze', 'worldBox', 'return ' + bx[1])(m, worldBox), ups = m.rooms.filter((o) => o.lv), st = m.rooms.find((o) => o.arch == 'stair');
       assert.ok(ups.length >= 2 && hi[1] >= TOP + LH + 4 && lo[1] <= -3, `box y ${lo[1]}..${hi[1]}`);
       for (const o of [st, ...ups]) { const I = roomInfo(m, o.id); assert.ok(I.cell[0] > lo[0] && I.cell[2] < hi[0] && I.cell[1] > lo[2] && I.cell[3] < hi[2] && I.fy + 1.6 < hi[1] && I.open[1] < hi[1], `maze ${m.seed} room ${o.id} inside the box`); }
       for (const o of ups) {
