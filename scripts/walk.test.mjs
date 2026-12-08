@@ -232,4 +232,12 @@ export default async (t) => {
     assert.match(fr, /busy \? 0 : draw\(cam\)/);
     assert.ok(fr.indexOf('draw(cam)') < fr.indexOf('window.__ready = true'));
   });
+  await t('walk: report lists the 5 worst cpuFrame frames (frame, ms, room, stage, slot state), DEV only, tolerant of unset fields', async () => {
+    const src = (await import('node:fs')).readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), at = src.indexOf('walk.wc'), line = src.slice(src.lastIndexOf('\n', at), src.indexOf('\n', at));
+    assert.ok(at > 0 && /if \(DEV && walk\)/.test(line), 'recorded inside the DEV walk guard');
+    assert.ok(/__dtry\(\(\) => \{ const w = walk\.wc;/.test(line), 'a throw is counted by the probe, never breaks the frame');
+    for (const k of ['frame: fr', 'ms:', 'room: jb ? jb.id : null', '(dbg.stage || 0)[1] ?? null', 'slot: { pre: dbg.pre, why: dbg.why, wait:', 'cpu: !!(jb && jb.c.cpu)']) assert.ok(line.includes(k), 'worst-frame field ' + k);
+    assert.ok(/length > 5 && w\.pop\(\)/.test(line), 'top 5 only');
+    assert.ok(/worstCpuFrames: W\.wc \|\| \[\]/.test(src) && /cpuC: \[\], pmC: \[\], wc: \[\]/.test(src), 'in the report; initialised with the walk');
+  });
 };

@@ -68,9 +68,9 @@ export default async (t) => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!/src\/measure\.js/.test(r.stdout), 'measure.js listed in the release modules');
     const html = readFileSync('dist/.check-measure.html', 'utf8');
-    for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3', 'cpuFrame', 'worstPump', 'hidden-window wake']) assert.ok(!html.includes(w), w + ' leaked into the release');
+    for (const w of ['trackDevice', '__walk', '__trk', '__mem', 'preMax', 'transientGpuPeakMB', 'over33_3', 'cpuFrame', 'worstPump', 'worstCpuFrames', 'hidden-window wake']) assert.ok(!html.includes(w), w + ' leaked into the release');
     const d = spawnSync(process.execPath, ['build.mjs', '--dev', '--out', 'dist/.check-measure-dev.html'], { encoding: 'utf8' });
-    assert.equal(d.status, 0, d.stderr); { const dh = readFileSync('dist/.check-measure-dev.html', 'utf8'); assert.match(dh, /transientGpuPeakMB/); for (const w of ['cpuFrame', 'worstPump', 'distorted by the hidden-window wake capture']) assert.ok(dh.includes(w), w + ' missing from the DEV build'); }
+    assert.equal(d.status, 0, d.stderr); { const dh = readFileSync('dist/.check-measure-dev.html', 'utf8'); assert.match(dh, /transientGpuPeakMB/); for (const w of ['cpuFrame', 'worstPump', 'worstCpuFrames', 'distorted by the hidden-window wake capture']) assert.ok(dh.includes(w), w + ' missing from the DEV build'); }
   });
   await t('render.rts: render-target bytes at 2560x1440 (rg11b10 4 B colour, 4x depth16unorm, half-res shafts, bloom chain) are 35% under the rgba16float set; the fallback format gives 185.1 MB', async () => {
     const { rts } = await import('../src/render.js'), mb = (F) => MB(memSum(rts(2560, 1440, F).map((d) => ({ kind: 'x', bytes: texBytes(d) }))).total);
