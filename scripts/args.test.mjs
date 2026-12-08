@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -56,6 +56,67 @@ const run = async (t) => {
     assert.ok(l.includes('frame 3 (need >= 4)') && l.includes('sr false') && l.includes('missing [6]') && l.includes('build job 6') && l.includes('shell build -1') && l.includes('live-but-unbuilt [9]') && l.includes('fades pending 4:0.5'), l);
     const ok = rcLine({ ready: 9, sr: true, ok: true, cur: 1, nb: [], built: [1], live: [1], jb: -1, sb: -1, fade: [] });
     assert.ok(ok.includes('sr true') && ok.includes('missing []') && ok.includes('fades pending none') && !/undefined/.test(ok), ok);
+  });
+  const diag = {
+    why: 'reached', frame: 900, tail: [[1, 2]], samples: [[3, 4]], probeErrors: 0, probeError: 0,
+    stands: [{ room: 3, pathIdx: 2, frames: 10, ms: 170 }, { room: 4, pathIdx: 3, frames: 87, ms: 1450.5 }, { room: 6, pathIdx: 5, frames: 20, ms: 340 }, { room: 7, pathIdx: 6, frames: 40, ms: 700 }],
+    counts: { roomBuilds: 6, cpuPath: [[4, 700, 56, 932]], cancelled: [[4, 812, 56, 'preempt', 'gpu-readback', 'density', 932, 420, 5], [5, 900, 12, 'preempt', 'cpu', 'mesh', 200, 0, 6], [8, 950, 3, 'evicted', 'none', 'commit', 50, 0, -1], [9, 960, 2, 'preempt', 'gpu-fence', 'project', 40, 33, 10], [2, 5, 1]] },
+    cpuBuild: { cpuFrameAll: { n: 900, p50: 4.1, p95: 9.2, max: 31 }, cpuFrameCpuBuild: { n: 120, p50: 6.5, p95: 14.4, max: 31 }, pumpAll: { n: 900, p50: 0.2, p95: 3.6, max: 8 }, pumpCpuBuild: { n: 120, p50: 3.5, p95: 3.9, max: 8 } },
+    walked: [{ k: 0, id: 0, how: 'gpu', ms: 400, frames: 30, builds: 1, atDoor: null, doorFrame: null, preWalk: 1 }, { k: 1, id: 1, how: 'cpu', ms: 1500, frames: 90, builds: 2, atDoor: 0, doorFrame: 100, preWalk: 0 }, { k: 2, id: 3, how: 'unbuilt', ms: null, frames: null, builds: 0, atDoor: 1, doorFrame: 200, preWalk: null }],
+    builtNote: { commitsSinceWalkStart: 6, commitsBeforeWalk: 4, shellBuilds: 9 },
+  };
+  await t('args: diagLines keeps the old WALKDIAG / .tail / .samples lines and the missing / malformed markers', () => {
+    const l = diagLines(diag);
+    assert.ok(l[0].startsWith('WALKDIAG {') && !l[0].includes('"tail"') && !l[0].includes('"samples"') && l[0].includes('"why":"reached"'));
+    assert.equal(l[1], 'WALKDIAG.tail [[1,2]]'); assert.equal(l[2], 'WALKDIAG.samples [[3,4]]');
+    assert.deepEqual(diagLines(null), ['WALKDIAG missing']); assert.deepEqual(diagLines(undefined), ['WALKDIAG missing']);
+    assert.match(diagLines('boom')[0], /^WALKDIAG malformed "boom"/);
+  });
+  await t('args: diagLines states the longest stand at a plug (frames, ms, room), the number of stands, the median and the definition', () => {
+    const s = diagLines(diag).filter((x) => x.startsWith('WALKDIAG.stand'));
+    assert.ok(s[0].includes('LONGEST STAND AT A PLUG: 87 frames, 1450.5 ms, room 4 (path index 3)') && s[0].includes('stands 4, median 30 frames / 520 ms') && s[0].includes('door waypoint') && s[0].includes('not built'), s[0]);
+    assert.equal(s[1], 'WALKDIAG.stands room:frames:ms 3:10:170 4:87:1450.5 6:20:340 7:40:700');
+    assert.ok(diagLines({ ...diag, stands: [] }).some((x) => x.includes('LONGEST STAND AT A PLUG: 0 frames, 0 ms, room n/a') && x.includes('stands 0, median n/a')));
+  });
+  await t('args: diagLines gives each cancelled job its cause (CPU-path job / GPU wait readback or fence), the stage and how long it held the slot, plus a tally', () => {
+    const l = diagLines(diag).filter((x) => x.startsWith('WALKDIAG.cancel'));
+    assert.ok(l[0].startsWith('WALKDIAG.cancels 5 total:') && l[0].includes('GPU wait (density readback) x1') && l[0].includes('CPU-path job x1') && l[0].includes('GPU wait (fence) x1') && l[0].includes('n/a x1'), l[0]);
+    assert.equal(l[1], 'WALKDIAG.cancel room 4 frame 812: preempt, cause GPU wait (density readback), stage density, held the slot 932 ms / 56 frames, waited 420 ms, yielded to room 5');
+    assert.ok(l[2].includes('cause CPU-path job') && l[2].includes('held the slot 200 ms') && l[4].includes('cause GPU wait (fence)') && l[3].includes('evicted'));
+    assert.ok(l[5].includes('room 2 frame 5: n/a, cause n/a') && l[5].includes('held the slot n/a ms / 1 frames')); // old 3-field entry
+  });
+  await t('args: diagLines prints cpuFrame and pump for all frames and for frames while a CPU-path job holds the slot', () => {
+    const l = diagLines(diag);
+    assert.ok(l.includes('WALKDIAG.cpuFrame ms: all frames n 900 p50 4.1 p95 9.2 max 31 | frames while a CPU-path job holds the slot n 120 p50 6.5 p95 14.4 max 31'));
+    assert.ok(l.includes('WALKDIAG.pump ms: all frames n 900 p50 0.2 p95 3.6 max 8 | frames while a CPU-path job holds the slot n 120 p50 3.5 p95 3.9 max 8'));
+  });
+  await t('args: diagLines ends with the legend naming every positional field of cpuPath and cancelled with its unit, and what "built" counts', () => {
+    const l = diagLines(diag).filter((x) => x.startsWith('WALKDIAG.legend'));
+    assert.equal(l.length, 3);
+    assert.ok(l[0].includes('cpuPath') && l[0].includes('wallMs (ms)') && l[0].includes('framesCpuGridTook (frames)') && l[0].includes('room, frameSwitched'));
+    for (const k of ['room', 'frame (page frame number)', 'framesHeld (frames', 'tag', 'cause', 'stage', 'heldMs (ms', 'waitMs (ms', 'yieldedToRoom']) assert.ok(l[1].includes(k), k);
+    assert.ok(l[2].includes('built') && l[2].includes('before __walk started') && l[2].includes('shells are NOT counted'));
+  });
+  await t('args: diagLines prints one line per walked room: GPU / CPU path, build time, built-at-door; and what built counts', () => {
+    const l = diagLines(diag).filter((x) => x.startsWith('WALKDIAG.walked') || x.startsWith('WALKDIAG.room'));
+    assert.ok(l[0].includes('3 rooms') && l[0].includes('6 commits since the walk began') && l[0].includes('4 commits happened before') && l[0].includes('9 shell builds'), l[0]);
+    assert.equal(l[1], 'WALKDIAG.room path 0 room 0: built by the GPU path in 400 ms (30 frames, 1 build(s), before the walk began); at its door: n/a (door not reached)');
+    assert.equal(l[2], 'WALKDIAG.room path 1 room 1: built by the CPU path in 1500 ms (90 frames, 2 build(s)); at its door: NOT built, walker waited');
+    assert.equal(l[3], 'WALKDIAG.room path 2 room 3: never built; at its door: already built');
+  });
+  await t('args: diagLines on an empty or partial diag prints "n/a" and never throws', () => {
+    for (const x of [{}, { why: 'timeout' }, { stands: null, counts: {}, cpuBuild: null, walked: [null, {}] }, { stands: [null], counts: { cancelled: [null, 'x', []] } }, { counts: { cancelled: 5 }, cpuBuild: { cpuFrameAll: 7 } }]) {
+      let l; assert.doesNotThrow(() => { l = diagLines(x); }, JSON.stringify(x));
+      assert.ok(l.length >= 4 && !l.some((s) => /undefined|NaN|\[object/.test(s)), l.join('\n'));
+    }
+    const e = diagLines({}).join('\n');
+    assert.ok(e.includes('LONGEST STAND AT A PLUG: n/a frames, n/a ms, room n/a') && e.includes('WALKDIAG.cancels n/a') && e.includes('all frames n n/a p50 n/a p95 n/a max n/a') && e.includes('WALKDIAG.walked n/a'), e);
+  });
+  await t('args: errLines prints an explicit 0 for unhandled rejections and page errors, and the first texts otherwise', () => {
+    assert.deepEqual(errLines({ rejections: { count: 0, first: [] }, errors: { count: 0, first: [] } }), ['UNHANDLED REJECTIONS 0', 'PAGE ERRORS 0']);
+    const l = errLines({ rejections: { count: 4, first: ['a', 'b', 'c', 'd'] }, errors: { count: 1, first: ['boom'] } });
+    assert.equal(l[0], 'UNHANDLED REJECTIONS 4: "a" | "b" | "c"'); assert.equal(l[1], 'PAGE ERRORS 1: "boom"');
+    assert.deepEqual(errLines(undefined), ['UNHANDLED REJECTIONS n/a', 'PAGE ERRORS n/a']);
   });
 };
 export default run;

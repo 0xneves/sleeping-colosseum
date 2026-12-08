@@ -31,7 +31,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 { const g = gate(root); if (!g.ok) { console.error(g.message); process.exit(EXIT_NO_STAMP); } }
@@ -113,7 +113,10 @@ try {
   const page = await (await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 30000 })).page();
   const logs = [];
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
-  page.on('pageerror', (e) => logs.push('[pageerror] ' + e.message));
+  const rej = { count: 0, first: [] }, perr = { count: 0, first: [] }, note = (o, t) => { o.count++; o.first.length < 5 && o.first.push(String(t).slice(0, 400)); }; // whole run: unhandled promise rejections (page-side 'unhandledrejection' listener, survives navigations) and page errors (uncaught exceptions; Chrome may report a rejection here too)
+  page.on('pageerror', (e) => { note(perr, e.message); logs.push('[pageerror] ' + e.message); });
+  await page.exposeFunction('__harnessRej', (t) => note(rej, t));
+  await page.evaluateOnNewDocument(() => { addEventListener('unhandledrejection', (e) => { try { window.__harnessRej(String(e.reason && e.reason.stack || e.reason)); } catch {} }); });
   const cdp = await page.createCDPSession();
   let dsf = dsf0;
   if (tier) await page.evaluateOnNewDocument((t) => { try { localStorage.setItem('97.q', t); } catch {} }, tier); // forced tier, before the page's scripts run
@@ -215,8 +218,7 @@ try {
       if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
       const { diag, ...walkRest } = walk; // A1 stall probe: the walk's diag block (src/main.js `__dg`) goes on its own lines, MEASURE stays as before and is printed first
       console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk: walkRest, env })));
-      // One JSON document per line, never truncated (no slicing: the page-side diag is bounded, see src/main.js: tail <= 300 records of 19 numbers / strings (~30 kB), samples = one record per 30 frames of a <= 60 s walk (~15 kB), the rest ~10 kB). Never throws: a missing / malformed diag prints one marker line, and MEASURE is already out.
-      const diagLines = (d) => { try { if (d == null) return ['WALKDIAG missing']; if (typeof d != 'object') return ['WALKDIAG malformed ' + JSON.stringify(String(d).slice(0, 300))]; const { tail, samples, ...dg0 } = d; return ['WALKDIAG ' + JSON.stringify(dg0), 'WALKDIAG.tail ' + JSON.stringify(tail ?? null), 'WALKDIAG.samples ' + JSON.stringify(samples ?? null)]; } catch (e) { return ['WALKDIAG print failed: ' + String(e && e.message).slice(0, 200)]; } };
+      // diagLines (tools/args.mjs, pure, tested): one JSON document per line plus the stand / cancel / cpuFrame / per-room lines and the legend. Never throws; MEASURE is already out.
       for (const l of diagLines(diag)) console.log(l);
     } finally { clearInterval(tw); }
     for (const l of logs) console.log('   ' + l);
@@ -259,6 +261,7 @@ try {
       console.log(`overall mean ${(benchRows.reduce((a, b) => a + b[m].mean, 0) / benchRows.length).toFixed(2)} ms`);
     }
   }
+  for (const l of errLines({ rejections: rej, errors: perr })) console.log(l); // always printed, an explicit 0 when none
   console.log(`adapter: ${adapter}\nviewports ${vps.map((v) => v.join('x')).join(', ')} dsf ${dsf0}`);
   console.log(`chrome: 1 launch, hidden (open -g -j), profile ${profile}`);
 } catch (e) { console.error('HARNESS FAILED: ' + e.message); code = 1; }
