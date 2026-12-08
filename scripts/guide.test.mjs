@@ -1,6 +1,10 @@
 // The GUIDE SIGIL (plan.md binding text): in every room ONE fixed-motif mark on the side of the door that is one step closer to the END (gen.js toEnd = BFS from the END, rooms.js placeGuide), at a random spot near that door.
 // Sweeps: 10 x 10 (SWEEP mazes, at most 40; 12 by default) and, through the same W / H parameter, 7 x 7 and 20 x 20 (the seeds of the first 200 candidates that generate, at most GN each); level-ON mazes like the shipped page.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { roomBlock } from '../src/light.js';
+import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { minifyWGSL } from '../build.mjs';
 import { gen, hash, CELL } from '../src/gen.js';
 import { roomsOf, roomSector, placeSigil, placeGuide } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
@@ -126,6 +130,51 @@ const run = async (t) => {
       for (const r of z.rooms) { const f = c.info[r.o.id], gd = gridOf(m, r.o.id); placeSigil(f, gd); placeGuide(f, gd); assert.deepEqual([f.gd.pos, f.gd.n, f.gd.s], [r.g.pos, r.g.n, r.g.s]); }
       assert.equal(new Set(z.rooms.map((r) => r.g.s)).size, z.rooms.length, 'distinct stream per room');
     }
+  });
+  // ---- B2: the room block and the drawn motif (the motif itself is visually unverified: no browser run)
+  const Wm = minifyWGSL(SOLID_WGSL), sgg = Wm.match(/fn sgg\([^]*?(?=fn sgr\()/)?.[0] || '', sgrSrc = Wm.match(/fn sgr\([^]*?return d;\}/)?.[0] || '';
+  await t('guide: roomBlock packs the guide sigil as the 9th vec4 (36 floats): position exact, wall normal decoded from 1 + heading (<= 1e-9), the floor as 9, an unplaced one (no pos / zero normal) as 0 0 0 0', () => {
+    let wall = 0, fl = 0;
+    for (const r of ROOMS) {
+      const b = roomBlock(r.f, false), c = b[35], g = r.g, tag = `seed ${r.z.m.seed} room ${r.o.id}`;
+      assert.equal(b.length, 36, tag); assert.ok(b.every(Number.isFinite), tag); assert.deepEqual(b.slice(32, 35), g.pos, tag + ' position');
+      if (g.n[1] == 1) { fl++; assert.equal(c, 9, tag + ' floor code'); } else {
+        wall++; assert.ok(c >= 1 && c < 1 + 2 * Math.PI + 1e-9, tag + ' wall code ' + c);
+        assert.ok(Math.hypot(Math.cos(c - 1) - g.n[0], Math.sin(c - 1) - g.n[2]) < 1e-9, tag + ' wall normal');
+      }
+    }
+    assert.ok(wall > 0 && fl > 0, 'both kinds swept');
+    const f = ROOMS[0].f;
+    for (const gd of [{ s: 1, k: 0, t: [0, 0, 0] }, { pos: [0, 0, 0], n: [0, 0, 0], size: 0 }, undefined]) assert.deepEqual(roomBlock({ ...f, gd }, false).slice(32), [0, 0, 0, 0]);
+    assert.deepEqual(roomBlock(f, false).slice(0, 32), roomBlock({ ...f, gd: undefined }, false).slice(0, 32), 'the other 8 vec4 do not depend on the guide');
+    console.log(`     ${ROOMS.length} rooms packed: ${wall} wall normals decoded within 1e-9, ${fl} floor marks`);
+  });
+  await t('guide: every room-block stride agrees: render.js RPS 36 = 9 vec4, and every `1u+<slot>*N` in the stone and post WGSL reads N = 9 (6 sites, none left at 8)', () => {
+    const rs = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
+    assert.match(rs, /const RPS = 36;/);
+    for (const [nm, w] of [['solid', SOLID_WGSL], ['post', POST_WGSL]]) assert.ok(![...w.matchAll(/1u\+(?:u32\(sg\.k\.x\)|sl|r)\*(\d+)u/g)].some((m) => m[1] != 9), nm + ': a stride is not 9u');
+    assert.equal([...(SOLID_WGSL + POST_WGSL).matchAll(/1u\+(?:u32\(sg\.k\.x\)|sl|r)\*9u/g)].length, 6, 'stride sites');
+    assert.ok(!/1u\+(?:u32\(sg\.k\.x\)|sl|r)\*8u/.test(SOLID_WGSL + POST_WGSL));
+  });
+  await t('guide: the guide function has its own size bound (<= 420 B minified, measured 409, separate from the 2,400 B decorative bound), carries no seed, is called once from sgr before the scale line, and touches no emission / glow term (gs, u.mc, hr, any RP slot but the guide vec4)', () => {
+    console.log(`     sgg WGSL: ${sgg.length} B minified`);
+    assert.ok(sgg.length > 100 && sgg.length <= 420, 'sgg ' + sgg.length);
+    assert.ok(!/\bgs\b|u\.mc|\bhr\(|\bu\.|\bsg\.|RP\[(?!rb\(\)\+8u\])/.test(sgg), 'sgg references: ' + sgg);
+    assert.equal(Wm.split('sgg(').length - 1, 2, 'declared once, called once');
+    assert.match(sgrSrc, /d=min\(d,sgg\(p,m\)\);d=d\*select\(1\.,\.7,E\);return d;\}/);
+    assert.ok(sgg.includes('sar(q,.72,1.5708,.5)') && sgg.includes('sgm(q,vec2(0.,.62),vec2(0.,.38))'), 'the fixed motif constants');
+    const tail = Wm.match(/let gs=[^]*?c\.a\);\}/)[0];
+    assert.equal(tail.match(/gs/g).length, 8, 'gs uses unchanged');
+    assert.ok(!/sgg/.test(tail) && !/sgg/.test(Wm.replace(sgg, '').replace(sgrSrc, '')), 'the guide only enters through sgr (the relief distance): no direct emission path');
+  });
+  await t('guide: the motif is one fixed ring with a notch at the top and an inward tick (CPU mirror of the WGSL maths): ring on the line, notch and centre clear, tick on the line, same for every room', () => {
+    const fr = (x) => x - Math.floor(x), sar = (x, y, r, a, w) => { const g = Math.abs(fr((Math.atan2(y, x) - a) / 6.2832 + 0.5) - 0.5) * 6.2832, k = Math.max(g, w); return Math.hypot(Math.hypot(x, y) * Math.cos(g) - r * Math.cos(k), Math.hypot(x, y) * Math.sin(g) - r * Math.sin(k)); };
+    const sgm = (x, y, ay, by) => { const t = Math.max(0, Math.min(1, (y - ay) / (by - ay))); return Math.hypot(x, y - (ay + (by - ay) * t)); };
+    const d = (x, y) => Math.max(Math.min(sar(x, y, 0.72, 1.5708, 0.5), sgm(x, y, 0.62, 0.38)), 0.32 - Math.hypot(x, y));
+    for (const a of [0, 1, 2.5, 3.5, 4.712, 5.5]) assert.ok(d(0.72 * Math.cos(a), 0.72 * Math.sin(a)) < 0.01, 'ring at ' + a);
+    assert.ok(d(0.72 * Math.cos(1.5708 + 0.6), 0.72 * Math.sin(1.5708 + 0.6)) < 0.01 && d(0.72 * Math.cos(1.5708 - 0.6), 0.72 * Math.sin(1.5708 - 0.6)) < 0.01, 'the ring runs up to the notch on both sides');
+    assert.ok(sar(0.72 * Math.cos(1.5708 + 0.25), 0.72 * Math.sin(1.5708 + 0.25), 0.72, 1.5708, 0.5) > 0.08, 'inside the notch the ring is absent');
+    assert.ok(d(0, 0.5) < 0.01 && d(0, 0.1) > 0.2, 'tick on the line, the centre cut away');
   });
 };
 export default run;

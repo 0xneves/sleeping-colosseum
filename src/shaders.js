@@ -146,9 +146,9 @@ export const SOLID_WGSL = SDF + UD + FG + `
 @group(0)@binding(3) var S:sampler;
 @group(0)@binding(4) var<storage,read> I:array<u32>;
 @group(0)@binding(5) var<storage,read> VB:array<u32>;
-// Room params (render.js): RP[0] = (rock top y, slots, fireflies per slot, motes per slot); slot k = 8 vec4 from 1+8k: 0 lit patch centre | half x, 1 roof opening | half z, 2 floor y, ceiling y, room seed, flags (1 live, +2 END court, +4 main path), 3 sigil pos | seed, 4 sigil normal | size, 5 firefly centre | spread (0 = none), 6 cell box x0 z0 x1 z1, 7 growth seed, kind, density.
+// Room params (render.js): RP[0] = (rock top y, slots, fireflies per slot, motes per slot); slot k = 9 vec4 from 1+9k: 0 lit patch centre | half x, 1 roof opening | half z, 2 floor y, ceiling y, room seed, flags (1 live, +2 END court, +4 main path), 3 sigil pos | seed, 4 sigil normal | size, 5 firefly centre | spread (0 = none), 6 cell box x0 z0 x1 z1, 7 growth seed, kind, density, 8 guide sigil pos | code (0 none, 1+atan2(n.z,n.x) mod 2pi a wall, 9 the floor).
 @group(0)@binding(13) var<storage,read> RP:array<V4>;
-fn rb()->u32{return 1u+u32(sg.k.x)*8u;}
+fn rb()->u32{return 1u+u32(sg.k.x)*9u;}
 struct V{@builtin(position) p:V4,@location(0) w:V3,@location(1) @interpolate(perspective,centroid) n:V3,@location(2) @interpolate(flat) m:u32}
 @vertex fn vs(@builtin(vertex_index) k:u32)->V{
 var o:V;let v=I[k]*4u;let t=k/3u*3u;
@@ -234,10 +234,13 @@ else if w<3.{let o=hr(s,1.,4.)-.5;let a=q.x-o-.3*sign(o);let u=abs(a);let L=sele
 else{let a0=cp(s,0.);let a1=cp(s,1.);let a2=cp(s,2.);let a3=cp(s,3.);d=min(min(sgm(q,a0,a1),sgm(q,a1,a2)),min(sgm(q,a2,a3),min(min(length(q-a0),length(q-a1)),min(length(q-a2),length(q-a3)))-.1));}
 d=max(d,.32-length(q))+4.*(ss(.2,.3,abs(dot(r,f.xyz)))+1.-ss(.7,.9,dot(n,f.xyz)));}
 return d;}
+// the guide sigil: ONE fixed motif in every room (a ring with a notch at the top and a short tick inside it, radius .72 of its glyph size .4), same frame, depth and facing cut-offs as sgl; k = (pos, code): 0 none, 1+heading of a wall normal, 9 the floor.
+fn sgg(p:V3,m:V3)->f32{let k=RP[rb()+8u];let a=k.w-1.;let f=select(vec3(cos(a),0.,sin(a)),vec3(0.,1.,0.),k.w>8.);let r=p-k.xyz;let tx=select(vec3(-f.z,0.,f.x),vec3(1.,0.,0.),f.y>.5);let q=vec2(dot(r,tx),dot(r,cross(tx,f)))/.4;
+return select(9.,max(min(sar(q,.72,1.5708,.5),sgm(q,vec2(0.,.62),vec2(0.,.38))),.32-length(q))+4.*(ss(.2,.3,abs(dot(r,f)))+1.-ss(.7,.9,dot(m,f))),k.w>.5&&max(abs(q.x),abs(q.y))<1.2);}
 fn sgr(p:V3,m:V3)->f32{
 let B=rb();let a=RP[B+3u];let n=RP[B+4u];let c=vec4(a.xyz,n.w);let E=(u32(RP[B+2u].w)&2u)>0u;var d=sgl(p,c,vec4(n.xyz,a.w),m);
 if E&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;let cs=vec2(cos(t),sin(t));let ct=select(3.4*round(cs),2.4*sign(cs),od);let an=(f32(i)+select(4.,3.,od))*.7854;let nn=round(vec2(cos(an),sin(an)));d=min(d,sgl(p,vec4(a.x-3.2+ct.x+.2*nn.x,a.y-select(0.,.5,i==6),a.z+ct.y+.2*nn.y,n.w),vec4(nn.x,0.,nn.y,a.w+f32(i)),m));}}
-d=d*select(1.,.7,E);return d;}
+d=min(d,sgg(p,m));d=d*select(1.,.7,E);return d;}
 @fragment fn fs(i:V)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
@@ -402,7 +405,7 @@ return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*GLOWK+sg.h.w*u.amb.rgb*(.4+.6*o.x)),
 struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
 @vertex fn vq(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->Q{
-let H=RP[0];let nf=u32(H.y*H.z);let fz=j<nf;let m=select(j-nf,j,fz);let sl=m/select(u32(H.w),u32(H.z),fz);let B=1u+sl*8u;
+let H=RP[0];let nf=u32(H.y*H.z);let fz=j<nf;let m=select(j-nf,j,fz);let sl=m/select(u32(H.w),u32(H.z),fz);let B=1u+sl*9u;
 let t=u.amb.w;let ph=vec3(h1(j,1u),h1(j,2u),h1(j,3u))*6.283;let hh=h1(j,4u);var w=vec3(0.);var r0=.03;var b=0.;var cl=vec3(1.,.62,.2);
 if u32(RP[B+2u].w)>0u{
 if fz{ // warm fireflies drift in a loose cloud around the room's anchor (rooms without flies: spread 0)
@@ -478,8 +481,8 @@ const STEPS=24; // moon-shaft march steps (half resolution)
 fn rd(x:f32,y:f32)->V3{return normalize(u.F.xyz+x*u.R.xyz+y*u.Q.xyz);}
 // view distance in m of full-res pixel q (120 = sky): the mean over the 4 MSAA depth samples of linear depth 18/(120-119.85d) times the pixel's ray length; same value the scene shader used to write into the alpha
 fn dd(q:vec2<i32>)->f32{let fs=V2(textureDimensions(D));let w=u.F.xyz+(2.*(f32(q.x)+.5)/fs.x-1.)*u.R.xyz+(1.-2.*(f32(q.y)+.5)/fs.y)*u.Q.xyz;var s=0.;for(var i=0;i<4;i=i+1){let z=textureLoad(D,q,i);s=s+select(18./(120.-119.85*z)*length(w),120.,z>=1.);}return s*.25;}
-fn endk(w:V3)->f32{var k=0.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)==3u{let c=RP[B+6u];k=max(k,step(c.x,w.x)*step(w.x,c.z)*step(c.y,w.z)*step(w.z,c.w)*step(w.y,RP[0].x));}}return k;} // 1 inside a live END court (open sky: no shaft in-scatter, thin fog)
-fn plg(w:V3,m:f32)->f32{var k=1.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let c=RP[1u+r*8u+6u];k=k*(1.-step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m,w.z)*step(w.z,c.w+m));}return k;} // 1 = outside every live room cell by more than m (0.1 + one 16-bit depth step, d*d/(0.15*65535)): a door plug (part of the shaft haze is taken off it, so it reads as dim fogged depth, not a lit or flat pane)
+fn endk(w:V3)->f32{var k=0.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{let c=RP[B+6u];k=max(k,step(c.x,w.x)*step(w.x,c.z)*step(c.y,w.z)*step(w.z,c.w)*step(w.y,RP[0].x));}}return k;} // 1 inside a live END court (open sky: no shaft in-scatter, thin fog)
+fn plg(w:V3,m:f32)->f32{var k=1.;for(var r=0u;r<u32(RP[0].y);r=r+1u){let c=RP[1u+r*9u+6u];k=k*(1.-step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m,w.z)*step(w.z,c.w+m));}return k;} // 1 = outside every live room cell by more than m (0.1 + one 16-bit depth step, d*d/(0.15*65535)): a door plug (part of the shaft haze is taken off it, so it reads as dim fogged depth, not a lit or flat pane)
 @vertex fn pv(@builtin(vertex_index) k:u32)->@builtin(position) V4{return vec4(f32((k<<1u)&2u)*2.-1.,f32(k&2u)*2.-1.,0.,1.);}
 // half-res moon shafts: rgb = in-scattered moonlight along the view ray, a = nearest scene distance of the 2x2 block. Fixed Bayer jitter per pixel (the bilateral blur in shf() removes it), noise drifts slowly.
 @fragment fn sf(@builtin(position) p:V4)->@location(0) V4{
@@ -488,14 +491,14 @@ for(var i=0;i<4;i=i+1){d=min(d,dd(min(q*2+vec2(i&1,i>>1),dm)));}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
 if e.y>.01{tm=min(tm,(RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y)-O.y)/e.y);} // roof plane of the camera's level (level 1 = +LH m, gen.js LH): above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
-var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
+var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
 let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=(textureSampleCompareLevel(SM,CS,sq,c.z-.002)*.5+.25*textureSampleCompareLevel(SM,CS,sq+vec2(.012,.008),c.z-.002)+.25*textureSampleCompareLevel(SM,CS,sq-vec2(.012,.008),c.z-.002))*step(abs(c.x),1.)*step(abs(c.y),1.); // the shared sliding moon map: lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));}
 var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch / lower beam (closest approach of the view ray, no march)
-for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*8u;if (u32(RP[B+2u].w)&3u)!=1u{continue;}
+for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)!=1u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}
 let md=max(dot(e,u.moon.xyz),0.);let ph=(.62+.3*pow(md,8.))*(1.-.5*ss(.96,.995,md))*(1.-.4*ss(.4,.75,e.y)); // back/side scatter keeps shafts readable from behind; looking into the moon the glare is eased
 return vec4(u.mc.rgb*vec3(.95,1.15,1.5)*s*.022*ph+u.mc.rgb*vec3(.6,.85,1.3)*gl*.0055,d);}

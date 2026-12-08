@@ -13,7 +13,7 @@ import { norm, cross, dot } from './util.js';
 const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.08, 0.128, 0.18, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.3; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
-const RPS = 32; // floats per room in the room-params buffer RP (8 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
+const RPS = 36; // floats per room in the room-params buffer RP (9 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
 // Render targets of a W x H canvas, scene colour format F (4 B rg11b10ufloat when the device renders it, else rgba16float): [4x depth (depth16unorm: near 0.15, step d*d/(0.15*65535) m), 4x colour, resolved colour, half-res shafts (rgb + nearest distance), bloom chain]. The view distance (post `dd`) is rebuilt from the 4x depth, so the colour needs no alpha.
 export const rts = (W, H, F) => [['depth16unorm', 1, 4, 16 | 4], [F, 1, 4, 16], [F, 1, 1, 20], ['rgba16float', 2, 1, 20], ...[...Array(NB)].map((_, k) => [F, 2 ** (k + 1), 1, 20])].map(([format, k, sampleCount, usage]) => ({ size: [Math.ceil(W / k), Math.ceil(H / k)], format, sampleCount, usage }));
