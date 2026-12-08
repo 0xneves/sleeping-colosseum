@@ -17,7 +17,7 @@ import { roomInfo as rInfo, TOP, placeSigil, placeGuide } from '../src/rooms.js'
 import { evalDensityCPU } from '../src/field.js';
 import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
-import { evalGridCPU, evalGridG, fieldG } from '../src/field.js';
+import { evalGridCPU, evalGridG, fieldG, projG } from '../src/field.js';
 import * as pl from '../src/player.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 import { roomBlock } from '../src/light.js';
@@ -870,7 +870,7 @@ const run = async (t) => {
     const mkBuild = (stop, inLive = true) => {
       const n = { dt: 0, vb: 0 }, st = { hit: 0 }, y1 = (v) => function* () { yield; return v; }, never = { then() {} };
       const dev = { createTexture: () => ({ destroy: () => n.dt++ }), queue: { writeTexture() {} } }, draw = { geo: { PG: { v: 1 }, DG: 1 }, add() {} }, rooms = new Map(), have = new Set([7]);
-      const at = (name, v) => function* () { if (stop == name) { st.hit = 1; if (name == 'project') yield never; } yield; return v; }; // the stage `stop`: the projection waits on a promise that never settles, collide just stands at a slice boundary (st.hit)
+      const at = (name, v) => function* () { if (stop == name) { st.hit = 1; if (name == 'project') try { yield never; } finally { n.vb++; } /* the real projG contract: a drop in the projection frees its own vb */ } yield; return v; }; // the stage `stop`: the projection waits on a promise that never settles, collide just stands at a slice boundary (st.hit)
       const vals = [false, { cpu: 0 }, 0, (x) => x, Math.min, () => ({ dims: [2, 2, 2], origin: [0, 0, 0], vox: 1, prims: [], n: 0 }), { rooms: { 7: {} }, path: [] }, () => [[0, 0, 0], [2, 2, 2]], dev, {}, y1(new Float32Array(8)), { TEXTURE_BINDING: 1, COPY_DST: 2 }, Float32Array,
         y1({ vbuf: {}, vcount: 1, idx: [] }), at('project', { destroy: () => n.vb++ }), () => ({}), y1({}), 0.5, 1, () => ({}), draw, [], { flora: 1 }, y1({ fg: [], inst: { byteLength: 0 } }), y1({ inst: { byteLength: 0 } }), () => 0, () => {}, at('collide', new Float32Array(1)), () => {}, () => {}, { live: inLive ? [7] : [] }, have, () => {}, rooms, () => {}, {}];
       return { n, st, have, rooms, make: () => new Function(...names, 'return ' + text)(...vals)(7, [], { cpu: 1 }) };
@@ -884,9 +884,17 @@ const run = async (t) => {
       assert.ok(B.st.hit && !jb.j.done && jb.j.wait == +(stop == 'project'), 'the job stands at the stage ' + stop);
       if (stop == 'collide') assert.ok(urgent(jb, 0, r), 'the CPU-path job is dropped for the nearer ring-1 room after its grid phase');
       jb.j.g.return();
-      assert.deepEqual(B.n, stop == 'collide' ? { dt: 1, vb: 1 } : { dt: 1, vb: 0 }, `dropped at ${stop}: destroyed {dt, vb}`);
+      assert.deepEqual(B.n, stop == 'collide' ? { dt: 1, vb: 1 } : { dt: 1, vb: 1 }, `dropped at ${stop}: destroyed {dt, vb}`);
     }
     for (const [inLive, want] of [[true, { dt: 0, vb: 0 }], [false, { dt: 1, vb: 1 }]]) { const B = mkBuild('', inLive); assert.equal(drop(B.make()), 'done'); assert.deepEqual(B.n, want, inLive ? 'a committed room keeps its texture and buffer' : 'evicted at the commit: both destroyed (once)'); }
+  });
+  await t('stream: LEAK (A1), the REAL projG on a counting stub device: g.return() at each yield leaves no live buffer; run to completion leaves exactly the returned vb', () => {
+    const NV = 70000, pipe = { proj: { getBindGroupLayout() {} } }, P = new Float32Array(8), vbuf = new Float32Array(4), live = (bufs) => bufs.filter((b) => !b.destroyed).length; // 70000 vertices = 3 chunks: 3 chunk yields + the pacing yield
+    const start = () => { const { bufs, device } = stubDev({ dims: [1, 1, 1] }, () => {}); device.queue.onSubmittedWorkDone = () => new Promise(() => {}); return { bufs, g: projG(device, pipe, P, 1, vbuf, NV) }; };
+    const full = start(); let y = 0, s; while (!(s = full.g.next()).done) y++;
+    assert.equal(y, 4, 'projG yields 4 times for 3 chunks'); assert.equal(full.bufs.length, 5, 'pb, vb and 3 uniform buffers');
+    assert.deepEqual(full.bufs.filter((b) => !b.destroyed), [s.value], 'run to completion: only the returned vb survives');
+    for (let k = 1; k <= y; k++) { const r = start(); for (let i = 0; i < k; i++) r.g.next(); r.g.return(); assert.equal(live(r.bufs), 0, `closed at yield ${k}: live buffers (of ${r.bufs.length} created)`); }
   });
   await t('stream: FLIP-FLOP (N2), standing between two ring-1 doors, gaze swept through every offset, the slot in a GPU wait past PARK: no two rooms drop each other (order and drop rule agree)', () => {
     const OFF = Array.from({ length: 24 }, (_, i) => (i / 24) * 2 * Math.PI), FR = Math.ceil(6 * PARK * 0.06); // 6 PARK periods at 60 fps

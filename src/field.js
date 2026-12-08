@@ -175,16 +175,19 @@ export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl
 export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
   const mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, tmp = [], CH = 32768; // 32768 vertices x 16 B = a 256-aligned offset step
   const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), vb = mk(vbuf.byteLength, U.VERTEX | U.STORAGE | U.COPY_DST | U.COPY_SRC, vbuf);
-  for (let v = 0; v < nv; v += CH) {
-    const n = Math.min(CH, nv - v), ub = mk(32, U.UNIFORM | U.COPY_DST, new Uint32Array([n, 0, 0, count, 0, 0, 0, 0]));
-    tmp.push(ub);
-    const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 3, resource: { buffer: vb, offset: v * 16, size: n * 16 } }] });
-    const e = device.createCommandEncoder(), p = e.beginComputePass();
-    p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.end();
-    device.queue.submit([e.finish()]);
-    yield;
-  }
-  yield Promise.race([device.queue.onSubmittedWorkDone(), new Promise((r) => setTimeout(r, 200))]); // pure pacing (the queue keeps the order; destroy waits for submitted work): bounded, so this wait can never hold the slot (main.js drops only waits >= 350 ms)
-  tmp.forEach((b) => b.destroy()); pb.destroy();
-  return vb;
+  let ok = 0;
+  try { // finally also runs when the streamer drops the job at any yield (generator.return): main.js binds vb only when projG returns, so vb is destroyed here unless it is returned
+    for (let v = 0; v < nv; v += CH) {
+      const n = Math.min(CH, nv - v), ub = mk(32, U.UNIFORM | U.COPY_DST, new Uint32Array([n, 0, 0, count, 0, 0, 0, 0]));
+      tmp.push(ub);
+      const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 3, resource: { buffer: vb, offset: v * 16, size: n * 16 } }] });
+      const e = device.createCommandEncoder(), p = e.beginComputePass();
+      p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.end();
+      device.queue.submit([e.finish()]);
+      yield;
+    }
+    yield Promise.race([device.queue.onSubmittedWorkDone(), new Promise((r) => setTimeout(r, 200))]); // pure pacing (the queue keeps the order; destroy waits for submitted work): bounded, so this wait can never hold the slot (main.js drops only waits >= 350 ms)
+    ok = 1;
+    return vb;
+  } finally { [...tmp, pb, ...ok ? [] : [vb]].forEach((b) => b.destroy()); }
 }
