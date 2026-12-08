@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gen, hash, ARCHS, MASK, rotMask, CELL, DX, DZ, LH, STAIRS, MOON_OFF } from '../src/gen.js';
+import * as G from '../src/gen.js';
 
 const SEEDS = 1000, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
-const GOLD = [[1, 1344503925], [12345, 2551500689], [0xdeadbeef, 34894577]]; // the cistern assignment is part of the hash; re-pinned (B2: the nave enters the layout and ARCHS, east-west only, doors on its short sides only)
+const GOLD = [[1, 2907499934], [12345, 50444158], [0xdeadbeef, 3025258152]]; // the cistern assignment is part of the hash; re-pinned (B2: the nave enters the layout and ARCHS, east-west only, doors on its short sides only; S1: END on the east edge + fin.row in the hash)
 
-const GOLD2 = [[1, 579030648], [12345, 1063328027], [0xdeadbeef, 2143327250]], OFFPIN = 3535876150; // level option ON goldens; OFF 200-seed combined hash (= bdb429c output)
+const GOLD2 = [[1, 3084972796], [12345, 3611901066], [0xdeadbeef, 1769330357]], OFFPIN = 1601653269; // level option ON goldens; OFF 200-seed combined hash (was the bdb429c output 3535876150, re-pinned at S1)
 
 // every invariant; returns a list of failure strings (empty = valid)
 export const check = (m) => {
@@ -110,6 +111,71 @@ const run = async (t) => {
     assert.deepEqual([...ends], ['1/2/true'], 'the END room has exactly one door: the wide socket (type 2) onto the main path');
     console.log(`     gen nave: ${SEEDS - cnt[0]}/${SEEDS} mazes contain one (${cnt[1]} one, ${cnt[2]} two, ${cnt[0]} cannot fit), orientations ${JSON.stringify(ori)}, door sides ${sides}; END door: 1 door, type 2 (wide)`);
   });
+  // S1 (finale): END on the east edge, one wide east door (descriptor m.fin, not in END.doors), the stub vestibule box, the hall footprint box
+  const boxes = (m) => m.rooms.map((o) => [o.x * CELL, (o.x + o.w) * CELL, o.z * CELL, (o.z + o.d) * CELL]), hit = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+  const finBad = (m) => {
+    const e = [], R = m.rooms, E = R[m.end], f = m.fin, W = m.W, { HALL, STUB } = G;
+    if (!HALL || !STUB) return ['HALL / STUB constants exported'];
+    if (E.x != W - 2 || E.x + E.w != W) e.push(`END ex ${E.x} != W-2`);
+    if (!f) return [...e, 'no fin'];
+    if (f.side != 1 || f.type != 2 || f.cx != E.x + 1 || f.cz != f.row || f.row < E.z || f.row >= E.z + E.d) e.push(`fin door side/type/row ${f.side}/${f.type}/${f.row}`);
+    if (E.doors.some((d) => d.side == 1) || E.doors.length != 1) e.push('END.doors must stay its one main-path door');
+    if (R.some((o) => o.x + o.w > W)) e.push('a room beyond the east edge');
+    if (f.x != W * CELL || f.z != (f.row + 0.5) * CELL || f.w != 4 || f.h != 3.25) e.push(`fin plane ${f.x},${f.z},${f.w},${f.h}`);
+    if (!(f.z - f.w / 2 > E.z * CELL && f.z + f.w / 2 < (E.z + E.d) * CELL)) e.push('door touches a corner of the END east wall');
+    const D = f.D;
+    if (!D || D[0] != W * CELL + STUB.d - HALL.x0 || D[1] != 0 || D[2] != f.z || D.some((v) => v * 4 != Math.round(v * 4))) e.push(`D ${D}`);
+    const s = f.stub, sb = s && [s.x0, s.x1, s.z0, s.z1];
+    if (!s || s.x0 != f.x || s.x1 - s.x0 != STUB.d || s.z0 != f.z - 2 || s.z1 != f.z + 2 || s.y0 != 0 || s.y1 != 3.25) e.push('stub box');
+    else {
+      if (boxes(m).some((b) => hit(b, sb))) e.push('stub overlaps a room');
+      for (const o of R) for (const d of o.doors) { const c = [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL]; if (c[0] >= s.x0 && c[0] <= s.x1 && c[1] >= s.z0 && c[1] <= s.z1) e.push('stub crosses a door'); }
+    }
+    const hb = [D[0] + HALL.x0, D[0] + HALL.x1, D[2] + HALL.z0, D[2] + HALL.z1];
+    if (boxes(m).some((b) => hit(b, hb))) e.push('hall footprint overlaps a room');
+    if (sb && hit(sb, hb)) e.push('hall footprint overlaps the stub');
+    const seen = new Set([m.spawn]), q = [m.spawn];
+    while (q.length) for (const d of R[q.pop()].doors) if (!seen.has(d.to)) { seen.add(d.to); q.push(d.to); }
+    if (seen.size != R.length || !seen.has(m.end)) e.push('not solvable / not all reachable');
+    const c = check(m); if (c.e.length) e.push(...c.e);
+    if (m.path.length < G.PATH_MIN || c.metres < 90) e.push('path floors');
+    return e;
+  };
+  for (const lv of [0, 1]) await t(`gen S1 (lv ${lv}): ${SEEDS} seeds: END on the east edge (ex = W-2), one wide east door with a valid row, fin + stub + hall footprint disjoint from every room, solvable, path floors, deterministic`, () => {
+    const bad = [];
+    for (let i = 0; i < SEEDS; i++) {
+      const sd = seedOf(i), m = gen(sd, 10, 10, lv), x = finBad(m);
+      x.forEach((s) => bad.push(`seed ${sd}: ${s}`));
+      try { assert.deepEqual(m, gen(sd, 10, 10, lv)); } catch { bad.push(`seed ${sd}: not deterministic`); }
+    }
+    assert.deepEqual(bad.slice(0, 5), []);
+  });
+  await t('gen S1: maze statistics stay close to the pre-S1 generator (seeds 1..1000, both lv): path mean >= 97% and min >= before, rooms / loops / dead ends within 10%, archetype shares within 3 points, mean gen ms <= 2x', () => {
+    // BEFORE (fa46d99, END east or west): { rooms, path mean, path min, loops, dead ends, archetype shares }; gen ms mean 0.0613 (lv 0)
+    const B = [{ r: 30.468, p: 15.455, pm: 13, l: 3.016, d: 3.884, a: { chamber: 0.12748, bend: 0.26529, cross: 0.04221, tee: 0.26959, pass: 0.07976, straight: 0.11720, end: 0.03282, nave: 0.03282, cistern: 0.03282 } },
+      { r: 35.157, p: 15.455, pm: 13, l: 3.016, d: 5.092, a: { chamber: 0.14484, bend: 0.25452, cross: 0.04039, tee: 0.26037, pass: 0.07495, straight: 0.11250, end: 0.02844, nave: 0.02844, cistern: 0.02844, stair: 0.02711 } }], MS0 = 0.0613, out = [];
+    [0, 1].forEach((lv) => {
+      const n = [], pa = [], lo = [], de = [], ar = {}; let ms = 0, tot = 0;
+      for (let sd = 1; sd <= 1000; sd++) {
+        const t0 = performance.now(), m = gen(sd, 10, 10, lv); ms += performance.now() - t0;
+        n.push(m.rooms.length); pa.push(m.path.length); de.push(m.rooms.filter((o) => o.dead).length);
+        lo.push(check(m).edges - m.rooms.length + 1);
+        for (const o of m.rooms) { ar[o.arch] = (ar[o.arch] || 0) + 1; tot++; }
+      }
+      const av = (a) => a.reduce((x, y) => x + y) / a.length, b = B[lv], within = (v, w) => Math.abs(v / w - 1) <= 0.1;
+      out.push(`lv${lv}: rooms ${av(n).toFixed(2)} (${b.r}), path ${av(pa).toFixed(2)}/min ${Math.min(...pa)} (${b.p}/${b.pm}), loops ${av(lo).toFixed(2)} (${b.l}), dead ${av(de).toFixed(2)} (${b.d}), gen ms ${(ms / 1000).toFixed(3)}`);
+      assert.ok(av(pa) >= b.p * 0.97 && Math.min(...pa) >= b.pm, `lv${lv} path ${av(pa)} / ${Math.min(...pa)}`);
+      assert.ok(within(av(n), b.r) && within(av(lo), b.l) && within(av(de), b.d), `lv${lv} rooms/loops/dead ${av(n)} ${av(lo)} ${av(de)}`);
+      for (const k of Object.keys(b.a)) assert.ok(Math.abs((ar[k] || 0) / tot - b.a[k]) <= 0.03, `lv${lv} share ${k} ${(ar[k] || 0) / tot} vs ${b.a[k]}`);
+      if (!lv) assert.ok(ms / 1000 <= 2 * MS0, `gen ms mean ${ms / 1000} > 2x ${MS0}`);
+    });
+    console.log('     gen S1 stats: ' + out.join(' | '));
+  });
+  await t('gen S1: W is a parameter (other grid sizes also put END at ex = W-2 with a valid fin)', () => {
+    let ok = 0;
+    for (const [W, H] of [[12, 12], [14, 14]]) for (let sd = 1; sd <= 30; sd++) { let m; try { m = gen(sd, W, H); } catch { continue; } ok++; assert.deepEqual(finBad(m).filter((s) => s.startsWith('END ex') || s == 'no fin' || s.startsWith('fin ') || s.startsWith('D ')), [], `${W}x${H} seed ${sd}`); }
+    assert.ok(ok > 0, 'no larger grid generated');
+  });
   await t('gen: mazes differ between seeds (>= 99% distinct) and every archetype appears', () => {
     assert.ok(hs.size >= SEEDS * 0.99, `${hs.size} distinct`);
     for (const a of ARCHS) assert.ok(st.arch[a] > 0 || a == 'stair', a); // stair only exists with the level option
@@ -152,7 +218,7 @@ const run = async (t) => {
     });
     assert.deepEqual(bad.slice(0, 5), []);
     const srt = ups.sort((a, b) => a - b), nf = SEEDS - fits.length;
-    assert.ok(nf <= SEEDS * 0.045, `cannot fit ${nf}`); // B3b1: MOON_OFF gained [1,1],[2,1] (the real moon-ray test needed them): 3.8% cannot fit
+    assert.ok(nf <= SEEDS * 0.07, `cannot fit ${nf}`); // B3b1: MOON_OFF gained [1,1],[2,1] (the real moon-ray test needed them): 3.8% cannot fit; S1 (END always east, spawn west): bound 4.5% -> 7%, 6.1% cannot fit
     console.log(`     gen level 1: ${fits.length}/${SEEDS} mazes with a stair, ${nf} cannot fit; upper rooms min/median/max ${srt[0]}/${srt[srt.length >> 1]}/${srt[srt.length - 1]}; stairs per maze 1; climb sides used ${[...ids].sort()}; level 0 unchanged except the host room`);
   });
   await t('gen level 1: golden hashes with the option ON (cross-machine drift guard)', () => {

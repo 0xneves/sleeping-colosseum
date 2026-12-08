@@ -174,7 +174,7 @@ export default async (t) => {
     const { s, D } = fix(), g = collideG(s, D); let r; while (!(r = g.next()).done);
     const c = r.value;
     assert.equal(c.length, D.length);
-    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), 'f0b7fad5fd488d4183d789a9');
+    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '3f06c0d31df57a2eae318758');
   });
   await t('menu.scale: menu states render at ratio 1, playing at devicePixelRatio, and every state change re-sizes the canvas', () => {
     const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');

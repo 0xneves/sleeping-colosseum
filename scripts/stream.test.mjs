@@ -932,7 +932,7 @@ const run = async (t) => {
   });
   // CPU against GPU grids: no GPU-free comparison exists in the repo (the WGSL runs only in a browser; check.mjs / gpu.test.mjs read the shader text), so none is asserted here.
   // LIVE BUDGET (stair): the walker in the stair room at the foot, on the flight, on the mid and the top landing, every yaw (and none), the previous live set already built (have) = the fullest live set update returns; density samples = the sector grids of the live rooms (what main.js holds)
-  const LIVE_MAX = 830000; // measured worst: 709,296 over the default 6 mazes (10 rooms), 815,136 over the SWEEP=500 60 mazes (12 rooms = CAP, 1.63 MB at f16)
+  const LIVE_MAX = 946000; // S1: 830,000 -> 946,000 (about 2% over the new 60-maze worst) because END is always east, which changes the mazes; the live set is still capped at CAP rooms. Measured worst: 926,496 over the SWEEP=500 60 mazes (12 rooms = CAP, 1.85 MB at f16, maze 2027699297) and over the default 6 mazes. Before S1: 709,296 over the default 6 mazes (10 rooms), 815,136 over the 60 mazes (12 rooms, 1.63 MB at f16)
   await t(`stream: SECOND LEVEL live budget, ${ONL.length} ON mazes: the worst live set with the walker in the stair hall / on the top landing stays <= ${LIVE_MAX} density samples`, () => {
     let wsm = 0, wl = 0, wtop = 0, at = '';
     for (const m of ONL) {

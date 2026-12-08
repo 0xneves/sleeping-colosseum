@@ -64,6 +64,7 @@ export default async (t) => {
         }
         if (tr(lo[0], lo[1] + 0.5, lo[2]) > 0) continue; // the corner is inside a wall (a piece leaning on it): no floor under it
         let fl = lo[1] + 0.5; while (fl > -1 && tr(lo[0], fl, lo[2]) < 0) fl -= 0.01; // true floor: first rock below the corner's own (x, z), from half a metre above it
+        if (fl > -1) { let up = fl + 0.01; for (let b = 0; b < 4; b++) { const mid = (fl + up) / 2; if (tr(lo[0], mid, lo[2]) < 0) up = mid; else fl = mid; } } // refine inside the last 1 cm step to about 0.6 mm (rock side), so 0.011 and 0.020 are told apart
         const h = hi - lo[1];
         assert.ok(lo[1] <= fl + 0.02, `seed ${seed} room ${id} kind ${k} piece ${i}: lowest corner ${(lo[1] - fl).toFixed(3)} m above the floor (hovers)`);
         assert.ok(lo[1] >= fl - Math.max(h / 3, 0.07), `seed ${seed} room ${id} kind ${k} piece ${i}: buried ${(fl - lo[1]).toFixed(3)} m of ${h.toFixed(2)}`);

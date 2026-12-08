@@ -8,7 +8,7 @@ import { archViews, VIEW_NAMES, viewsArg, expectedViewShots } from '../tools/vie
 
 const lvOf = (m, id) => m.rooms[id].lv | 0;
 const cap = (seed) => { const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z); return { m, V: { ...views(m, dn), ...archViews(m, dn) }, P: views(m) }; }; // V = the capture set (shots.mjs), P = the page's ?pose= set (src/main.js)
-const SINGLE = 5; // no second level (also 26, 31, 55, 75, ...)
+const SINGLE = 2; // no second level (also 44, 67); S1: was 5 (also 26, 31, 55, 75)
 
 const run = async (t) => {
   await t('views: door-l0 / door-l1 on seeds 1, 7, 22: the rooms are level 0 / level 1, eye 1.6 above the room floor (9.6 = 1.6 + LH on seeds 7, 22 level 1 rooms with floor at LH; 9.85 on a .25 raised floor), inside the cell, capture and page agree on the room', () => {
@@ -24,9 +24,9 @@ const run = async (t) => {
         assert.equal(V[n].room, P[n].room, `seed ${s} ${n} same room in capture and pose`);
       }
     }
-    assert.equal(cap(7).V['door-l1'].position[1], 1.6 + LH); assert.equal(cap(1).P['door-l1'].room, 30);
+    assert.equal(cap(7).V['door-l1'].position[1], 1.6 + LH); assert.equal(cap(1).P['door-l1'].room, 28); // S1: was 30
   });
-  await t('views: a single-level seed (5) has door-l0 but no door-l1; VIEW_NAMES lists both and --views accepts them', () => {
+  await t('views: a single-level seed (2) has door-l0 but no door-l1; VIEW_NAMES lists both and --views accepts them', () => {
     const { m, V, P } = cap(SINGLE); assert.ok(!m.rooms.some((r) => r.lv)); assert.ok(V['door-l0'] && !V['door-l1'] && !P['door-l1']);
     assert.ok(VIEW_NAMES.includes('door-l0') && VIEW_NAMES.includes('door-l1')); assert.deepEqual(viewsArg(['--views=door-l0,door-l1']), ['door-l0', 'door-l1']);
   });
@@ -34,9 +34,10 @@ const run = async (t) => {
     assert.deepEqual(expectedViewShots(['--seed=5,7', '--views=door-l0,door-l1'], 'seed 5: no door-l1 view (archetype absent)\n', []), ['seed5-door-l0', 'seed7-door-l0', 'seed7-door-l1']);
   });
   await t('views: the existing names keep their rooms (pinned: door, door1, door2, end, spawn, lit of the capture set)', () => {
-    const want = { 1: { door: 1, door1: 2, door2: 3, end: 14, spawn: 0, lit: 1 }, 7: { door: 1, door1: 30, door2: 2, end: 13, spawn: 0, lit: 1 }, 22: { door: 1, door1: 35, door2: 2, end: 15, spawn: 0, lit: 1 } };
+    // re-pinned at S1 (END always on the east edge changed every maze): seed 1 door1 2 -> 13, door2 3 -> 8; seed 7 door1 30 -> 6, door2 2 -> 21, end 13 -> 18; seed 22 door1 35 -> 17, door2 2 -> 27, end 15 -> 13
+    const want = { 1: { door: 1, door1: 13, door2: 8, end: 14, spawn: 0, lit: 1 }, 7: { door: 1, door1: 6, door2: 21, end: 18, spawn: 0, lit: 1 }, 22: { door: 1, door1: 17, door2: 27, end: 13, spawn: 0, lit: 1 } };
     for (const s of [1, 7, 22]) { const { m, V } = cap(s); for (const [n, id] of Object.entries(want[s])) assert.equal(V[n].room, id, `seed ${s} ${n}`); }
-    assert.equal(lvOf(cap(1).m, 2), 0, 'seed 1 door1 is level 0'); assert.equal(lvOf(cap(7).m, 30), 1); assert.equal(lvOf(cap(22).m, 35), 1);
+    assert.equal(lvOf(cap(1).m, 13), 0, 'seed 1 door1 is level 0'); assert.equal(lvOf(cap(7).m, 6), 0); assert.equal(lvOf(cap(22).m, 17), 0);
   });
 };
 export default run;
