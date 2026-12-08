@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG } from './stream.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, urgent } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -192,6 +192,7 @@ async function main() {
       cur = r.cur;
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
+      if (jb && urgent(jb, now, r)) { jb.j.g.return(); have.delete(jb.id); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt'])); jb = 0; } // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
       if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); jb = { id, j: job(build(id, [])) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
       DEV && window.__dtry(() => (dbg.pre = jb ? jb.j.done ? 'done' : jb.j.wait ? 'wait' : 'run' : 'nojob', dbg.r = r, dbg.we && !(jb && jb.j.wait) && (dbg.wl.push([dbg.we[0], dbg.we[1], fr - dbg.we[2], mround(performance.now() - dbg.we[3])]), (dbg.we = 0)))); // pre = the build slot at the start of the pump: nojob / run / wait (on a GPU promise) / done
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)

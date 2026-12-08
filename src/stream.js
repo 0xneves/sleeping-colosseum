@@ -20,7 +20,7 @@ const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, 
 export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
 export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
   const c = roomAt(m, x, z, y), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
-  const by = (a, b) => dist(a) - dist(b) || a - b, r1 = nbrs(m, cur).sort(by), must = [cur, ...r1], pre = [];
+  const by = (a, b) => dist(a) - dist(b) || a - b, dd = (id) => Math.min(...m.rooms[cur].doors.filter((d) => d.to == id).map((d) => { const [a, b] = doorAt(d); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); })), r1 = nbrs(m, cur).sort((a, b) => dd(a) - dd(b) || a - b), must = [cur, ...r1], pre = []; // ring 1: by the door that leads to the room (distance x view weight): the room behind the door the walker closes on is first
   for (const d of m.rooms[cur].doors) {
     const [a, b] = doorAt(d);
     const h = Math.hypot(a - x, b - z);
@@ -33,8 +33,12 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
   const live = [...must, ...pre, ...old].slice(0, Math.max(cap, must.length)), prev = st.live, keep = new Set(live);
   for (const id of st.use.keys()) if (!keep.has(id)) st.use.delete(id);
   st.live = live;
-  return { cur, live, queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
+  return { cur, live, nm: must.length, queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
 }
+// Slot preemption (main.js): the one build slot must not keep the room the walker needs behind another job's GPU wait (a readback with no timeout). A job whose wait has lasted PARK ms (jb.w = when it began, kept here) is dropped when the queue head is a
+// more urgent room (earlier in the live order) of current + ring 1 (the first r.nm live rooms); the dropped room is not in `have` any more, so it simply queues again. A job that is not waiting is never touched.
+export const PARK = 350;
+export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id); return jb.w != null && now - jb.w >= PARK && a >= 0 && a < r.nm && (b < 0 || a < b); };
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;

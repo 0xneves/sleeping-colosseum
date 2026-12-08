@@ -166,10 +166,12 @@ export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox) {
   p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(dims[0] / 4), Math.ceil(dims[1] / 4), Math.ceil(dims[2] / 4)); p.end();
   e.copyBufferToBuffer(db, 0, rb, 0, bytes);
   device.queue.submit([e.finish()]);
-  yield rb.mapAsync(GPUMapMode.READ);
-  const out = new Float32Array(rb.getMappedRange().slice(0));
-  rb.unmap(); [ub, pb, db, rb].forEach((b) => b.destroy());
-  return out;
+  try { // finally also runs when the streamer drops the job in this wait (stream.js `urgent`: generator.return): destroying rb rejects the pending mapAsync, pump's handler ignores it
+    yield rb.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(rb.getMappedRange().slice(0));
+    rb.unmap();
+    return out;
+  } finally { [ub, pb, db, rb].forEach((b) => b.destroy()); }
 }
 export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
   const mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, tmp = [], CH = 32768; // 32768 vertices x 16 B = a 256-aligned offset step
@@ -183,7 +185,7 @@ export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
     device.queue.submit([e.finish()]);
     yield;
   }
-  yield device.queue.onSubmittedWorkDone();
+  yield Promise.race([device.queue.onSubmittedWorkDone(), new Promise((r) => setTimeout(r, 200))]); // pure pacing (the queue keeps the order; destroy waits for submitted work): bounded, so this wait can never hold the slot (main.js drops only waits >= 350 ms)
   tmp.forEach((b) => b.destroy()); pb.destroy();
   return vb;
 }
