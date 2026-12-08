@@ -2,7 +2,7 @@
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
-import { CELL, DX, DZ, LH } from './gen.js';
+import { CELL, DX, DZ, LH, STUB } from './gen.js';
 import { bakeOpen } from './light.js';
 import { roomSector, roomInfo, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
@@ -55,7 +55,7 @@ export const shadowBox = (m, ids) => {
   return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
 };
 // Sample range [[i0, j0, k0], [i1, j1, k1]] (half-open sample edges, mesh.js `core`) of room o inside its sector sec: its own cell box on the shared lattice, whole height. Neighbours get complementary ranges, so every edge is meshed once.
-export const coreOf = ({ dims, origin, vox }, o) => { const c = (x, a) => Math.min(dims[a], Math.max(0, Math.ceil((x - origin[a]) / vox - 1e-9))); return [[c(o.x * CELL, 0), 0, c(o.z * CELL, 2)], [c((o.x + o.w) * CELL, 0), dims[1], c((o.z + o.d) * CELL, 2)]]; };
+export const coreOf = ({ dims, origin, vox }, o) => { const c = (x, a) => Math.min(dims[a], Math.max(0, Math.ceil((x - origin[a]) / vox - 1e-9))); return [[c(o.x * CELL, 0), 0, c(o.z * CELL, 2)], [c((o.x + o.w) * CELL + (o.end ? STUB.d : 0), 0), dims[1], c((o.z + o.d) * CELL, 2)]]; };
 // Door plugs for every doorway of a drawable room (ids) whose neighbour is not drawable (built has it): `quads` = 8 floats each for the renderer (centre xyz, half width | tangent x, z, half height, 0): an unlit quad 0.2 m past the cell edge,
 // wider and taller than the opening so it overlaps the jambs; `boxes` = [cx, cy, cz, hx, hy, hz] solid boxes for sdf.js over the same doorway (0 .. 0.9 m past the edge: the room grids end 1 m past it).
 // info(id) = the rooms.js descriptor.
@@ -88,8 +88,8 @@ export const shellsOf = (m, live, reach = 6, x, z) => {
 // No decor, flora or collision. {id, vbuf, vcount, idx, cells} = the mesh.js result (16 B vertices: f32x3 + snorm8x4 normal, material 0; draw it like a room mesh, skipping the GPU proj pass), D / dims / origin / vox = the density grid (negative = air),
 // min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft.
 export const shellOf = (m, id) => {
-  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv ? LH : 0, up = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3, 8 + up - lo, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a level-1 room: the same box lifted by LH; the stair: both levels (16 samples tall)
-  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL, TOP + up, (o.z + o.d) * CELL],
+  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv ? LH : 0, up = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3 + (o.end ? STUB.d : 0), 8 + up - lo, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a level-1 room: the same box lifted by LH; the stair: both levels (16 samples tall)
+  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL + (o.end ? STUB.d : 0), TOP + up, (o.z + o.d) * CELL],
     well: { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } };
 };
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).

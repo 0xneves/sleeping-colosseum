@@ -7,7 +7,7 @@
 //                             info: [descriptor per room] }   (cached per maze object; build cost ~7 ms per maze)
 //   roomRecs(maze, id)   -> the room's OWN records (12 f32 each, <= ~40 in practice, asserted <= 60)
 //   roomSector(maze, id) -> { origin:[x,y,z], dims:[nx,ny,nz], vox:.25, prims: Float32Array, n, own }: the room as a mini-sector. Box = room cells
-//                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 74x30x74 (END);
+//                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 90x30x74 (END: its east box edge is 1 m past the end of the great-hall stub, fin.stub.x1);
 //                           origin = ORG + k*VOX per axis, so every lattice sample of two overlapping sectors is the same sample; box =
 //                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2.6 m touches the box (raw rock distances up to there agree between sectors), in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
@@ -98,7 +98,7 @@ const mkS = (o, ms) => {
   return fin(o, ms, L, T, { fy: 0, ch: CH_, ce: 7, lk: 4, hw: 0, hd: 0, lit: [lcx, TL, lcz], litBox: [lx0, lz0, lx1, lz1], open: [lcx + MX * (TT - TL), TT, lcz + MZ * (TT - TL)], rubble: rb, growth: { kind: 2, density: 1, anchors: an }, flies: [] });
 };
 
-const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k, ms) => {
+const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k, ms, fn) => {
   if (o.arch == 'stair') return mkS(o, ms);
   const L = [[], [], []], [A, B, C] = L, R = mb(o.seed ^ 0x5bd1e995), r = (n) => R() % n, { fy, ch, ce, hw, hd } = k, hasD = (s) => o.doors.some((d) => d.side == s),
     X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, cx = (X + E) / 2, cz = (Z + S) / 2, FR = [], BL = [], hub = o.arch != 'straight' && !o.end, nv = ce == 6, dc = (d) => [(d.cx + 0.5) * CELL, (d.cz + 0.5) * CELL],
@@ -109,6 +109,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     const [ex, ez] = dp(d0), q = rp(ex, ez, d0.side, -2.6, 0.5, -aw0, aw0);
     bx(A, 1, q[0], q[1], fy, ch, q[2], q[3]);
     BL.push(rp(ex, ez, d0.side, -5, 0.5, -aw0 - 0.5, aw0 + 0.5));
+    bx(A, 1, E - 2.5, fn.stub.x1, fy, fn.h, fn.stub.z0, fn.stub.z1); // the great-hall door (maze.fin): a tunnel through the east wall (overlaps the court .5 m) and on to the closed far end of the 4 m stub, floor = the court's fy, top fin.h (3.25; the maze's own type-2 doors stay 3 m: DT)
     FR.push([X + 2, X + 4.1, Z + 2, S - 2]);
   } else {
     if (hub) {
@@ -241,7 +242,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     }
     const fx = cx - 4.6, fz = cz + (r(2) * 2 - 1) * 4.6;
     if (Math.hypot(fx - ex, fz - ez) > 4 && Math.hypot(fx - rc[0], fz - rc[1]) > 4.2 && !hit([fx - 1.3, fx + 1.3, fz - 1.3, fz + 1.3], ZN)) cy(B, r(2) * 2, [fx, fy + 0.45, fz], 0.45, 1.2);
-    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !(x > cx + 3 && Math.abs(z - cz) < 3.2) && !hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
+    for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !(x > cx + 3 && Math.abs(z - cz) < 3.2) && Math.hypot(x - E, z - fn.z) > 4 &&!hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
   }
   const dy = o.lv ? LH : 0, T = [];
   if (dy) { L.forEach((l) => l.forEach((q) => { q[5] += dy; })); bx(T, 0, X, E, TOP - 0.5, TOP + LH, Z, S); } // level 1: the whole recipe lifted by LH, on a rock tower that restores the walls the level-0 rooms' sky carves cut
@@ -271,7 +272,7 @@ export const roomsOf = (m) => {
     const sh = (o) => m.rooms.filter((p) => !p.end && looks[p.id][f] == looks[o.id][f]).length > 1, o = !m.rooms.some((p) => !p.end && looks[p.id][f] == v) && [...m.rooms].reverse().find((p) => !p.end && p.arch != 'stair' && sh(p) && p.doors.every((d) => differ(looks[d.to], { ...looks[p.id], [f]: v })));
     if (o) looks[o.id] = { ...looks[o.id], [f]: v };
   }
-  const rs = m.rooms.map((o) => mk(o, looks[o.id], m.seed)), parts = [...rs.map((q) => q.hi ? [] : q.L[0]), ...rs.map((q) => q.T), ...rs.map((q) => q.hi ? q.L[0] : []), ...rs.map((q) => q.L[1]), ...rs.map((q) => q.L[2])], recs = new F(parts.reduce((a, b) => a + b.length, 0));
+  const rs = m.rooms.map((o) => mk(o, looks[o.id], m.seed, m.fin)), parts = [...rs.map((q) => q.hi ? [] : q.L[0]), ...rs.map((q) => q.T), ...rs.map((q) => q.hi ? q.L[0] : []), ...rs.map((q) => q.L[1]), ...rs.map((q) => q.L[2])], recs = new F(parts.reduce((a, b) => a + b.length, 0));
   let at = 0;
   for (const p of parts) recs.set(p, at), at += p.length;
   c = { recs, n: recs.length / 12, own: rs.map((q) => q.own), info: rs.map((q) => q.info), sec: [] };
@@ -283,7 +284,7 @@ export const roomInfo = (m, id) => roomsOf(m).info[id];
 export const roomSector = (m, id) => {
   const c = roomsOf(m);
   if (c.sec[id]) return c.sec[id];
-  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
+  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [o.end ? m.fin.stub.x1 + 1 : (o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
     k = lo.map((v, a) => Math.floor((v - ORG[a]) / VOX + 1e-9)), dims = hi.map((v, a) => Math.ceil((v - ORG[a]) / VOX - 1e-9) - k[a] + 1), origin = k.map((v, a) => ORG[a] + v * VOX),
     box = [origin, origin.map((v, a) => v + dims[a] * VOX)], L = [];
   for (let i = 0; i < c.n; i++) {
