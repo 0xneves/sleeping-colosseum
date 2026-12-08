@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, urgent, rescue } from './stream.js';
+import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -30,6 +30,7 @@ async function main() {
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
+  const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0, ok = 0;
   const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + moon shadow window for the drawable set; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
@@ -203,7 +204,7 @@ async function main() {
       cur = r.cur;
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
-      if (jb && urgent(jb, now, r)) { DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), jb.w != null ? mround(now - jb.w) : 0, r.queue[0]])); jb.j.g.return(); have.delete(jb.id); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); jb = 0; } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
+      { const o = jb, s = slot(SP, jb, r, now); if (o && o != s.jb) { const jb = o; DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), jb.w != null ? mround(now - jb.w) : 0, r.queue[0]])); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); } jb = s.jb; s.kill.forEach((k) => (k.j.g.return(), have.delete(k.id))); SP.pk && have.delete(SP.pk.id); jb && have.add(jb.id); } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
       if (jb && rescue(jb, now, r)) jb.c.f = fr, jb.c.t = performance.now(); // a needed room whose density readback has not returned after PARK ms: the grid is computed on the CPU, inside the pump budget
       if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); jb = { id, c, j: job(build(id, [], c)) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
       DEV && window.__dtry(() => (dbg.pre = jb ? jb.j.done ? 'done' : jb.j.wait ? 'wait' : 'run' : 'nojob', dbg.r = r, dbg.we && !(jb && jb.j.wait) && (dbg.wl.push([dbg.we[0], dbg.we[1], fr - dbg.we[2], mround(performance.now() - dbg.we[3])]), (dbg.we = 0)))); // pre = the build slot at the start of the pump: nojob / run / wait (on a GPU promise) / done

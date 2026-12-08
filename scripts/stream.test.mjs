@@ -6,7 +6,7 @@ import { roomSector, roomsOf, worldBox } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent, needed, rescue } from '../src/stream.js';
+import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent, slot, needed, rescue } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
 import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
@@ -928,7 +928,119 @@ const run = async (t) => {
     assert.ok(runs > 200, 'the sweep ran ' + runs + ' cases');
     assert.equal(worst, 0, `${withFlip} of ${runs} cases flip-flop (mutual drops over ${FR} frames): worst ${worst} at ${at}`);
   });
-  await t('stream: CPU DENSITY FALLBACK (B2), measured: evalGridCPU ms and pump frames at 3.5 ms (printed; agrees with evalGridCPU)', () => {
+  await t('stream: MOVING GAZE (A3), the walker dithers between two doors of a room with every job on the CPU path: every ring-1 room is built within 2 x the steady time, no job is dropped more than twice', () => {
+    // The page's order of calls (main.js:202-211): update, done -> clear, urgent (drop), start the queue head, pump. A CPU-path job (jb.c.cpu, never in a GPU wait) needs `N` pump frames: 78 = 1.3 s, 180 = 3 s at 60 fps (the file's FR assumption; the 1.3..3 s CPU build of the audit, stream.js:49 "80..190 CPU frames").
+    const FPS = 60, MAXF = 3000, DWELL = [1, 15, 60, 120, 180], BUILD = [78, 180], worst = {}; // DWELL = frames spent at one door before the walker turns to the other (1 = every frame, 15 = 0.25 s, 60 = 1 s, 120 = 2 s, 180 = 3 s)
+    const sim = (m, o, pts, dwell, N) => { // returns {T: simulated ms until every ring-1 room is built (Infinity: not within MAXF frames), D: max discards of one room}
+      const st = mk(), S = { pk: 0 }, have = new Set([o.id]), done = new Set([o.id]), need = nbrs(m, o.id), drops = {}; let jb = 0, T = Infinity;
+      for (let f = 1; f <= MAXF; f++) {
+        const [x, z, yaw] = pts[Math.floor((f - 1) / dwell) % pts.length], now = f * 1000 / FPS, r = update(st, m, x, z, have, undefined, yaw);
+        if (jb && jb.n >= N) { done.add(jb.id); jb = 0; }
+        { const s = slot(S, jb, r, now); jb = s.jb; for (const k of s.kill) drops[k.id] = (drops[k.id] | 0) + 1, have.delete(k.id); S.pk && have.delete(S.pk.id); jb && have.add(jb.id); }
+        if (!jb && r.queue.length) { have.add(r.queue[0]); jb = { id: r.queue[0], c: { cpu: 1 }, j: { wait: 0 }, n: 0 }; }
+        if (jb) { jb.n++; if (jb.n >= N) { done.add(jb.id); jb = 0; } }
+        if (need.every((id) => done.has(id))) { T = now; break; }
+      }
+      return { T, D: Math.max(0, ...Object.values(drops)) };
+    };
+    let cases = 0;
+    for (let s = 0; s < 30; s++) {
+      const m = gen(seedOf(s + 700)); let per = 0;
+      for (const o of m.rooms) {
+        const ds = [...new Map(o.doors.map((d) => [d.to, d])).values()]; if (ds.length < 2 || per >= 3) continue;
+        const [ax, az] = doorAt(ds[0]), [bx, bz] = doorAt(ds[1]), pa = [ax + (bx - ax) * 0.35, az + (bz - az) * 0.35], pb = [ax + (bx - ax) * 0.65, az + (bz - az) * 0.65];
+        if (roomAt(m, ...pa) != o.id || roomAt(m, ...pb) != o.id || Math.hypot(bx - ax, bz - az) * 0.65 > PRE) continue; // both stand points inside the room, both doors within PRE of both points
+        per++; cases++;
+        const pts = [[...pa, Math.atan2(az - pa[1], ax - pa[0])], [...pb, Math.atan2(bz - pb[1], bx - pb[0])]]; // facing the door he stands next to
+        for (const N of BUILD) {
+          const base = sim(m, o, [pts[0]], 1, N);
+          for (const dw of DWELL) {
+            const r = sim(m, o, pts, dw, N), k = `${N}f/${dw}f`, w = worst[k] ??= { T0: 0, T1: 0, ratio: 0, D: 0, at: '' }, ratio = r.T / base.T;
+            w.T0 = Math.max(w.T0, base.T); w.T1 = Math.max(w.T1, r.T); w.D = Math.max(w.D, r.D);
+            if (!(ratio <= w.ratio)) w.ratio = ratio, w.at = `seed ${s + 700} room ${o.id} doors ${ds[0].to}/${ds[1].to}`;
+          }
+        }
+      }
+    }
+    let bad = '';
+    for (const [k, w] of Object.entries(worst)) {
+      console.log(`     moving gaze, CPU job / dwell ${k}: T0 worst ${(w.T0 / 1000).toFixed(2)} s, T1 worst ${(w.T1 / 1000).toFixed(2)} s, worst T1/T0 ${w.ratio.toFixed(2)} (${w.at}), D (max discards of one job) ${w.D}`);
+      if (!(w.ratio <= 2) || w.D > 2) bad += `${k}: T1/T0 ${w.ratio.toFixed(2)} D ${w.D}; `;
+    }
+    assert.ok(cases >= 20, 'the sweep ran ' + cases + ' rooms');
+    assert.equal(bad, '', 'T1 <= 2 x T0 and D <= 2 required: ' + bad);
+  });
+  // PARKING (A3b): `slot` (stream.js, the one function main.js calls where it used to drop on `urgent`) on hand-made slot states. r: current room 3, ring 1 = 5 and 7 (door distance 2 and 3 m), 9 behind; a CPU job that is not the nearest door is urgent.
+  const SLR = (o = {}) => ({ cur: 3, live: [3, 5, 7, 9], queue: [5, 7, 9], nm: 3, nh: 4, dn: { 5: 2, 7: 3, 9: 4 }, ...o });
+  const SJ = (id, c = { cpu: 1 }) => ({ id, c, j: { wait: 0 }, w: null });
+  await t('stream: PARKING (A3b), slot: a CPU job preempted outside a readback is parked (not killed), the head starts at once, a GPU-path job or one inside a readback is discarded, the slot resumes when its room is the head', () => {
+    const S = { pk: 0 }, j7 = SJ(7), a = slot(S, j7, SLR(), 0);
+    assert.ok(a.jb === 0 && S.pk === j7 && a.kill.length == 0, 'parked, nothing killed, the slot is free for the queue head (main.js starts room 5 in this very frame)');
+    assert.equal(slot(S, 0, SLR(), 1).jb, 0, 'the parked room is not the head: it keeps waiting');
+    const b = slot(S, 0, SLR({ queue: [7, 9] }), 2);
+    assert.ok(b.jb === j7 && S.pk === 0 && b.kill.length == 0 && j7.w === null, 'the head is the parked room: resumed, w reset');
+    const S5 = { pk: 0 }, rd = SJ(7, { cpu: 1, rd: 1 }), c = slot(S5, rd, SLR(), 0); // one frame after rescue: still inside the readback
+    assert.ok(c.jb === 0 && S5.pk === 0 && c.kill[0] === rd && c.kill.length == 1, 'T5: a CPU job still inside a readback (c.rd) is discarded, not parked');
+    const S6 = { pk: 0 }, gp = SJ(7, {}); gp.j.wait = 1; gp.w = 0; const d = slot(S6, gp, SLR(), 1000); // GPU path, waited past PARK
+    assert.ok(S6.pk === 0 && d.kill[0] === gp && d.jb === 0, 'a GPU-path job is discarded as before');
+    const S7 = { pk: 0 }, e = SJ(7), f = slot(S7, e, SLR({ live: [3, 5, 9] }), 0);
+    assert.ok(S7.pk === 0 && f.kill[0] === e, 'a preempted CPU job whose room left the live set is discarded');
+  });
+  await t('stream: PARKING (A3b), slot: one slot: on overflow the less urgent room (later in the live order) is killed; the parked head swaps with the running job; a parked room that leaves `live` is killed', () => {
+    let S = { pk: SJ(7) }, j9 = SJ(9), a = slot(S, j9, SLR(), 0);
+    assert.ok(S.pk.id == 7 && a.kill.length == 1 && a.kill[0] === j9 && a.jb === 0, 'running 9 is less urgent than parked 7: 9 is killed, 7 stays');
+    const p9 = SJ(9), j7 = SJ(7); S = { pk: p9 }; a = slot(S, j7, SLR(), 0);
+    assert.ok(S.pk === j7 && a.kill.length == 1 && a.kill[0] === p9, 'parked 9 is less urgent than preempted 7: 9 is killed, 7 parked');
+    const p7 = SJ(7), j5 = SJ(5); S = { pk: p7 }; a = slot(S, j5, SLR({ live: [3, 7, 5, 9], queue: [7, 5, 9], dn: { 5: 6, 7: 2, 9: 4 } }), 0);
+    assert.ok(a.jb === p7 && S.pk === j5 && a.kill.length == 0, 'the parked room is the head: it takes the slot, the preempted job is parked in its place');
+    S = { pk: SJ(7) }; a = slot(S, 0, SLR({ live: [3, 5, 9], queue: [5, 9] }), 0);
+    assert.ok(S.pk === 0 && a.kill.length == 1 && a.kill[0].id == 7, 'T3: parked, then evicted from live: killed');
+    S = { pk: SJ(7) }; a = slot(S, 0, SLR(), 0);
+    assert.ok(S.pk.id == 7 && a.kill.length == 0, 'still live: stays parked');
+  });
+  await t('stream: PARKING (A3b), a walker who walks straight to the door of the newly urgent room is not delayed: the head starts in the park frame and builds in the same N frames as with no parked job', () => {
+    const N = 78, build = (parked) => { // the page's order: slot, start the head, pump; room 7 is the running CPU job (parked at frame 1 when `parked`), room 5 the head
+      const S = { pk: 0 }, have = new Set(parked ? [7] : []); let jb = parked ? { ...SJ(7), n: 20 } : 0, n5 = 0;
+      for (let f = 1; f <= 400; f++) {
+        const r = SLR({ queue: [5, 7, 9].filter((id) => !have.has(id)) }), s = slot(S, jb, r, f * 1000 / 60); jb = s.jb; s.kill.forEach((k) => have.delete(k.id)); S.pk && have.delete(S.pk.id); jb && have.add(jb.id);
+        if (!jb && r.queue.length) { have.add(r.queue[0]); jb = { ...SJ(r.queue[0]), n: 0 }; }
+        jb.n++; if (jb.id == 5 && ++n5 >= N) return f; if (jb.n >= N) jb = 0;
+      }
+    };
+    assert.equal(build(1), build(0), 'room 5 is done at the same frame with and without a parked job in the slot');
+    assert.equal(build(1), N, 'and that frame is N (started in frame 1)');
+  });
+  await t('stream: PARKING (A3b), a parked job that is killed (overflow or eviction) returns its generator once: its texture and the REAL projG buffers are freed exactly once', async () => {
+    const mkJ = (id) => { // a job inside the projection wait: dt counted by its own finally (like main.js build), vb / pb / uniforms by the real projG on the counting stub device
+      const { bufs, device } = stubDev({ dims: [1, 1, 1] }, () => {}); device.queue.onSubmittedWorkDone = () => new Promise(() => {});
+      const n = { dt: 0 }, pipe = { proj: { getBindGroupLayout() {} } }, c = { cpu: 1 }, g = (function* () { try { yield* projG(device, pipe, new Float32Array(8), 1, new Float32Array(4), 70000); } finally { n.dt++; } })(), jb = { id, c, j: job(g), w: null };
+      let k = 0; while (!jb.j.wait && k++ < 50) pump(jb.j, 0.5, () => k); // runs to the projection's wait
+      assert.ok(jb.j.wait, 'the job stands in the projection wait'); return { jb, n, bufs };
+    };
+    const live = (x) => x.bufs.filter((b) => !b.destroyed).length;
+    for (const how of ['overflow', 'eviction']) {
+      const A = mkJ(9), B = mkJ(7), S = { pk: 0 }, all = [A, B]; let s = slot(S, A.jb, SLR(), 0);
+      assert.ok(S.pk === A.jb && live(A) > 0, 'job 9 parked: its buffers are alive');
+      if (how == 'overflow') s = slot(S, B.jb, SLR(), 1); else s = slot(S, 0, SLR({ live: [3, 5, 7], queue: [5, 7] }), 1);
+      for (const k of s.kill) { k.j.g.return(); k.j.g.return(); } // main.js returns it once; a second return is a no-op by the generator contract
+      assert.equal(s.kill.length, 1, how + ': one job killed'); assert.equal(s.kill[0], A.jb);
+      assert.deepEqual([live(A), A.n.dt], [0, 1], how + ': killed parked job: no live buffer, texture freed once');
+      assert.ok(live(B) > 0 && B.n.dt == 0, how + ': the other job is untouched (parked or never preempted): its buffers are alive');
+      assert.ok(all.every((x) => x.n.dt <= 1), 'no texture freed twice');
+    }
+  });
+  await t('stream: PARKING (A3b), the REAL CPU grid (evalGridG) of room A run halfway, room B built completely in between, A resumed: A equals an uninterrupted build', () => {
+    const sc = cpuRooms['one-cell room'], other = (() => { for (let s = 41; s < 80; s++) { const m = gen(seedOf(s)); for (const o of m.rooms) if (o.arch == 'chamber' && o.w * o.d == 1) { const x = roomSector(m, o.id); if (hash32(new Float32Array(x.origin)) != hash32(new Float32Array(sc.origin))) return x; } } })();
+    assert.ok(other, 'a second one-cell room');
+    const mk2 = (s) => job(evalGridG(s.prims, s.n, s.dims, s.origin, s.vox)), step = (j) => { let c = 0; pump(j, 0.5, () => c++); }, ref = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), refB = evalGridCPU(other.prims, other.n, other.dims, other.origin, other.vox);
+    let total = 0; for (const g = evalGridG(sc.prims, sc.n, sc.dims, sc.origin, sc.vox); !g.next().done;) total++;
+    const A = mk2(sc), B = mk2(other); for (let i = 0; i < total >> 1; i++) step(A);
+    assert.ok(!A.done, 'A is half built'); while (!B.done) step(B); while (!A.done) step(A);
+    assert.ok(!A.err && !B.err, 'no error');
+    assert.equal(Buffer.compare(Buffer.from(A.out.buffer), Buffer.from(ref.buffer)), 0, 'A, resumed after B ran, equals the uninterrupted grid');
+    assert.equal(Buffer.compare(Buffer.from(B.out.buffer), Buffer.from(refB.buffer)), 0, 'B, built in between, equals its own uninterrupted grid');
+  });
+  await t('stream: CPU DENSITY FALLBACK (B2), measured:evalGridCPU ms and pump frames at 3.5 ms (printed; agrees with evalGridCPU)', () => {
     const budget = 3.5;
     for (const [k, sc] of Object.entries(cpuRooms)) {
       const N = sc.dims[0] * sc.dims[1] * sc.dims[2], t0 = performance.now(), ref = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), ms = performance.now() - t0;

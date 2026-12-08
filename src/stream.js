@@ -48,6 +48,23 @@ export const rescue = (jb, now, r) => jb.c.rd && jb.w != null && now - jb.w >= P
 // Closing on the queue head: it is a ring-1 room whose door is within PRE m and nearer than the job's door (the job's room is not the current room). Such a head is dropped for even when the job is ahead of it in the live order (the live order follows the gaze, the door the walker pushes against may be another one):
 // a job that has waited PARK ms, or one on the CPU path (jb.c.cpu: not in a wait, so the rule below never reaches it, and it would hold the slot for 80..190 CPU frames), is dropped (partial work lost, the room queues again) before it can be rescued.
 export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id), h = r.dn?.[r.queue[0]], w = r.dw ?? r.dn, cl = jb.id != r.cur && h <= PRE && w[r.queue[0]] < (w[jb.id] ?? 1e9); return cl && (jb.c?.cpu || jb.w != null && now - jb.w >= PARK) || jb.w != null && now - jb.w >= PARK && a >= 0 && a < (r.nh ?? r.nm) && (b < 0 || a < b); };
+// PARKING (A3b): a CPU-path job dropped by `urgent` outside a readback (c.rd) keeps its progress: S.pk (one slot) holds it, it is not in `have` (the room keeps queueing) and resumes when its room is the queue head again; otherwise a dithering walker
+// would discard every 1.3..3 s CPU build forever. A second preempted job overflows the slot: the less urgent (later in the live order) of the two is killed. Returns {jb: the slot's job, kill: jobs the caller g.return()s and removes from `have`}; the caller also removes S.pk from `have` and adds jb.
+export const slot = (S, jb, r, now) => {
+  const kill = [];
+  if (S.pk && !r.live.includes(S.pk.id)) kill.push(S.pk), S.pk = 0; // evicted while parked
+  if (jb && urgent(jb, now, r)) {
+    const o = jb; jb = 0;
+    if (o.c?.cpu && !o.c.rd && r.live.includes(o.id)) { // park instead of discard (urgent caches w: reset it)
+      o.w = null;
+      if (S.pk && S.pk.id == r.queue[0]) jb = S.pk, S.pk = 0, jb.w = null; // the parked room is the head: swap
+      if (S.pk && r.live.indexOf(S.pk.id) > r.live.indexOf(o.id)) kill.push(S.pk), S.pk = 0; // slot full: the less urgent goes
+      S.pk ? kill.push(o) : S.pk = o;
+    } else kill.push(o);
+  }
+  if (!jb && S.pk && S.pk.id == r.queue[0]) jb = S.pk, S.pk = 0, jb.w = null; // resume
+  return { jb, kill };
+};
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
