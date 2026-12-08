@@ -213,9 +213,11 @@ try {
       const env = await page.evaluate(() => ({ adapter: window.__gpu, visibility: document.visibilityState, devicePixelRatio, viewport: [innerWidth, innerHeight], canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height], css: [document.querySelector('canvas').clientWidth, document.querySelector('canvas').clientHeight] }));
       if (walk.error) throw new Error(walk.error);
       if (env.devicePixelRatio !== cfg.dsf) console.log(`WARNING: requested device scale factor ${cfg.dsf} but the page reports devicePixelRatio ${env.devicePixelRatio}`);
-      const { diag, ...walkRest } = walk; // A1 stall probe: the walk's diag block (src/main.js `dg`) goes on its own lines, MEASURE stays as before
+      const { diag, ...walkRest } = walk; // A1 stall probe: the walk's diag block (src/main.js `__dg`) goes on its own lines, MEASURE stays as before and is printed first
       console.log('MEASURE ' + JSON.stringify(measureReport({ cfg, seed, tier, gov, walkN, first, walk: walkRest, env })));
-      if (diag) { const { tail, samples, ...dg0 } = diag; console.log('WALKDIAG ' + JSON.stringify(dg0)); console.log('WALKDIAG.tail ' + JSON.stringify(tail)); console.log('WALKDIAG.samples ' + JSON.stringify(samples)); }
+      // One JSON document per line, never truncated (no slicing: the page-side diag is bounded, see src/main.js: tail <= 300 records of 19 numbers / strings (~30 kB), samples = one record per 30 frames of a <= 60 s walk (~15 kB), the rest ~10 kB). Never throws: a missing / malformed diag prints one marker line, and MEASURE is already out.
+      const diagLines = (d) => { try { if (d == null) return ['WALKDIAG missing']; if (typeof d != 'object') return ['WALKDIAG malformed ' + JSON.stringify(String(d).slice(0, 300))]; const { tail, samples, ...dg0 } = d; return ['WALKDIAG ' + JSON.stringify(dg0), 'WALKDIAG.tail ' + JSON.stringify(tail ?? null), 'WALKDIAG.samples ' + JSON.stringify(samples ?? null)]; } catch (e) { return ['WALKDIAG print failed: ' + String(e && e.message).slice(0, 200)]; } };
+      for (const l of diagLines(diag)) console.log(l);
     } finally { clearInterval(tw); }
     for (const l of logs) console.log('   ' + l);
   };
