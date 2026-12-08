@@ -196,6 +196,7 @@ await suite('./flora.test.mjs');
 await suite('./walk.test.mjs');
 await suite('./menu.test.mjs');
 await suite('./sigil.test.mjs');
+await suite('./guide.test.mjs');
 await suite('./gpu.test.mjs');
 await suite('./gov.test.mjs');
 await suite('./shard.test.mjs');

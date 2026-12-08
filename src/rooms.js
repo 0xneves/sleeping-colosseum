@@ -67,6 +67,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
       id: o.id, arch: o.arch, hash: hs >>> 0, nl: L[2].length, cell: [o.x * CELL, o.z * CELL, (o.x + o.w) * CELL, (o.z + o.d) * CELL],
       doors: o.doors.map((d) => { const q = dp(d); return { to: d.to, side: d.side, type: d.type, w: 2 * HW[d.type], h: DT[d.type], p: [q[0], i.fy + (d.lv ? LH : 0), q[1]] }; }),
       sigil: { pos: [ex + nx * 0.78, (d0.lv ? LH : 0) + DT[d0.type] + 0.3, ez + nz * 0.78], n: [nx, 0, nz], seed: sk }, ...i, growth: { seed: M(sg, 0x2545f491) >>> 0, ...i.growth },
+      gd: { s: (M(ms ^ M(o.id + 1, 0x9e3779b1), 0x2545f491) ^ 0x6a09e667) >>> 0, k: o.nx, t: o.nx >= 0 && [dp(o.doors[o.nx])[0], i.fy + (o.doors[o.nx].lv ? LH : 0), dp(o.doors[o.nx])[1]] }, // the guide sigil (placeGuide): its own random stream (maze seed x room id), the index of the BFS-next door (gen.js toEnd), that door's edge centre (END: the great-hall door, set by mk)
     } };
   };
 
@@ -258,6 +259,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   };
   if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };
   const f = fin(o, ms, L, T, info), I = f.info;
+  if (o.end) I.gd.t = [fn.x, fy, fn.z];
   if (dy) { I.fy += dy; I.ch += dy; [I.lit, I.open, ...I.rubble, ...I.growth.anchors, ...I.flies].forEach((p) => { p[1] += dy; }); }
   return f;
 };
@@ -319,6 +321,48 @@ export const placeSigil = (i, dens) => {
     for (const [a, b] of [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]])
       ok = ok && dens(q[0] + px * a - dx * 0.12, y + b, q[2] + pz * a - dz * 0.12) < -0.01 && dens(q[0] + px * a + dx * 0.2, y + b, q[2] + pz * a + dz * 0.2) > 0.01;
     if (ok) { g.pos = q; g.n = [-dx, 0, -dz]; g.size = sz; return g; }
+  }
+  g.pos = [0, 0, 0]; g.n = [0, 0, 0]; g.size = 0;
+  return g;
+};
+
+// GUIDE SIGIL: the one fixed-motif mark per room that shows the shortest route to the END (binding rule: plan.md). info.gd = { s (its own random stream: maze seed x room id, no other stream is read or advanced), k (index of the BFS-next door, -1 = END's
+// great-hall door), t (that door's edge centre) }. placeGuide(i, dens) sets gd.pos / gd.n (unit; a wall face is horizontal, the floor is [0,1,0]) / gd.size on the built geometry (dens < 0 = air, the same CPU density as placeSigil; call it after placeSigil). Seeded candidates: a random point round the
+// door (0.5 .. 4.3 m, any height), a ray from it at a random heading (1 room in 5 straight down = a floor slab) to the first face: wall stretch, jamb, column face or lintel face, whichever the ray meets. A candidate is kept only if (checked here, so by construction) it lies inside the room cell (+ a jamb), is >= 0.75 m
+// nearer (3D, door centres at +1.5 m) to the BFS-next door than to every other door of the room, is 1.1 m clear of the decorative sigil, sits on one flat face (5 glyph-box points: air in front, rock behind) and is seen from >= 6 standing eye points (or half of them in a small room; floor, 1 m grid, eye +1.6; the spare points absorb the rubble the decor stage adds later) along a clear line against the density, facing it. Nothing fits = pos [0,0,0].
+export const placeGuide = (i, dens) => {
+  const g = i.gd;
+  if (g.pos) return g;
+  const R = mb(g.s), u = () => R() / 4294967296, [X, Z, E, S] = i.cell, fy = i.fy, D3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), tc = [g.t[0], g.t[1] + 1.5, g.t[2]], oc = i.doors.filter((_, k) => k != g.k).map((d) => [d.p[0], d.p[1] + 1.5, d.p[2]]),
+    sg = (i.sigil.ring || [i.sigil.pos]).map((r) => r.slice(0, 3)), st = [], h = 0.48;
+  for (let x = X + 1; x < E; x++) for (let z = Z + 1; z < S; z++) if (dens(x, fy - 0.12, z) > 0 && [0.3, 1, 1.6].every((a) => dens(x, fy + a, z) < -0.1)) st.push([x, fy + 1.6, z]);
+  const seen = (q, n) => st.filter((e) => {
+    const d = [q[0] - e[0], q[1] - e[1], q[2] - e[2]], L = Math.hypot(...d);
+    if (L < 1.2 || L > 14 || -(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / L < 0.25) return 0;
+    for (let s = 0.2; s < L - 0.15; s += 0.2) if (dens(e[0] + d[0] * s / L, e[1] + d[1] * s / L, e[2] + d[2] * s / L) >= 0) return 0;
+    return 1;
+  }).length;
+  const fk = g.k >= 0 && u() < 0.2, dk = i.doors[g.k], // the surface kind, drawn once (1 in 5 a floor slab: a flat floor would win nearly every ray otherwise; never in the END, whose door is no room door); the other kind only after 450 candidates found no spot
+    cor = (x, z) => { const u_ = (x - dk.p[0]) * -DX[dk.side] + (z - dk.p[2]) * -DZ[dk.side], v = (x - dk.p[0]) * -DZ[dk.side] - (z - dk.p[2]) * -DX[dk.side]; return u_ > -0.5 && u_ < 2.4 && Math.abs(v) < dk.w / 2 + 0.1; }; // decor.js inDoor, margin 0: the door corridor where no rubble lies (its pieces keep 0.6 m off it)
+  for (let a = 0; a < 700; a++) {
+    const t = u() * 6.2832, r = 0.5 + u() * 3.8, w = u() * 6.2832, fl = a < 450 ? fk : !fk, p = [tc[0] + Math.cos(t) * r, fy + 1 + u() * 2.6, tc[2] + Math.sin(t) * r], d = fl ? [0, -1, 0] : [Math.cos(w), 0, Math.sin(w)];
+    if (p[0] < X - 0.6 || p[0] > E + 0.6 || p[2] < Z - 0.6 || p[2] > S + 0.6 || dens(...p) >= 0) continue;
+    let s = 0;
+    while (s < 5 && dens(p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s) < 0) s += 0.1;
+    if (s >= 5) continue;
+    let lo = s - 0.1, hi = s;
+    for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (dens(p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m) < 0) lo = m; else hi = m; }
+    const q = [p[0] + d[0] * (lo - 0.02), p[1] + d[1] * (lo - 0.02), p[2] + d[2] * (lo - 0.02)], gr = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((e) => dens(q[0] + e[0] * 0.1, q[1] + e[1] * 0.1, q[2] + e[2] * 0.1) - dens(q[0] - e[0] * 0.1, q[1] - e[1] * 0.1, q[2] - e[2] * 0.1)), gl = Math.hypot(...gr) || 1;
+    let n = gr.map((v) => -v / gl);
+    n = fl ? (n[1] > 0.95 ? [0, 1, 0] : 0) : Math.abs(n[1]) < 0.25 ? [n[0] / Math.hypot(n[0], n[2]), 0, n[2] / Math.hypot(n[0], n[2])] : 0;
+    if (!n || q[0] < X - 0.6 || q[0] > E + 0.6 || q[2] < Z - 0.6 || q[2] > S + 0.6 || (!fl && (q[1] < fy + 1.05 || q[1] > fy + 3.6)) || fl && (!dk || ![[1, 1], [-1, 1], [1, -1], [-1, -1]].every(([x, z]) => cor(q[0] + x * h, q[2] + z * h)))) continue; // a wall mark's glyph box stays above the rubble (< 0.55 m); a floor mark lies wholly in the rubble-free door corridor
+    const dt = D3(q, tc);
+    if (dt > 4.6 || oc.some((c) => dt + 0.75 > D3(q, c)) || sg.some((c) => D3(q, c) < 1.1)) continue;
+    const tu = fl ? [1, 0, 0] : [-n[2], 0, n[0]], tv = fl ? [0, 0, 1] : [0, 1, 0];
+    if (![[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]].every(([x, y]) => { const c = q.map((v, k) => v + tu[k] * x + tv[k] * y); return dens(c[0] + n[0] * 0.32, c[1] + n[1] * 0.32, c[2] + n[2] * 0.32) < -0.01 && dens(c[0] + n[0] * 0.12, c[1] + n[1] * 0.12, c[2] + n[2] * 0.12) < -0.01 && dens(c[0] - n[0] * 0.2, c[1] - n[1] * 0.2, c[2] - n[2] * 0.2) > 0.01; })) continue;
+    if (seen(q, n) < Math.min(6, st.length >> 1)) continue;
+    g.pos = q; g.n = n; g.size = 0.4;
+    return g;
   }
   g.pos = [0, 0, 0]; g.n = [0, 0, 0]; g.size = 0;
   return g;

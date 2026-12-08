@@ -56,12 +56,20 @@ export const gen = (seed, W = GRID, H = GRID, lv = 0) => {
   seed >>>= 0;
   for (let a = 0; a < 99; a++) {
     const m = attempt(seed, mix((seed + M(a, 0x9e3779b9)) >>> 0) || 1, W, H);
-    if (m) return (m.tries = a, lv && up(m), m);
+    if (m) return (m.tries = a, lv && up(m), toEnd(m), m);
   }
   throw Error('gen ' + seed);
 };
 
-const mkr = (id, x, z, w, d, mi, lv, E) => ({ id, x, z, w, d, arch: '', rot: 0, variant: -1, seed: 0, doors: [], main: mi >= 0, mi, spawn: id == 0, end: id == E, dead: false, lv }),
+// GUIDE ROUTE: breadth-first search over the room graph (every door, stairs included) from the END: room.dist = doors to cross to reach END (END 0), room.nx = index into room.doors of the first door
+//   of a shortest route (lowest index when several tie), -1 for END (its next door is maze.fin, the east door) and for a room without a route. Pure integer, no random draw, not in hash().
+const toEnd = (m) => {
+  const D = m.rooms.map(() => -1), q = [m.end];
+  D[m.end] = 0;
+  for (let h = 0; h < q.length; h++) for (const d of m.rooms[q[h]].doors) if (D[d.to] < 0) D[d.to] = D[q[h]] + 1, q.push(d.to);
+  for (const o of m.rooms) o.dist = D[o.id], o.nx = o.end ? -1 : o.doors.findIndex((d) => D[d.to] == D[o.id] - 1);
+};
+const mkr = (id,x, z, w, d, mi, lv, E) => ({ id, x, z, w, d, arch: '', rot: 0, variant: -1, seed: 0, doors: [], main: mi >= 0, mi, spawn: id == 0, end: id == E, dead: false, lv }),
   rg = (S) => () => { S = (S + 0x6d2b79f5) >>> 0; let t = M(S ^ (S >>> 15), 1 | S); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   // archetype / rot / variant of room o from its doors (alternate straight / pass along runs; no identical door-neighbours)
   cls = (o, rooms, r) => {

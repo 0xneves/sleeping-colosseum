@@ -13,7 +13,7 @@ import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
 import { growG, growKinds, plantGeo } from '../src/flora.js';
 import { bakeOpen, bakeGlow } from '../src/light.js';
 import { OPEN_STEP } from '../src/quality.js';
-import { roomInfo as rInfo, TOP, placeSigil } from '../src/rooms.js';
+import { roomInfo as rInfo, TOP, placeSigil, placeGuide } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
@@ -309,7 +309,7 @@ const run = async (t) => {
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     for (const f of ['surfaceNetsG', 'bakeOpenG', 'growG', 'rubbleG', 'collideG', 'fieldG', 'projG']) assert.ok(new RegExp('yield\\* ' + f + '\\(').test(src), `main.js build: ${f} must run under yield*`);
     assert.ok(!/[^A-Za-z]bakeOpen\(/.test(src.replace(/\/\/.*$/gm, '')), 'main.js must not call the monolithic bakeOpen');
-    assert.ok(/placeSigil\(info, dens\); yield/.test(src), 'the sigil search is its own step, not part of the commit');
+    assert.ok(/placeSigil\(info, dens\); placeGuide\(info, dens\); yield/.test(src), 'the sigil search is its own step, not part of the commit');
     const m = gen(7), sc = roomSector(m, m.path[2]), D = evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox), dens = gridDens(D, sc.dims, sc.origin, sc.vox), size = sc.dims.map((d) => d * sc.vox);
     const g = bakeOpenG(dens, sc.origin, size, OPEN_STEP, TOP); let r, y = 0; while (!(r = g.next()).done) y++;
     assert.deepEqual(r.value, bakeOpen(dens, sc.origin, size, OPEN_STEP, TOP), 'slabbed openness bake is byte-identical');
@@ -330,7 +330,7 @@ const run = async (t) => {
         const fl = drain('grow', growG(info, kinds[id], dens, 1, PG.v), 0), dec = drain('rubble', rubbleG(info, dens, DG, 1, (x, y, z) => evalDensityCPU(prims, n, x, y, z)), 20);
         for (const c of fl.fg) once('glow (one cluster)', () => bakeGlow(op, dens, origin, size, OPEN_STEP, [c]));
         const grid = drain('collide', collideG(sec, D), dims[2] - 2);
-        once('sigil', () => placeSigil(info, dens)); once('commit: collideAdd + seams', () => collideAdd(sec, grid, 1)); live.push(grid); if (live.length > 4) sdfDel(live.shift());
+        once('sigil', () => (placeSigil(info, dens), placeGuide(info, dens))); once('commit: collideAdd + seams', () => collideAdd(sec, grid, 1)); live.push(grid); if (live.length > 4) sdfDel(live.shift());
         if (o.end) ends.push(seed); rooms++;
         assert.ok(mesh.vcount > 0 && dec.inst.length >= 0);
       }
@@ -866,13 +866,13 @@ const run = async (t) => {
   await t('stream: LEAK (N1), main.js build: a job dropped after its grid phase (CPU path, or in the projection wait) destroys its density texture and vertex buffer; a committed room keeps them', () => {
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), a = src.indexOf('function* build('), b = src.indexOf('// Input + camera'), text = src.slice(a, b).trim().replace(/\}\s*$/, '}'); // the real build generator, evaluated over fakes (main() itself needs a GPU page)
     assert.ok(a > 0 && b > a, 'build() not found in main.js');
-    const names = ['DEV', 'dbg', 'fr', 'mround', 'mmin', 'roomSector', 'maze', 'coreOf', 'dev', 'fp', 'fieldG', 'GPUTextureUsage', 'Float16Array', 'surfaceNetsG', 'projG', 'gridDens', 'bakeOpenG', 'OPEN_STEP', 'TOP', 'roomInfo', 'draw', 'kinds', 'q', 'growG', 'rubbleG', 'evalDensityCPU', 'bakeGlow', 'collideG', 'placeSigil', 'SS', 'have', 'collideAdd', 'rooms', 'refresh', 'window'];
+    const names = ['DEV', 'dbg', 'fr', 'mround', 'mmin', 'roomSector', 'maze', 'coreOf', 'dev', 'fp', 'fieldG', 'GPUTextureUsage', 'Float16Array', 'surfaceNetsG', 'projG', 'gridDens', 'bakeOpenG', 'OPEN_STEP', 'TOP', 'roomInfo', 'draw', 'kinds', 'q', 'growG', 'rubbleG', 'evalDensityCPU', 'bakeGlow', 'collideG', 'placeSigil', 'placeGuide', 'SS', 'have', 'collideAdd', 'rooms', 'refresh', 'window'];
     const mkBuild = (stop, inLive = true) => {
       const n = { dt: 0, vb: 0 }, st = { hit: 0 }, y1 = (v) => function* () { yield; return v; }, never = { then() {} };
       const dev = { createTexture: () => ({ destroy: () => n.dt++ }), queue: { writeTexture() {} } }, draw = { geo: { PG: { v: 1 }, DG: 1 }, add() {} }, rooms = new Map(), have = new Set([7]);
       const at = (name, v) => function* () { if (stop == name) { st.hit = 1; if (name == 'project') yield never; } yield; return v; }; // the stage `stop`: the projection waits on a promise that never settles, collide just stands at a slice boundary (st.hit)
       const vals = [false, { cpu: 0 }, 0, (x) => x, Math.min, () => ({ dims: [2, 2, 2], origin: [0, 0, 0], vox: 1, prims: [], n: 0 }), { rooms: { 7: {} }, path: [] }, () => [[0, 0, 0], [2, 2, 2]], dev, {}, y1(new Float32Array(8)), { TEXTURE_BINDING: 1, COPY_DST: 2 }, Float32Array,
-        y1({ vbuf: {}, vcount: 1, idx: [] }), at('project', { destroy: () => n.vb++ }), () => ({}), y1({}), 0.5, 1, () => ({}), draw, [], { flora: 1 }, y1({ fg: [], inst: { byteLength: 0 } }), y1({ inst: { byteLength: 0 } }), () => 0, () => {}, at('collide', new Float32Array(1)), () => {}, { live: inLive ? [7] : [] }, have, () => {}, rooms, () => {}, {}];
+        y1({ vbuf: {}, vcount: 1, idx: [] }), at('project', { destroy: () => n.vb++ }), () => ({}), y1({}), 0.5, 1, () => ({}), draw, [], { flora: 1 }, y1({ fg: [], inst: { byteLength: 0 } }), y1({ inst: { byteLength: 0 } }), () => 0, () => {}, at('collide', new Float32Array(1)), () => {}, () => {}, { live: inLive ? [7] : [] }, have, () => {}, rooms, () => {}, {}];
       return { n, st, have, rooms, make: () => new Function(...names, 'return ' + text)(...vals)(7, [], { cpu: 1 }) };
     };
     const drop = (g) => { for (let i = 0; i < 200; i++) if (g.next().done) return 'done'; return 'running'; };
