@@ -358,74 +358,155 @@ const run = async (t) => {
   });
   // Far shells: every door of every main-path room, walker in that room: the ray along the door axis meets live-room or shell geometry (solid) before any unbuilt room (a plug) within 40 m, or leaves the maze.
   const SW = +process.env.SWEEP || 0, NS = SW || 8, fine = (m, x, y, z, id = roomAt(m, x, z)) => { const s = roomSector(m, id); return evalDensityCPU(s.prims, s.n, x, y, z); };
-  // BUILD SLOT (A1): the one build slot must never keep the room the walker needs behind another job's GPU wait (no timeout, no fallback in the page). The slot logic is main.js's, driven here with mock jobs: a sprint walk (4.5 m/s, 1/60 s steps, the real player on real collision grids,
-  // plugs of unbuilt rooms solid) along the main path; the GPU promise of every job for a room off the walked path (a room the walker does not need) never resolves. A job is a mock of the page's: ~8 budget frames and two GPU waits of 1..5 frames each.
-  const NB = SW ? Math.min(SW, 40) : 6, STALL = 60, WMAX = Math.ceil(PARK * 0.06) + 2, SLOT_PATH = 6, slotCache = new Map();
-  const slotWalk = (s, hang) => {
-    const m = gen(seedOf(s + 300)), c = roomsOf(m), info = (id) => c.info[id], path = m.path.slice(0, SLOT_PATH), SS = mk(), have = new Set(), rooms = new Map(), clk = { t: 0 }, waits = [];
-    const sp = info(m.spawn).spawn, md = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, info(id).fy, (info(id).cell[1] + info(id).cell[3]) / 2], door = (a, b) => info(a).doors.find((d) => d.to == b).p;
-    const way = []; for (let k = 0; k < path.length - 1; k++) way.push(door(path[k], path[k + 1]), md(path[k + 1]));
+  // BUILD SLOT (A1, B2, B4): the one build slot must never keep the room the walker needs behind another job's GPU wait, and a needed room whose readback never returns takes the CPU path. The slot logic is main.js's (update, urgent, rescue, job start, pump), driven here with mock jobs: a sprint walk
+  // (4.5 m/s, 1/60 s steps, the real player on real collision grids, plugs of unbuilt rooms solid) over the WHOLE main path, spawn room to END room, along door-to-door waypoints planned on each room's own collision grid (breadth-first on a 0.25 m lattice, 0.2 m clearance, straightened).
+  // A job is a mock of the page's: ~8 budget frames, the density readback wait (1..5 frames, or never), CPU stages, the projection wait (1..5 frames), commit; a rescued job (jb.c.cpu) runs CPUF budget frames of CPU grid between the readback and the CPU stages: deterministic frame counts, not wall-clock.
+  // CPU frames per room kind, measured at the 3.5 ms pump budget (B2 test below, pure Node, loaded machine): one-cell room 131 ms = 40 frames (73 in a more loaded run), nave 258 ms = 83, END court 328 ms = 93; the mock uses about twice the quiet-machine count: 80 / 170 / 190.
+  const CPUF = { one: 80, nave: 170, end: 190 }, cpuF = (o) => o.arch == 'end' ? CPUF.end : o.arch == 'nave' ? CPUF.nave : CPUF.one * Math.max(1, o.w * o.d);
+  const NB = Math.max(20, SW), STALL = 60, PARKF = Math.ceil(PARK * 0.06), WMAX = PARKF + 2, JOBF = 21, LAGF = 3, SLACK = 6, STAND_C = 6, slotCache = new Map();
+  // Longest stand (frames in which the walker has reached the door waypoint and the room behind it is unbuilt: he pushes against the plug) allowed at the plug of room o. C: a few frames. A: the PARK drop of the job holding the slot (WMAX) + one normal job (JOBF: start lag 3, readback <= 5, 7 budget frames, projection <= 5, commit) + SLACK.
+  // B: the slot may hold the job of ANOTHER needed room (the first ring-1 room by the walker's gaze, not the door he closes on): waiting PARK (+ lag) for its readback, then its CPU grid (at most CPUF.end: a job on the CPU path is not in a wait, urgent never drops it), then the later stages (LATERF: 7 budget frames,
+  // projection wait <= 5, 3 frames of hand-over); then the room's own job starts, waits PARK for its readback (+ lag), is rescued and runs its CPU grid (cpuF), then the later stages (LATERF); + SLACK.
+  const LATERF = 15, standMax = (mode, o) => mode == 0 ? STAND_C : mode == 1 ? WMAX + JOBF + SLACK : 2 * (PARKF + LAGF) + CPUF.end + cpuF(o) + 2 * LATERF + SLACK;
+  // Waypoints of one room: a path from a to b on the room's collision grid g (sdf at three heights over the lattice must clear 0.5 m), straightened by line of sight; null when b is not reachable. Goal = within tol m of b.
+  const planLeg = (sc, g, fy, [bx0, bz0, bx1, bz1], a, b, tol) => {
+    sdfInit(g, sc.dims, sc.origin, sc.vox); sdfPlugs([]);
+    try {
+      const R = 0.25, nx = Math.ceil((bx1 - bx0) / R) + 1, nz = Math.ceil((bz1 - bz0) / R) + 1, fr = new Int8Array(nx * nz), cx = (i) => bx0 + (i % nx) * R, cz = (i) => bz0 + (i / nx | 0) * R;
+      const free = (x, z) => [0.6, 1.1, 1.5].every((h) => sdf(x, fy + h, z) >= 0.5), ok = (i) => (fr[i] || (fr[i] = free(cx(i), cz(i)) ? 1 : 2)) == 1, cell = ([x, z]) => Math.min(nz - 1, Math.max(0, Math.round((z - bz0) / R))) * nx + Math.min(nx - 1, Math.max(0, Math.round((x - bx0) / R)));
+      const s0 = cell(a), par = new Int32Array(nx * nz).fill(-1), q = [s0]; par[s0] = s0; let g1 = -1;
+      for (let h = 0; h < q.length && g1 < 0; h++) {
+        const i = q[h]; if (Math.hypot(cx(i) - b[0], cz(i) - b[1]) <= tol) { g1 = i; break; }
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const x = i % nx + dx, z = (i / nx | 0) + dz, j = z * nx + x; if ((dx || dz) && x >= 0 && z >= 0 && x < nx && z < nz && par[j] < 0 && ok(j)) par[j] = i, q.push(j); }
+      }
+      if (g1 < 0) return null;
+      const cells = []; for (let i = g1; ; i = par[i]) { cells.push([cx(i), cz(i)]); if (i == s0) break; } cells.reverse();
+      const clear = (p, r) => { const n = Math.ceil(Math.hypot(r[0] - p[0], r[1] - p[1]) / 0.1); for (let k = 1; k <= n; k++) if (!free(p[0] + (r[0] - p[0]) * k / n, p[1] + (r[1] - p[1]) * k / n)) return 0; return 1; };
+      const out = []; for (let i = 0; i < cells.length - 1;) { let j = cells.length - 1; while (j > i + 1 && !clear(cells[i], cells[j])) j--; out.push(cells[j]); i = j; }
+      return out;
+    } finally { sdfDel(g); }
+  };
+  // One seed: maze, room descriptors, collision grids (built once, cached per seed), and the waypoints of the whole main path: {x, z, tol, door}. A room with no route on its grid falls back to the straight line to its exit (the control walk then reports where it snags).
+  const seedCtx = (s) => {
+    const m = gen(seedOf(s + 300)), c = roomsOf(m), info = (id) => c.info[id], path = m.path, sp = info(m.spawn).spawn, secs = new Map(), way = [], noRoute = [];
+    const secOf = (id) => secs.get(id) || (secs.set(id, roomSector(m, id)), secs.get(id));
+    const grid = (id) => { const k = s + ':' + id; if (!slotCache.has(k)) { const sc = secOf(id), g = collideG(sc, evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox)); let r; while (!(r = g.next()).done); slotCache.set(k, r.value); } return slotCache.get(k); };
+    const door = (a, b) => info(a).doors.find((d) => d.to == b).p, md = (id) => [(info(id).cell[0] + info(id).cell[2]) / 2, (info(id).cell[1] + info(id).cell[3]) / 2];
+    for (let k = 0; k < path.length; k++) {
+      const id = path[k], last = k == path.length - 1, a = k ? [door(path[k - 1], id)[0], door(path[k - 1], id)[2]] : [sp.pos[0], sp.pos[2]], b = last ? md(id) : [door(id, path[k + 1])[0], door(id, path[k + 1])[2]], i = info(id), box = [i.cell[0] - 0.5, i.cell[1] - 0.5, i.cell[2] + 0.5, i.cell[3] + 0.5];
+      const pts = planLeg(secOf(id), grid(id), i.fy, box, a, b, last ? 1.2 : 0.4);
+      if (!pts) noRoute.push(id);
+      (pts || [b]).forEach((p, j, L) => way.push({ x: p[0], z: p[1], tol: j < L.length - 1 ? 0.6 : last ? 0.9 : 0.45, k }));
+      if (pts && !last) way.at(-1).x = b[0], way.at(-1).z = b[1];
+    }
+    return { s, m, info, path, sp, grid, secOf, door, way, noRoute };
+  };
+  const slotWalk = (X, mode) => { // mode 0: nothing hangs (control), 1: every readback of a room off the walked path hangs, 2: every readback hangs
+    const { s, m, info, path, sp, grid, secOf, door, way } = X, SS = mk(), have = new Set(), rooms = new Map(), clk = { t: 0 }, waits = [], onPath = new Set(path), ever = new Set(), cpuIds = [], stand = new Map(), reach = new Set();
     pl.setWorld([[-2, -3, -2], [m.W * 8 + 2, 9, m.H * 8 + 2]], [...sp.pos, sp.yaw]);
-    let f = 0, jb = 0, pre = 0, starts = 0, maxStall = 0, maxWait = 0, wrun = 0, hung = 0, wi = 0, wd = 0, snag = 0, here = m.spawn;
+    const ev = []; // slot events (frame:what room), the last ones go into a failure message
+    let cw = 0, miss = 0, first = '', f = 0, jb = 0, pre = 0, starts = 0, maxWait = 0, wrun = 0, hung = 0, wd = 0, snag = 0, here = m.spawn, atPlug = 0;
     const refresh = () => sdfPlugs(plugsOf(m, info, rooms.keys(), rooms).boxes), wait = (n) => ({ then(ok) { n == null ? hung++ : waits.push([f + n, ok]); } });
-    const mock = function* (id, never) { // the page's job: a budget frame per yield (3.5 ms), density readback wait, CPU stages, projection wait, commit
-      const hs = Math.imul(id + 1, 2654435761) >>> 0, w1 = 1 + hs % 5, w2 = 1 + (hs >>> 8) % 5, sec = roomSector(m, id), key = s + ':' + id;
+    const mock = function* (id, never, c) { // the page's job: a budget frame per yield (3.5 ms), density readback wait (c.rd as fieldG sets it), the CPU grid when rescued, CPU stages, projection wait, commit
+      const hs = Math.imul(id + 1, 2654435761) >>> 0, w1 = 1 + hs % 5, w2 = 1 + (hs >>> 8) % 5, sc = secOf(id);
       try {
-        clk.t += 3.5; yield; yield wait(never ? null : w1);
+        clk.t += 3.5; yield; c.rd = 1; yield wait(never ? null : w1); c.rd = 0;
+        if (c.cpu) for (let i = 0, n = cpuF(m.rooms[id]); i < n; i++) { clk.t += 3.5; yield; }
         for (let i = 0; i < 7; i++) { clk.t += 3.5; yield; }
         yield wait(w2); clk.t += 3.5; yield;
-        if (!slotCache.has(key)) { const g = collideG(sec, evalGridCPU(sec.prims, sec.n, sec.dims, sec.origin, sec.vox)); let r; while (!(r = g.next()).done); slotCache.set(key, r.value); }
         if (!SS.live.includes(id)) { have.delete(id); return; }
-        const grid = new Float32Array(slotCache.get(key)); collideAdd(sec, grid, 1); rooms.set(id, grid); have.add(id); refresh();
-      } finally { if (never) wd++; }
+        const g = new Float32Array(grid(id)); collideAdd(sc, g, 1); rooms.set(id, g); ever.add(id); have.add(id); refresh();
+      } finally { c.rd = 0; if (never) wd++; }
     };
-    const tick = (hd) => { // one page frame: update, evictions, finished job, preemption, start, pump
+    const where = () => `walker (${pl.P[0].toFixed(1)}, ${pl.P[2].toFixed(1)}) in room ${here}, door distances ${m.rooms[here].doors.map((d) => d.to + ':' + Math.hypot(doorAt(d)[0] - pl.P[0], doorAt(d)[1] - pl.P[2]).toFixed(1))}, path ${path}`;
+    const state = () => `${where()}; events ${ev.slice(-10).join(', ')}; slot job ${jb && jb.id} (wait ${jb && jb.j.wait}, rd ${jb && jb.c.rd}, cpu ${jb && jb.c.cpu}), hung ${hung}, live ${SS.live}, queue ${[...SS.live.filter((id) => !have.has(id))]}`;
+    const tick = (hd) => { // one page frame, the call order of src/main.js: update, evictions, finished job, urgent (drop), rescue (CPU path), job start, pump
       f++; const now = f * 1000 / 60;
       for (let i = waits.length - 1; i >= 0; i--) if (waits[i][0] <= f) waits.splice(i, 1)[0][1]();
       const r = update(SS, m, pl.P[0], pl.P[2], have, undefined, hd, pl.P[1]); here = r.cur;
       for (const id of r.evict) { if (rooms.has(id)) sdfDel(rooms.get(id)), rooms.delete(id); have.delete(id); }
       if (jb && jb.j.done) { assert.ok(!jb.j.err, 'mock job failed: ' + jb.j.err); jb = 0; }
-      if (jb && urgent(jb, now, r)) { jb.j.g.return(); have.delete(jb.id); jb = 0; pre++; }
-      const k = path.indexOf(here), T = k >= 0 && k < path.length - 1 ? path[k + 1] : -1, dp = T >= 0 ? door(here, T) : 0, near = dp && (wi % 2 ? here == path[wi >> 1] : Math.hypot(dp[0] - pl.P[0], dp[2] - pl.P[2]) <= PRE); // closing on the door (<= PRE m), or past it and not yet in the next room (the walker waits at the plug)
-      if (!jb && r.queue.length) { const id = r.queue[0]; have.add(id); starts++; jb = { id, j: job(mock(id, hang && !path.includes(id))) }; } // hung: every room off the walked path (a path room's OWN readback hanging cannot be recovered by the scheduler: its wait is the walker's wait, see stream.js urgent)
+      if (jb && urgent(jb, now, r)) { ev.push(`${f}:drop ${jb.id}`); jb.j.g.return(); have.delete(jb.id); jb = 0; pre++; }
+      if (jb && rescue(jb, now, r)) { assert.ok(r.live.slice(0, Math.min(2, r.nm)).includes(jb.id), `seed ${s} frame ${f}: room ${jb.id} took the CPU path and is not needed (live ${r.live}, nm ${r.nm})`); cpuIds.push(jb.id); ev.push(`${f}:cpu ${jb.id}`); }
+      const k = path.indexOf(here), T = k >= 0 && k < path.length - 1 ? path[k + 1] : -1, dp = T >= 0 ? door(here, T) : 0, near = dp && Math.hypot(dp[0] - pl.P[0], dp[2] - pl.P[2]) <= PRE; // closing on the door (<= PRE m); at the plug the distance stays under 0.5 m until the room is built
+      if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); starts++; ev.push(`${f}:start ${id}`); jb ={ id, c, j: job(mock(id, mode == 2 || mode == 1 && !onPath.has(id), c)) }; } // mode 1: a path room's OWN readback is not hung (the earlier test's premise); mode 2 hangs it too
       if (jb) pump(jb.j, 3.5, () => clk.t);
       const need = !rooms.has(here) ? here : near && !rooms.has(T) ? T : -1; // the room the walker needs now: its own, or the one behind the door it is closing on (<= PRE m)
-      if (need >= 0 && !(jb && jb.id == need)) assert.equal(r.queue[0], need, `seed ${s} frame ${f}: needed room ${need} is not at the queue head (queue ${r.queue}, slot ${jb && jb.id})`);
+      // modes 0 and 1 (the earlier test's invariants) assert; in mode 2 (every readback hung, rooms build slowly, so a side room that the walker's gaze favours is still unbuilt) they are counted and printed: the claim is the stand bound
+      if (need >= 0 && !(jb && jb.id == need) && r.queue[0] != need) { if (mode == 2) miss++, first ||= `seed ${s} frame ${f}: needed room ${need} behind the queue head (queue ${r.queue}, ${state()})`; else assert.equal(r.queue[0], need, `seed ${s} frame ${f}: needed room ${need} is not at the queue head (queue ${r.queue}, ${state()})`); }
       wrun = need >= 0 && jb && jb.id != need && jb.j.wait ? wrun + 1 : 0; maxWait = Math.max(maxWait, wrun);
-      assert.ok(wrun <= WMAX, `seed ${s} frame ${f}: room ${need} queued ${wrun} frames behind the GPU wait of job ${jb.id}`);
-    };
-    while (!rooms.has(m.spawn)) { tick(sp.yaw); assert.ok(f < 400, `seed ${s}: the spawn room never built`); }
-    for (wi = 0; wi < way.length; wi++) {
-      let best = 1e9, stall = 0;
-      for (let n = 0; ; n++) {
-        const dx = way[wi][0] - pl.P[0], dz = way[wi][2] - pl.P[2], d = Math.hypot(dx, dz);
-        if (d < 0.45) break;
-        assert.ok(n < 60 * 40, `seed ${s}: did not reach waypoint ${wi}`);
-        tick(Math.atan2(dz, dx)); pl.step(1, 0, Math.atan2(dz, dx), 0, 1, 1 / 60);
-        if (d < best - 0.01) { best = d; stall = 0; } else stall++;
-        maxStall = Math.max(maxStall, stall);
-        if (stall > STALL && rooms.has(path[(wi >> 1) + 1])) { snag = 1; break; } // not a plug: the straight line to the waypoint snags on room geometry (the walk test's own limit), the slot is not involved
-        assert.ok(stall <= STALL, `seed ${s}: stalled ${stall} frames at waypoint ${wi} (${d.toFixed(2)} m away, room ${roomAt(m, pl.P[0], pl.P[2])}, target room ${path[(wi >> 1) + 1]} built ${rooms.has(path[(wi >> 1) + 1])}, slot job ${jb && jb.id} wait ${jb && jb.j.wait}, hung jobs ${hung}, built ${[...rooms.keys()]})`);
+      assert.ok(wrun <= WMAX || mode == 2, `seed ${s} frame ${f}: room ${need} queued ${wrun} frames behind the GPU wait of job ${jb.id}`);
+      atPlug = 0;
+      if (T >= 0 && !rooms.has(T) && cw > k) { // STAND: the walker has reached the door waypoint of the room he is in (his next waypoint lies beyond it) and the room behind it is unbuilt: he pushes against its solid plug
+        atPlug = 1; reach.add(T);
+        const n = (stand.get(T) || 0) + 1, o = m.rooms[T]; stand.set(T, n); assert.ok(n <= standMax(mode, o), `seed ${s} frame ${f}: stood ${n} frames (${(n / 60).toFixed(1)} s) at the plug of room ${T} (${o.arch}, path index ${k + 1}), bound ${standMax(mode, o)}; ${state()}`);
       }
-      if (snag) break;
-      if (wi % 2) assert.ok(rooms.has(path[(wi >> 1) + 1]), `seed ${s}: reached room ${path[(wi >> 1) + 1]} unbuilt`);
-    }
-    sdfPlugs([]); rooms.forEach((g) => sdfDel(g));
-    return { f, pre, starts, maxStall, maxWait, hung, wd, snag };
+    };
+    try {
+      while (!rooms.has(m.spawn)) { tick(sp.yaw); assert.ok(f < 600, `seed ${s}: the spawn room never built (${state()})`); }
+      for (let wi = 0; wi < way.length && !snag; wi++) {
+        const w = way[wi]; let best = 1e9, stall = 0; cw = w.k;
+        for (let n = 0; ; n++) {
+          const dx = w.x - pl.P[0], dz = w.z - pl.P[2], d = Math.hypot(dx, dz), yaw = Math.atan2(dz, dx);
+          if (d < w.tol) break;
+          assert.ok(n < 60 * 90 && f < 60 * 1500, `seed ${s}: did not reach waypoint ${wi} of ${way.length} (room ${path[w.k]}, ${d.toFixed(2)} m away) in ${n} frames; ${state()}`);
+          tick(yaw); pl.step(1, 0, yaw, 0, 1, 1 / 60);
+          if (d < best - 0.01 || atPlug) { best = Math.min(best, d); stall = 0; } else stall++;
+          if (stall > STALL) { // not a plug: the walk snags on room geometry (the scripted walker's own limit), the slot is not involved
+            snag = { why: `${m.rooms[path[w.k]].arch} room ${path[w.k]} (path index ${w.k}), waypoint ${wi}: stalled ${d.toFixed(1)} m from it${X.noRoute.length ? ', no route planned in rooms ' + X.noRoute : ''}`, room: path[w.k] };
+            assert.ok(mode == 0, `seed ${s}: ${snag.why}, only with hung jobs (${state()})`); break;
+          }
+        }
+      }
+      const END = path.at(-1), ok = !snag && roomAt(m, pl.P[0], pl.P[2]) == END && rooms.has(END);
+      return { miss, first, f, pre, starts, maxWait, hung, wd, snag, ok, resc: cpuIds.length, rescOff: cpuIds.filter((id) => !onPath.has(id)).length, unbuilt: path.filter((id) => !ever.has(id)), stands: [...reach].map((T) => [stand.get(T) || 0, T, m.rooms[T].arch]) };
+    } finally { sdfPlugs([]); rooms.forEach((g) => sdfDel(g)); }
   };
-  await t(`stream: BUILD SLOT (A1), ${NB} seeds, sprint walk along ${SLOT_PATH} main-path rooms, mock jobs, every non-needed job's GPU promise never resolves: no stall at a plug > ${STALL} frames, the main path is built before it is reached, the needed room is at the queue head (own room; the room behind a door within ${PRE} m) and never queued > ${WMAX} frames behind another job's GPU wait`, () => {
-    const a = { f: 0, pre: 0, starts: 0, maxStall: 0, maxWait: 0, hung: 0, wd: 0 };
-    let skipped = 0, walked = 0;
-    for (let s = 0; walked < NB && s < NB * 4; s++) {
-      const base = slotWalk(s, 0); assert.equal(base.pre, 0, `seed ${s}: no hung job, yet a job was preempted`); // control: nothing hangs -> the slot behaves as before (no preemption)
-      if (base.snag) { skipped++; continue; } // this seed's straight-line walk snags with every room built: not a slot question
-      const h = slotWalk(s, 1); assert.ok(!h.snag, `seed ${s}: snagged only with hung jobs`); walked++;
-      for (const k in a) a[k] = k.startsWith('max') ? Math.max(a[k], h[k]) : a[k] + h[k];
+  // The three scenarios share one sweep (the collision grids are built once per seed and reused); each test asserts its own scenario and reads the sweep's results.
+  const med = (a) => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0, secs = (n) => (n / 60).toFixed(2) + ' s';
+  let SWP = 0;
+  const sweep = () => SWP ||= (() => {
+    const R = { C: [], A: [], B: [], bad: [], tried: 0, lens: [], ms: [0, 0, 0] };
+    for (let s = 0; R.C.length < NB && s < NB * 3; s++) {
+      const X = seedCtx(s); R.tried++;
+      const run = (mode) => { const t0 = performance.now(); try { return { s, ...slotWalk(X, mode) }; } catch (err) { return { s, err }; } finally { R.ms[mode] += performance.now() - t0; } };
+      const c = run(0);
+      if (c.snag) { R.bad.push({ s, ...c.snag }); slotCache.clear(); continue; }
+      R.C.push(c); R.lens.push(X.path.length);
+      if (!c.err) { R.A.push(run(1)); R.B.push(run(2)); }
+      slotCache.clear();
     }
-    assert.equal(walked, NB, `only ${walked} of ${NB} walkable seeds (${skipped} snagged)`);
+    return R;
+  })();
+  const agg = (L) => {
+    const a = { seeds: L.length, f: 0, starts: 0, pre: 0, resc: 0, rescOff: 0, hung: 0, wd: 0, reached: 0, maxStand: -1, at: '', stands: [] };
+    for (const h of L) { for (const k of ['f', 'starts', 'pre', 'resc', 'rescOff', 'hung', 'wd']) a[k] += h[k]; a.reached += h.stands.length; a.stands.push(...h.stands.map((x) => x[0])); for (const [n, T, k] of h.stands) if (n > a.maxStand) a.maxStand = n, a.at = `seed ${h.s} room ${T} (${k})`; }
+    return a;
+  };
+  const line = (name, L) => { const a = agg(L); console.log(`     slot ${name}: ${a.seeds} seeds, ${a.f} frames, ${a.starts} job starts, ${a.pre} preemptions, ${a.resc} CPU-path rooms (${a.rescOff} off the path), ${a.reached} plugs reached before their room was built, longest stand ${a.maxStand} frames = ${secs(a.maxStand)} at ${a.at || '-'}, median stand ${med(a.stands)} frames = ${secs(med(a.stands))}, ${a.hung} hung promises`); return a; };
+  const fail = (L) => { const e = L.find((h) => h.err); if (e) throw e.err; };
+  await t(`stream: BUILD SLOT, control (C), whole main path to the END, >= ${NB} walkable seeds: nothing hangs, zero preemptions, zero CPU-path rooms, no stand at a plug > ${STAND_C} frames; the walker is scripted door to door on the collision grid`, () => {
+    const R = sweep();
+    console.log(`     slot walker: ${R.tried} seeds tried, ${R.C.length} walkable, ${R.bad.length} not walkable${R.bad.length ? ': ' + R.bad.map((b) => `seed ${b.s} (${b.why})`).join(', ') : ''}; main path ${Math.min(...R.lens)} / ${med(R.lens)} / ${Math.max(...R.lens)} rooms (min / median / max), walked from the spawn room to the END room`);
+    fail(R.C);
+    assert.ok(R.C.length >= NB, `only ${R.C.length} of ${NB} walkable seeds (${R.bad.length} not walkable of ${R.tried} tried)`);
+    for (const h of R.C) { assert.ok(h.ok, `seed ${h.s}: the END was not reached`); assert.equal(h.pre, 0, `seed ${h.s}: no hung job, yet a job was preempted`); assert.equal(h.resc, 0, `seed ${h.s}: no hung job, yet a room took the CPU path`); }
+    const a = line('C (nothing hung)', R.C); assert.ok(a.maxStand <= STAND_C, `control stand ${a.maxStand} frames at ${a.at}`);
+  });
+  await t(`stream: BUILD SLOT, scenario A (the earlier test on the whole path): every job of a room off the walked path hangs on its density readback; the END is reached, every main-path room is built, no stand at a plug > ${WMAX + JOBF + SLACK} frames (the PARK drop ${WMAX} + one normal job ${JOBF} + ${SLACK}), the needed room is at the queue head and never queued > ${WMAX} frames behind another job's GPU wait`, () => {
+    const R = sweep(); fail(R.A);
+    for (const h of R.A) { assert.ok(h.ok, `seed ${h.s}: the END was not reached`); assert.deepEqual(h.unbuilt, [], `seed ${h.s}: main-path rooms never built`); }
+    const a = line('A (off-path jobs hung)', R.A);
     assert.ok(a.hung > 0 && a.pre > 0, `vacuous: ${a.hung} promises hung, ${a.pre} preemptions`);
     assert.ok(a.wd > 0 && a.wd <= a.hung, `abandoned jobs run their finally (generator return): ${a.wd} of ${a.hung}`);
-    console.log(`     slot: ${walked} seeds (${skipped} skipped: straight-line snag), ${a.f} frames, ${a.starts} job starts, ${a.hung} hung promises, ${a.pre} preemptions, worst stall ${a.maxStall} frames, worst queued-behind-wait ${a.maxWait} frames`);
+  });
+  await t(`stream: BUILD SLOT, scenario B: EVERY density readback hangs, the path rooms' too: the END is reached, every main-path room is built, no stand at a plug > 2 x (PARK ${PARKF} + start lag ${LAGF}) + the largest CPU grid in flight (${CPUF.end}) + the CPU frames of the room (${CPUF.one} / nave ${CPUF.nave} / END ${CPUF.end}) + 2 x ${LATERF} later-stage frames + ${SLACK}; only a needed room (current, first ring 1) takes the CPU path`, () => {
+    const R = sweep(); fail(R.B);
+    for (const h of R.B) { assert.ok(h.ok, `seed ${h.s}: the END was not reached`); assert.deepEqual(h.unbuilt, [], `seed ${h.s}: main-path rooms never built`); }
+    const a = line('B (every readback hung)', R.B);
+    assert.ok(a.hung > 0 && a.resc > 0 && a.pre > 0, `vacuous: ${a.hung} promises hung, ${a.resc} CPU-path rooms, ${a.pre} preemptions`);
+    const ms = R.B.filter((h) => h.miss);
+    console.log(`     slot B: ${(a.resc / a.seeds).toFixed(1)} CPU-path rooms per walk (${a.rescOff} off the path); needed room behind the queue head in ${ms.reduce((x, h) => x + h.miss, 0)} frames of ${ms.length} walks, worst queued behind another job's wait ${Math.max(...R.B.map((h) => h.maxWait))} frames${ms.length ? '; first: ' + ms[0].first : ''}; sweep time ms C / A / B: ${R.ms.map((x) => x.toFixed(0)).join(' / ')}`);
   });
   // HEADING FOR (B3): the drop rule reaches one step further. HEADING-FOR rooms = current + ring 1 + the rooms behind the approached door (the first ring-1 room, live[1]) other than the current room (ring 2 through that one door).
   // The slot logic is main.js's (update, then urgent -> drop, then the start of the queue head); positions are scripted (no physics): the walker goes in a straight line through the doors and room centres of the main path, 4.5 m/s, 1/60 s frames.
