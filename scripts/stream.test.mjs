@@ -995,6 +995,10 @@ const run = async (t) => {
     const S7 = { pk: 0 }, e = SJ(7), f = slot(S7, e, SLR({ live: [3, 5, 9] }), 0);
     assert.ok(S7.pk === 0 && f.kill[0] === e, 'a preempted CPU job whose room left the live set is discarded');
   });
+  await t('stream: PARKING (A3b), slot: eviction comes first: a parked room that left `live` is killed BEFORE the park block, so the preempted CPU job is parked (not killed in its place)', () => {
+    const ev = SJ(11), o = SJ(7), S = { pk: ev }, a = slot(S, o, SLR(), 0); // 11 is not in live [3, 5, 7, 9]; running 7 is preempted (it parks in the default case above)
+    assert.ok(S.pk === o && a.kill.length == 1 && a.kill[0] === ev && a.jb === 0, `evicted parked 11 killed, preempted 7 parked (pk ${S.pk && S.pk.id}, kill ${a.kill.map((k) => k.id)}); eviction after the park block would keep 11 in the slot, kill 7, then kill 11 too`);
+  });
   await t('stream: PARKING (A3b), slot: one slot: on overflow the less urgent room (later in the live order) is killed; the parked head swaps with the running job; a parked room that leaves `live` is killed', () => {
     let S = { pk: SJ(7) }, j9 = SJ(9), a = slot(S, j9, SLR(), 0);
     assert.ok(S.pk.id == 7 && a.kill.length == 1 && a.kill[0] === j9 && a.jb === 0, 'running 9 is less urgent than parked 7: 9 is killed, 7 stays');
