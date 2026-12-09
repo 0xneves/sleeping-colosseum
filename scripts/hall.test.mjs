@@ -16,7 +16,7 @@ import { hallPrims, hallSector, hallHash, entrance, ENTRANCE_X, S1_ORIGIN, S1_DI
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const tm = {}, T = (k, f) => { const t0 = performance.now(), r = f(); tm[k] = (tm[k] || 0) + performance.now() - t0; return r; };
 // pinned content hash (FNV-1a over the record bits) of hallPrims for (entrance top in the hall frame: 3.25 = END floor 0, 3.0 = END floor .25) x (apse depth: 0.9 = the finale's deepened apse, 0 = the closed v1 apse)
-const PIN = { '3.25/0.9': 1642878911, '3.25/0': 2403005801, '3/0.9': 1475106751, '3/0': 3376084329 };
+const PIN = { '3.25/0.9': 4186789823, '3.25/0': 12318057, '3/0.9': 462247871, '3/0': 1589376361 };
 // the list without its last record, the WEST SKIN (scripts/hallskin.test.mjs): the seam checks below compare the hall's ENTRANCE against the END's tunnel on layers west of the core plane, where the skin (air west of SKIN_X, by design) cannot agree with the END's rock
 const noSkin = (L) => ({ prims: L.prims.subarray(0, (L.count - 1) * 12), count: L.count - 1 });
 const FY_TOP ={ 0: 3.25, 0.25: 3 }; // fin.h (3.25) - the hall's y offset (the END court floor: 0 or .25)
@@ -49,7 +49,7 @@ const run = async (t) => {
     assert.deepEqual(rec(43).slice(0, 2), [1, 1], 'prim 43, the last wall niche arch (a CYL carve), is v1\'s 43'); assert.deepEqual(rec(45).slice(0, 2), [0, 1], 'prim 45, the apse recess box, is v1\'s 46');
     assert.ok(SOLID_WGSL.includes('let pk=f32(bi)+select(0.,select(0.,1.,bi>44u),hl);'), 'one index up for every hall prim after the entrance (ZONEs never shade)');
   });
-  await t('hall: prim count 255 (= cap 255, the last is the west skin), pinned content hash for each of the 4 combinations (entrance top 3.25 / 3.0) x (apse 0.9 / 0), the four differ, sector list within the cap', () => {
+  await t('hall: prim count 255 (= cap 255, the last is the outer skin), pinned content hash for each of the 4 combinations (entrance top 3.25 / 3.0) x (apse 0.9 / 0), the four differ, sector list within the cap', () => {
     const hs = [], got = {};
     for (const [top, ap] of [[3.25, 0.9], [3.25, 0], [3, 0.9], [3, 0]]) {
       const L = hallPrims({ top, apse: ap }), key = `${top}/${ap}`, h = hallHash(L);

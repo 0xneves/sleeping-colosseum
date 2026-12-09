@@ -28,7 +28,7 @@ const bx = (x, y, z, hx, hy, hz, r) => {
 };
 const sd = (P, o, px, py, pz) => {
   const t = P[o], x = px - P[o + 4], y = py - P[o + 5], z = pz - P[o + 6], sx = P[o + 8], sy = P[o + 9], sz = P[o + 10], a = P[o + 3], g = P[o + 7];
-  if (t === 0) return bx(x, y, z, sx, sy, sz, g);
+  if (t === 0) { const r = bx(x, y, z, sx, sy, sz, g); return P[o + 11] < 0 ? Math.max(-r, -y) : r; } // aux2 < 0: OUTSIDE the box, from its centre height up (the hall's outer skin)
   if (t === 3) {
     const k0 = Math.hypot(x / sx, y / sy, z / sz), k1 = Math.hypot(x / (sx * sx), y / (sy * sy), z / (sz * sz));
     return k0 * (k0 - 1) / Math.max(k1, 1e-6);
@@ -58,7 +58,7 @@ const bounds = (P, count) => {
     if (t === 1 || t === 2) h = [0, 1, 2].map((q) => (q === a ? s[2] : s[0]));
     if (t === 6) { const R = P[o + 3] + s[0], Y = P[o + 7] * P[o + 11] * 1.3; B.push([c[0] - R, c[1] - Y, c[2] - R / s[1], c[0] + R, c[1] + Y, c[2] + R / s[1], 1]); continue; }
     if (t === 4) { B.push([c[0] - s[0], c[1], c[2] - s[2], c[0] + s[0], c[1] + P[o + 7] * P[o + 11], c[2] + s[2], 1]); continue; }
-    B.push(t === 5 ? null : [c[0] - h[0], c[1] - h[1], c[2] - h[2], c[0] + h[0], c[1] + h[1], c[2] + h[2], t === 3 ? 0.5 : 1]);
+    B.push(t === 5 || (t === 0 && P[o + 11] < 0) ? null : [c[0] - h[0], c[1] - h[1], c[2] - h[2], c[0] + h[0], c[1] + h[1], c[2] + h[2], t === 3 ? 0.5 : 1]);
   }
   BB.set(P, B);
   return B;

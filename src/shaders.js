@@ -15,7 +15,7 @@ fn jt(b:u32,m:f32,i:f32,x:f32)->f32{let v=hs(vec3<i32>(i32(m),i32(i),i32(P[b+3u]
 fn sd(b:u32,p:V3)->f32{
 let t=u32(P[b]);let c=vec3(P[b+4u],P[b+5u],P[b+6u]);let s=vec3(P[b+8u],P[b+9u],P[b+10u]);
 var q=p-c;let a=u32(P[b+3u]);let x=P[b+7u];var d=0.;
-if t==0u{d=bx(q,s,x);}
+if t==0u{d=bx(q,s,x);if P[b+11u]<0.{d=max(-d,-q.y);}}
 else if t==1u||t==2u{
 var m=q.xyz;if a==0u{m=q.yzx;}else if a==1u{m=q.xzy;}
 let l=length(m.xy);var e0=l-s.x;
