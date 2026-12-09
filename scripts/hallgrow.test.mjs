@@ -140,7 +140,7 @@ export default async (t) => {
     assert.ok(/for\(var i=u32\(sg\.o\.w\);i<u32\(sg\.s\.w\);i=i\+1u\)\{let b=i\*12u;if P\[b\]>4\.5\{/.test(sh), 'damp() loops the sg range over type > 4.5 records');
     const damp = (p) => { let z = 0; for (let i = sg[3]; i < sg[7]; i++) { const b = i * 12; if (prims[b] > 4.5) z = Math.max(z, 1 - Math.hypot(...[0, 1, 2].map((a) => (p[a] - prims[b + 4 + a]) / prims[b + 8 + a]))); } z = Math.min(1, Math.max(0, z)); return z * z * (3 - 2 * z); };
     assert.ok(damp([D[0] - 6, D[1] + 0.9, D[2] - 1]) > 0.95, 'damp on the rubble heap: ' + damp([D[0] - 6, D[1] + 0.9, D[2] - 1])); assert.equal(damp([D[0] - 20, D[1] + 1, D[2] + 8]), 0);
-    assert.ok(/lift: hall \? 0 : 0\.2/.test(rd('main.js')), 'the hall sector has no ambient lift (v1): mossM subtracts .5 * lift');
+    assert.ok(/lift: pd \? pd\.lift : 0\.2/.test(rd('main.js')) && rd('main.js').includes('sigil: 0, pal: (m) => m.end, lift: 0 }'), 'the hall sector has no ambient lift (v1): mossM subtracts .5 * lift');
   });
   // F3b: v1's firefly anchors (flora.js:192-198): 64 entries [x, y, z, 0] = 54 plant sites >= 2.2 m apart in xz (grass, fern, flower positions) + 10 at the pool edge (POOL + 2.6 m at angle i * .63, on the floor)
   await t('hallgrow F3b: fl.an is v1\'s 64-anchor table in the hall\'s world frame: 54 spaced plant sites then the 10-point pool ring on the floor; the growth hash is unchanged by it', () => {

@@ -1053,6 +1053,7 @@ const run = async (t) => {
         surfaceNetsG: ys({ vbuf: {}, vcount: 1, idx: [] }), projG: ys({ destroy() {} }), gridDens: () => () => 0, gridDensN: () => () => 0, bakeOpenG: function* (d, o, s, st, top, sl) { L.bake = [top, sl]; yield; return new Uint8Array(1); }, OPEN_STEP: 0.5, TOP: 4.75, roomInfo: () => ({ hall: hall ? 1 : 0 }),
         draw: { geo: { PG: { v: 1 }, DG: 1 }, add: (i, o) => L.add.push([i, o]) }, kinds: [], q: { flora: 1 }, growG: function* () { L.grow++; yield; return { fg: [], inst: [] }; }, rubbleG: function* () { L.rub++; yield; return { inst: [] }; }, evalDensityCPU: () => 0, bakeGlow() {}, collideG: ys(new Float32Array(1)), hallD: () => [0, 0, 0], growHall: function* () { L.hg = (L.hg || 0) + 1; yield; return { fl: { fg: [], inst: [], draws: [] }, dec: { inst: [], draws: [] } }; },
         placeSigil: () => L.sig++, placeGuide: () => L.sig++, SS: { live: [id] }, have: new Set(), collideAdd: (s, g, ad) => L.cadd.push([s, ad]), rooms: new Map(), refresh() {}, window: L.win };
+      F.maze.rooms.length = 99; F.V1 = { GLOW_R: 5 }; F.NOGROW = 0; F.PD = new Function('hallD', 'growHall', 'V1', 'return ' + /const PD = (\[.*\]), NOGROW/.exec(src)[1])(F.hallD, F.growHall, F.V1); // the part table of main.js (the real text) over the fakes; the hall = part 99 - 99 = 0
       const g = new Function(...Object.keys(F), 'return ' + text)(...Object.values(F))(id, [], {}); while (!g.next().done);
       return { L, F, id };
     };

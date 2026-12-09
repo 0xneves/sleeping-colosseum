@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict';
 import { gen as gen0, CELL, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallRec } from '../src/rooms.js';
-import { gate, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, rescue, needed } from '../src/stream.js';
+import { readFileSync } from 'node:fs';
+import { PARTS, partSlot } from '../src/render.js';
+import { gate, CAP, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, rescue, needed } from '../src/stream.js';
 
 const GOLD = [502283831,1131297361,2751637456,2347774237,9157846,2324061354,2518811404,2643573805,1514484438,807665786,833658585,1689452389,3887109202,2042954594,3471600031,2998115832,2614418283,2809329511,1366717079,404485128,3194189771,4268952562,3238678639,3091258687,3715024309,1188961057,2914302740,2102652075,3125538666,1987496899,3775969436,3734678479,3839621566,3189095102,1414539566,356371813,1035814170,687357463,2648263718,2976646453,1410240055,3763682619,176731192,1060875274,108767747,2884641117,300192678,3611420777,1353791367,2001722831,3736571787,2174756738,3250621370,880141760,96762195,3900922893,1561941639,1811684969,674611939,1975115583];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
@@ -77,6 +79,38 @@ const run = async (t) => {
     } finally { unit.parts = was; gate.hall = 0; }
     assert.equal(ids.length, 3);
     for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s} after removing the fake part`);
+  });
+  // A2b: the renderer and the build loop treat the hall as part 0 of the unit.
+  const rsrc = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8'), msrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  await t('setpiece: render slots: part i -> slot CAP + i (the hall = part 0 keeps slot CAP), at most PARTS parts, the CAP maze slots 0..CAP-1 are untouched', () => {
+    assert.equal(PARTS, 3); assert.equal(partSlot(0), CAP, 'the hall keeps its slot CAP');
+    for (let i = 0; i < PARTS; i++) assert.equal(partSlot(i), CAP + i);
+    assert.ok(partSlot(0) >= CAP && Array.from({ length: PARTS }, (_, i) => partSlot(i)).every((s, i, a) => s > CAP - 1 && (!i || s == a[i - 1] + 1)), 'no part slot inside the maze slots 0..CAP-1, consecutive');
+    assert.match(rsrc, /slots = \[\.\.\.Array\(CAP\)\.keys\(\)\]/, 'the maze rooms draw their slots from 0..CAP-1 only');
+    assert.match(rsrc, /const pt = part, s = pt >= 0 \? partSlot\(pt\) : slots\.shift\(\) \?\? 0;/, 'add: a part takes slot CAP + its index, a room the free list');
+    assert.match(rsrc, /r\.slot < CAP && slots\.push\(r\.slot\)/, 'del: only maze slots go back to the free list');
+    assert.match(rsrc, /const bo = \(s\) => s <= CAP \? 4 \+ s \* RPS : 4 \+ \(CAP \+ 1\) \* RPS \+ 256 \+ \(s - CAP - 1\) \* RPS;/, 'blocks of slots 0..CAP stay where they were (the hall anchors follow slot CAP), parts 1.. after the anchors');
+    const bo = (s) => s <= CAP ? 4 + s * 36 : 4 + (CAP + 1) * 36 + 256 + (s - CAP - 1) * 36;
+    for (let s = 0; s <= CAP; s++) assert.equal(bo(s), 4 + s * 36); assert.equal(bo(CAP + 1), 4 + (CAP + 1) * 36 + 256);
+    assert.ok(bo(CAP + PARTS - 1) + 36 <= 4 + (CAP + 1) * 36 + 256 + (PARTS - 1) * 36, 'the last part block ends inside the buffer');
+  });
+  await t('setpiece: part descriptors (main.js PD): part 0 = the values build used inline for the hall, each from the constant it came from', async () => {
+    const { hallD } = await import('../src/rooms.js'), { growHall } = await import('../src/flora.js'), { V1 } = await import('../src/light.js'), { CORE_X0 } = await import('../src/hall.js');
+    const PD = new Function('hallD', 'growHall', 'V1', 'return ' + /const PD = (\[.*\]), NOGROW/.exec(msrc)[1])(hallD, growHall, V1), d = PD[0], m = gen0(5, 10, 10, 1), h = roomSector(m, m.rooms.length);
+    assert.equal(PD.length, 1, 'parts = [hall]'); assert.ok(PD.length <= PARTS);
+    assert.equal(d.slab, 6, 'z slab of the f16 upload'); assert.equal(d.x0, 1); assert.equal(h.core[0][0] - d.x0, CORE_X0 - 1, 'mesh core = CORE_X0 - 1 (one column before the seam core)');
+    assert.equal(d.nf, hallD, 'noise frame'); assert.deepEqual(d.nf(m), [m.fin.D[0], roomInfo(m, m.end).fy, m.fin.D[1]]);
+    assert.equal(d.top(h.origin, h.dims[1], h.vox), h.origin[1] + h.dims[1] * h.vox, 'rock top = the grid top'); assert.equal(d.step, 1, 'openness z cells per step');
+    assert.equal(d.grow, growHall); assert.equal(d.glow, V1.GLOW_R); assert.equal(d.glow, 5); assert.equal(d.sigil, 0, 'no sigil'); assert.equal(d.pal(m), m.end, 'the END court\'s palette'); assert.equal(d.lift, 0, 'no ambient floor');
+    assert.match(msrc, /pi = hall \? id - maze\.rooms\.length : -1, pd = hall \? PD\[pi\] : 0/, 'build reads the descriptor of its part index (id - m.rooms.length)');
+    assert.match(msrc, /part: pi, main: maze\.path\.includes\(id\)/, 'the renderer is told the part index');
+  });
+  await t('setpiece: render.js draws the set-piece shadow pass over the present parts (r.part >= 0) and the maze pass over maze rooms only; flags are per part', () => {
+    assert.match(rsrc, /for \(const r of R\.values\(\)\) if \(\(r\.part >= 0\) == !!h\) sp\.setPipeline\(ps\)/, 'maze pass (h = 0): rooms with no part; set-piece pass (h = 1): every drawn part mesh');
+    assert.match(rsrc, /\[\[dirty, smv, ub2, lm, 0\], \[hd && hbx && hp, smhv, ub3, lh, 1\]\]/);
+    assert.match(rsrc, /pt >= 0 && \(hp \|= 1 << pt\)/, 'present = one bit per part'); assert.match(rsrc, /pt >= 0 \? \(hd \|= 1 << pt\) : \(dirty = 1\)/, 'dirty = one bit per part; a maze room dirties the maze map');
+    assert.match(rsrc, /r\.part >= 0 \? \(hp &= ~\(1 << r\.part\)\) : \(dirty = 1\)/, 'del clears only its own part bit');
+    assert.match(rsrc, /\(hp & 1\) \* \(NFF \+ q\.nmt\)/, 'sprites and anchors stay the hall\'s (part 0)');
   });
 };
 export default run;
