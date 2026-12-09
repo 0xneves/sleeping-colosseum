@@ -28,9 +28,30 @@ export const roomBlock = (i, main) => {
 // THE GREAT HALL's light descriptor (the v1 hall was the one sector of the giant tree, 97kb-giant/src; its numbers, all in the hall's local frame, y 0 = nave floor, placed at D = [Dx, END floor, Dz]):
 // BREACH [16, .5] roof breach centre = light.js:6 (and layout.js:66, inlined in the hall's prim list); POOL [-6.3, 0, -3.6] the moon pool (the beam's landing patch) = light.js:9 (v1's u.fog anchor: render.js:51);
 // the dust-mote beam = shaders.js:402: cross-section 14 m (x) by 8 m (z) at the breach centre x 16, z .5, y 17, carried down the moon ray (v2 `vq`: patch half x 7 at POOL, opening half z 4 at (16, 17, .5)); the shaft roof plane 14.5 = shaders.js:449;
-// the nave ceiling YN 11.5 = layout.js:24. The moon DIRECTION is the one MOON above (v1 light.js:4-5, same EL / AZ). v1's key colour [1.27, 1.23, 1.18], ambient [.11, .19, .29] and bounce .4 (render.js:11-13) are NOT ported: they are page-wide uniforms
-// retuned for v2's shade() (MC [2.2, 2.13, 2.05], AMB [.08, .128, .18], .3, render.js), and the END court shares the seam with the hall.
+// the nave ceiling YN 11.5 = layout.js:24. The moon DIRECTION is the one MOON above (v1 light.js:4-5, same EL / AZ). v1's key colour [1.27, 1.23, 1.18], ambient [.11, .19, .29] and bounce .4 (render.js:11-13) are NOT page-wide uniforms in v2 (MC [2.2, 2.13, 2.05],
+// AMB [.08, .128, .18], .3, render.js: retuned for the maze); the hall takes them by its room flag (V1 below).
 export const BREACH = [16, 0.5], POOL = [-6.3, 0, -3.6], OPEN_Y = 17, NAVE_H = 11.5, HALL_ROOF = 14.5, HALL_HALF = [7, 4];
+// v1's HALL LIGHT (97kb-giant/src, read-only). shaders.js carries these as literals (the guard in stream.test bans v1's absolute 11.4), keyed on the hall only: per fragment on the room flag (bit 16: key, ambient, bounce), per camera on HALL_BLEND (fog, sky clamp, grade), per shaft sample on inh().
+export const V1 = {
+  MC: [1.27, 1.23, 1.18], // key colour: render.js:11 (v2 page-wide: 2.2, 2.13, 2.05)
+  AMB: [0.11, 0.19, 0.29], // night-sky ambient: render.js:12 (v2: .08, .128, .18)
+  AMB_K: [1.85, 0.5], // ambient openness multiplier (1.85 + .5 * oc.y): shaders.js:336 (v2: 1.4 + .9 * oc.y)
+  AMB2: [0.4, 0.6], // second ambient term, ab * (.4 + .6 * oc.x): shaders.js:340 (v2: .55 + .45 * oc.x)
+  BOUNCE: 0.4, // bounce strength: render.js:13 (u.fog.w) (v2: .3)
+  BOUNCE_COL: [0.82, 0.9, 1], // bounce colour factor: shaders.js:337 (v2: 1, .96, .88)
+  BOUNCE_FALL: 0.004, // bounce falloff 1 / (1 + .004 pl^2): shaders.js:337 (v2: .6)
+  FOG: 0.03, // fog density: shaders.js:133 ftau (v2: .011)
+  FOG_COL: [0.022, 0.05, 0.08], // fog colour: shaders.js:475 (v2: .014, .034, .056)
+  SKY_TOP: 11.4, // sky-path fog clamp height above the nave floor: shaders.js:473 (= NAVE_H - .1; the shader reads the hall block's ceiling)
+  SHAFT: [0.35, 1.3], // shaft density .35 + 1.3 * nz: shaders.js:455 (v2: .3 + 2.4 nz^2 and x(.35 + .65 ss(.5, 4, t)))
+  SHAFT_DECAY: 0.03, // shaft distance decay exp(-.03 t): shaders.js:455 (v2: .012)
+  SHAFT_K: 0.0185, // shaft in-scatter scale: shaders.js:458 (v2: .022)
+  EXPOSURE: 1.95, // shaders.js:478 (v2: 1.9)
+  GRADE: [0.84, 1.03, 1.1], // dark-side grade, mixed to 1 by ss(0, .5, luma): shaders.js:479 (v2: .88, 1.02, 1.07 mixed to 1.04, 1, .94)
+  CONTRAST: 0.3, // shaders.js:482 (v2: .4)
+  BLOOM: 0.05, // shaders.js:476 (v2: .06)
+};
+export const HALL_BLEND = 1.5; // m: the camera-in-hall factor hk = 1 - ss(0, HALL_BLEND, distance outside the hall footprint); exactly 0 beyond it
 // Room-params block of the hall, i = rooms.js hallInfo (cell, fy) + hash (the END's: the hall continues the court's palette across the seam). Flags 1 live + 16 hall (the shader fades the END's stone tint into the entrance passage); no sigil (a far one: the glyph test never reaches it), flies or guide.
 export const hallBlock = (i) => {
   const D = [i.cell[0] - HALL.x0, i.fy, (i.cell[1] + i.cell[3]) / 2], b = new Array(36).fill(0);

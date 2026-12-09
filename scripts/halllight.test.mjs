@@ -6,7 +6,7 @@ import { gen as gen0, CELL, LH, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallD, hallRec } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
-import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF } from '../src/light.js';
+import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND } from '../src/light.js';
 import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
@@ -119,7 +119,7 @@ const run = async (t) => {
     assert.ok(POST_WGSL.includes('*step(w.y,rt(w)));}}return k;}'), 'endk: the ceiling is the roof plane at the position (per-position rule)');
     assert.ok(POST_WGSL.includes('let rc=rt(u.cam.xyz);'), 'hook: the sky clamp uses the camera position\'s plane'); assert.ok(SOLID_WGSL.includes('let rr=rt(p);'), 'the pool reflection uses the surface\'s plane');
     assert.ok(POST_WGSL.includes('let pl=select(pm,rh,ih);'), 'shaft pass: the roof plane per position (hall inside its footprint, maze elsewhere)');
-    assert.ok(POST_WGSL.includes('*(1.-hu*(1.-step(w.y,pl)));}') && POST_WGSL.includes('let hu=step(u.hf.x,u.hf.z);'), 'the per-position cut multiplies the march; hu = the hall is drawn (non-empty footprint)');
+    assert.ok(POST_WGSL.includes('*kx*ky;}}') && POST_WGSL.includes('let ky=(1.-hs*(1.-step(w.y,pl)));') && POST_WGSL.includes('let hu=step(u.hf.x,u.hf.z);'), 'the per-position cut multiplies the march (now ky, with hs = the ray can reach the hall); hu = the hall is drawn (non-empty footprint)');
     const inh = 'fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;}', sxf = 'fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}';
     assert.ok(SOLID_WGSL.includes(inh) && POST_WGSL.includes(inh) && SOLID_WGSL.includes(sxf) && POST_WGSL.includes(sxf), 'the footprint test (the rt() cell box) and the one-map tap, in both modules');
     assert.ok(SOLID_WGSL.includes('let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);') && SOLID_WGSL.includes('s=s+sx(h,uv+vec2(cos(a),sin(a))'), 'surface term (msb, so msh and every caller): the map and its matrix by position');
@@ -127,6 +127,45 @@ const run = async (t) => {
     assert.ok(!/textureSampleCompareLevel\(SMH?,CS/.test((SOLID_WGSL + POST_WGSL).split(sxf).join('')), 'no direct maze-map tap outside sx()'); assert.ok(!/RP\[hB\+7u\]\.x|\bhw\b|union/i.test(SOLID_WGSL + POST_WGSL), 'no union rule left in the shaders');
     assert.ok(SOLID_WGSL.includes('lm:mat4x4<f32>,F:V4,R:V4,Q:V4,lh:mat4x4<f32>,hf:V4}') && /@binding\(16\) var SMH:texture_depth_2d;/.test(SOLID_WGSL) && /@binding\(16\) var SMH:texture_depth_2d;/.test(POST_WGSL), 'u.lh / u.hf and the hall map binding');
     assert.match(POST_WGSL, /let ke=max\(endk\(u\.cam\.xyz\),endk\(u\.cam\.xyz\+e\*t\*\.5\)\)/, 'endk (thin fog in a live END court) is untouched: the hall is no END court'); assert.match(POST_WGSL, /let pm=RP\[0\]\.x\+\.25\+\d+\.\*step\(RP\[0\]\.x\+\.25,O\.y\);let rh=RP\[hB\+2u\]\.x\+14\.25\+\.25;/, 'the maze plane of the camera\'s level is unchanged; the hall\'s is its own value, never the header\'s');
+  });
+  // F1 (hall fidelity): v1's light, beam, fog, sky and grade on the hall only. WGSL float literal of a JS number: 1 -> "1.", .3 -> ".3".
+  const wf = (x) => Number.isInteger(x) ? x + '.' : String(x).replace(/^0\./, '.'), v3 = (a) => `vec3(${a.map(wf)})`;
+  await t('hall fidelity: light.js V1 holds v1\'s constants (the design table: key, ambient, bounce, fog, sky, shaft, grade)', () => {
+    assert.deepEqual(V1, { MC: [1.27, 1.23, 1.18], AMB: [0.11, 0.19, 0.29], AMB_K: [1.85, 0.5], AMB2: [0.4, 0.6], BOUNCE: 0.4, BOUNCE_COL: [0.82, 0.9, 1], BOUNCE_FALL: 0.004, FOG: 0.03, FOG_COL: [0.022, 0.05, 0.08], SKY_TOP: 11.4, SHAFT: [0.35, 1.3], SHAFT_DECAY: 0.03, SHAFT_K: 0.0185, EXPOSURE: 1.95, GRADE: [0.84, 1.03, 1.1], CONTRAST: 0.3, BLOOM: 0.05 });
+    assert.ok(Math.abs(V1.SKY_TOP - (NAVE_H - 0.1)) < 1e-12 && HALL_BLEND === 1.5);
+  });
+  await t('hall fidelity: key colour, ambient and bounce switch on the hall flag (bit 16); the maze branch is byte-identical to 4f79252; the hall branch carries V1', () => {
+    const W = SOLID_WGSL, sel = (a, b) => `select(${a},${b},hl)`;
+    assert.ok(W.includes('let hl=(fg&16u)>0u;'));
+    for (const x of [sel('u.mc.rgb', v3(V1.MC)), sel('u.amb.rgb', v3(V1.AMB)), sel(`1.4+.9*oc.y`, `${wf(V1.AMB_K[0])}+${wf(V1.AMB_K[1])}*oc.y`), sel('vec3(1.,.96,.88)', v3(V1.BOUNCE_COL)), sel('u.fog.w', wf(V1.BOUNCE)), sel('.6', wf(V1.BOUNCE_FALL)), sel('.55+.45*oc.x', `${wf(V1.AMB2[0])}+${wf(V1.AMB2[1])}*oc.x`)]) assert.ok(W.includes(x), x);
+    // take every select(maze, hall, hl) back to its first argument: what is left must be the 4f79252 text, so a maze fragment (flag without bit 16) runs exactly its old expressions
+    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a /* a selected sum is a parenthesised coefficient */).replace('let hl=(fg&16u)>0u;let kc=u.mc.rgb;', '').replace(/\bkc\b/g, 'u.mc.rgb');
+    for (const x of ['let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w);', 'let amb=ab*((1.4+.9*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);',
+      'let bo=u.mc.rgb*vec3(1.,.96,.88)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.6)*oc.x;', 'sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;']) assert.ok(maze.includes(x), 'maze expression changed: ' + x);
+  });
+  await t('hall fidelity: the camera-in-hall factor hk is exactly 0 outside the hall footprint by more than the blend distance (so a maze frame is today\'s); fog, sky clamp and grade blend by it', () => {
+    const P = POST_WGSL, m = P.match(/fn hkf\(\)->f32\{let c=u\.cam\.xz;return step\(u\.hf\.x,u\.hf\.z\)\*\(1\.-ss\(0\.,([\d.]+),length\(max\(max\(u\.hf\.xy-c,c-u\.hf\.zw\),vec2\(0\.\)\)\)\)\);\}/);
+    assert.ok(m, 'hkf text'); assert.equal(+m[1], HALL_BLEND);
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, hf = [100, 10, 140, 30];
+    const hk = (c) => (hf[0] <= hf[2] ? 1 : 0) * (1 - ss(0, +m[1], Math.hypot(Math.max(hf[0] - c[0], c[0] - hf[2], 0), Math.max(hf[1] - c[1], c[1] - hf[3], 0))));
+    assert.equal(hk([120, 20]), 1); assert.equal(hk([99.9, 20]) < 1 && hk([99.9, 20]) > 0.95, true); assert.ok(hk([99.25, 20]) > 0.4 && hk([99.25, 20]) < 0.6);
+    for (const c of [[98.5, 20], [60, 20], [100 - HALL_BLEND, 10 - HALL_BLEND], [141.6, 20], [120, 31.5], [0, 0], [98.5, 8.5]]) assert.ok(Object.is(hk(c), 0), 'camera ' + c);
+    for (const x of [`ftau(y0,e.y,t,mix(.011,${wf(V1.FOG)},hk))`, `mix(vec3(.014,.034,.056),${v3(V1.FOG_COL)},hk)`, `mix(.06,${wf(V1.BLOOM)},hk)`, `mix(.4,${wf(V1.CONTRAST)},hk)`, `mix(1.9,${wf(V1.EXPOSURE)},hk)`, `mix(vec3(.88,1.02,1.07),${v3(V1.GRADE)},hk)`, 'mix(vec3(1.04,1.,.94),vec3(1.),hk)', 't=mix(t,clamp((RP[1u+u32(RP[0].y)*9u+2u].y-.1-y0)/e.y,0.,70.),hk);']) assert.ok(P.includes(x), x);
+    assert.ok(P.includes('t=clamp((rc+1.+' + LH + '.*step(rc+.25,y0)-y0)/e.y,0.,t);t=mix('), 'the maze sky clamp is untouched, the hall one blends after it');
+  });
+  await t('hall fidelity: the shaft uses v1\'s beam only for samples inside the hall footprint (inh), today\'s elsewhere', () => {
+    const P = POST_WGSL, hall = `if ih{sH=sH+l*(${wf(V1.SHAFT[0])}+${wf(V1.SHAFT[1])}*nz)*exp(-w.y*.09-${wf(V1.SHAFT_DECAY)}*t)*dt*kx*ky;}else{s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*kx*ky;}`;
+    assert.ok(P.includes(hall), 'v1 beam in the inh branch, the maze beam in the else'); assert.equal(P.split('1.3*nz').length, 2, 'v1\'s density appears once'); assert.equal(P.split(`-${wf(V1.SHAFT_DECAY)}*t`).length, 2);
+    assert.ok(P.includes(`${v3(V1.MC)}*vec3(.95,1.15,1.5)*sH*${wf(V1.SHAFT_K)}*ph+`) && P.includes('*s*.022*ph+'), 'v1 scale on the hall samples only, .022 on the rest'); assert.equal(P.split(wf(V1.SHAFT_K)).length, 2);
+  });
+  await t('shaft march: the farther roof plane only for a ray that can reach the hall footprint (slab test), a maze ray away from the hall keeps its old march end', () => {
+    const P = POST_WGSL;
+    assert.ok(P.includes('let ie=1./vec2(select(e.x,1e-6,abs(e.x)<1e-6),select(e.z,1e-6,abs(e.z)<1e-6));let t0=(u.hf.xy-O.xz)*ie;let t1=(u.hf.zw-O.xz)*ie;let hs=hu*step(max(max(min(t0.x,t1.x),min(t0.y,t1.y)),0.),min(min(max(t0.x,t1.x),max(t0.y,t1.y)),tm));'));
+    assert.ok(P.includes('tm=min(tm,select(cm,max(cm,(rh-O.y)/e.y),hs>.5));') && !P.includes(',hu>.5)'), 'the extension is gated by hs, not by hu alone');
+    // the same slab test in JS: the footprint [100,10,140,30]; the walk: a ray from the maze (x 60) pointing +x reaches it; pointing -x, or too short, or passing beside it, does not; the camera inside does
+    const hf = [100, 10, 140, 30], hs = (O, e, tm) => { const ie = [e[0], e[2]].map((v) => 1 / (Math.abs(v) < 1e-6 ? 1e-6 : v)), t0 = [(hf[0] - O[0]) * ie[0], (hf[1] - O[2]) * ie[1]], t1 = [(hf[2] - O[0]) * ie[0], (hf[3] - O[2]) * ie[1]]; return Math.max(Math.min(t0[0], t1[0]), Math.min(t0[1], t1[1]), 0) <= Math.min(Math.max(t0[0], t1[0]), Math.max(t0[1], t1[1]), tm) ? 1 : 0; };
+    assert.equal(hs([60, 2, 20], [1, 0.05, 0], 70), 1); assert.equal(hs([60, 2, 20], [-1, 0.05, 0], 70), 0); assert.equal(hs([60, 2, 20], [1, 0.05, 0], 30), 0, 'a wall 30 m ahead stops the ray before the hall'); assert.equal(hs([60, 2, 50], [1, 0.05, 0], 70), 0, 'beside the hall');
+    assert.equal(hs([120, 2, 20], [0, 0.05, 1], 70), 1, 'camera inside'); assert.equal(hs([60, 2, 20], [0, 0.05, 1], 70), 0, 'looking along z at x 60, never entering');
   });
   await t('main.js: the window follows the walker\'s room; the hall block gets the END hash; the DEV room-distance report no longer reads maze.rooms[hall id]; a parked job keeps its original start meta', () => {
     const s = src('main.js');
