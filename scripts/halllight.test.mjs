@@ -356,6 +356,15 @@ const run = async (t) => {
       const seam = hallRec(m).gate; assert.ok(q[3] >= 2.4, 'wider than the 4 m opening (jambs)'); assert.ok(Math.abs(q[0] - info(N).doors[0].p[0]) < 0.25 && q[0] > info(N).doors[0].p[0], '0.2 m past the seam, inside the tunnel carve'); assert.ok(seam);
     } finally { gate.hall = on; }
   });
+  // E3: the hall's wet-floor sky mirror (the `wa` blend: Fresnel sky + ambient reflection, its roof-plane visibility, its ambient) fades in along the entrance passage with hb
+  await t('wet mirror: wa carries select(1.,hb,hl): the maze arm multiplies by 1 (the old text with that factor stripped), the hall arm is the old wa at hb = 1 and 0 at the seam; hb is defined before it', () => {
+    const S = SOLID_WGSL, old = 'let wa=ss(.12,.9,wt.x);', now = 'let wa=ss(.12,.9,wt.x)*select(1.,hb,hl);';
+    assert.ok(S.includes(now), 'the factor'); assert.equal(S.split(now).length, 2); assert.ok(!S.includes(old));
+    assert.equal(S.replace(now, old).includes(old + ' //') || S.replace(now.replace(/ \/\/.*/, ''), old).includes(old), true, 'stripping the factor gives the old text');
+    assert.ok(S.indexOf('let hb=hbw(p);') > 0 && S.indexOf('let hb=hbw(p);') < S.indexOf(now), 'hb is in scope');
+    assert.ok(S.includes('let ha=mix(u.amb.rgb,vec3(.11,.19,.29),hb);let rs=(sky(rf,u.F.w)+ha*.5)*vis+') && S.includes('col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.6,wa);}'), 'the reflection terms themselves are unchanged');
+    const wa = (w, hb, hl) => w * (hl ? hb : 1); assert.equal(wa(.7, 0.3, false), .7, 'maze'); assert.equal(wa(.7, 1, true), .7, 'nave: the old value'); assert.equal(wa(.7, 0, true), 0, 'the seam: none');
+  });
   // E2: the hall term of plg() reaches the aisle niches (|z| 12.7 against the cell box's 11.6)
   await t('plg hall term: z extent widened by 1.2 m each side in the hall term only; JS twin: 0 at z1 + 1.1, 1 at z1 + 1.4, unchanged beyond 2 m and with the hall block off; the room term is the old text', () => {
     assert.ok(POST_WGSL.includes('let c=RP[B+6u];return k*(1.-step(.5,RP[B+2u].w)*step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m-1.2,w.z)*step(w.z,c.w+m+1.2));}'), 'hall term text'); assert.ok(POST_WGSL.includes('let c=RP[1u+r*9u+6u];k=k*(1.-step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m,w.z)*step(w.z,c.w+m));}'), 'the room term is unchanged');

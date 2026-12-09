@@ -363,7 +363,7 @@ let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*mix(vec3(1.,.96
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(mix(.022,.05,hb),mix(.12,.14,hb),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
 let gc=glc(GL)*mix(GLOWK,3.3,hb)*oc.x;
 al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),mix(.55,0.,hb))+al*(amb+gc+sg.h.w*ab*mix(.55+.45*oc.x,.4+.6*oc.x,hb)*(.8+.4*n.y))+kc*sp;
-let wa=ss(.12,.9,wt.x);
+let wa=ss(.12,.9,wt.x)*select(1.,hb,hl); // the hall's sky mirror fades in along its entrance passage with hb (0 at the seam, 1 in the nave); a maze fragment multiplies by 1
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
 let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
