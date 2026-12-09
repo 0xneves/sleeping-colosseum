@@ -181,10 +181,12 @@ const run = async (t) => {
   await t('stream: HALL ON, the hall is RESIDENT: absent from the live set until the walker nears the END, then (first built) live in every later frame, never in `evict`, outside the CAP rooms of the LRU (CAP maze rooms + the hall); the whole main path to the END, into the hall and back, then the far side of the maze, 20 seeds; shells / plugs / shadow window ignore the hall', () => hallOn(() => {
     let maxN = 0, withHall = 0, first = 0, frames = 0;
     for (let s = 0; s < 20; s++) {
-      const m = gen(seedOf(s)), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, P = route(m), fwd = P.slice(0, P.length / 2), pts = [...fwd, [X - 4, F.z], [X + 10, F.z], [X - 4, F.z], ...P.slice(P.length / 2)], st = mk(), have = new Set(), q = [], built = new Set();
+      const m = gen(seedOf(s)), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, P = route(m), fwd = P.slice(0, P.length / 2), pts = [...fwd, [X - 4, F.z], [X + 10, F.z], [X - 4, F.z], ...P.slice(P.length / 2)], st = mk(), st0 = mk(), have = new Set(), q = [], built = new Set();
       let seen = 0;
       steps(pts).forEach(([x, z], i) => {
         const r = update(st, m, x, z, new Set([...have, ...q])), at = `seed ${s} step ${i}`, was = seen; // was: the hall has been live in an earlier frame (pinned)
+        gate.hall = 0; const r0 = update(st0, m, x, z, new Set([...have, ...q])); gate.hall = 1; // the same walk through a parallel state with the hall absent (gate off): the floor of the maze rooms
+        assert.equal(r.live.filter((id) => id != N).length, r0.live.length, `${at}: ${r.live.filter((id) => id != N).length} maze rooms live with the hall (current ${r.cur}, live ${r.live}), ${r0.live.length} without it: the hall takes a maze slot`);
         assert.equal(new Set(r.live).size, r.live.length);
         assert.ok(!r.evict.includes(N), `${at}: the hall was evicted`);
         if (i == 0) assert.ok(!r.live.includes(N), `${at}: the hall is live at the spawn`);

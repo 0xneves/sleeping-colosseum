@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gen as gen0, HALL, CELL } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)), as scripts/rooms.test.mjs
-import { roomsOf, roomSector, hallD, hallId, hallRec, worldBox, VOX, ORG } from '../src/rooms.js';
+import { roomsOf, roomSector, hallD, hallId, hallRec, worldBox, VOX, ORG, WR, OVR, CORE_OFF } from '../src/rooms.js';
 import { coreOf } from '../src/stream.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { collideG, collideAdd, sdfPlugs, sdfInit, sdf } from '../src/sdf.js';
@@ -175,9 +175,9 @@ const run = async (t) => {
     stats.unit = `${SEL.length} seeds, END vs translated hall at world p: ${nV} values, worst ${worst.toExponential(2)} m; world p vs p - D: worst ${worstF.toExponential(2)} m (k/4 = 0.025)`;
   });
   let HAND = '';
-  await t('hall: TWO-GRID COLLISION HANDOVER: the END grid and the hall grid (real collideG / collideAdd, both registered, in both orders, overlapping about 4 m round the seam) - the hall grid owns x past its core plane, so the END grid\'s closed plug (tunnel ends .5 m past the seam) is never read: clearance at the door, and the real player.step walks END court -> door -> hall centre and back; a grid registered WITHOUT a core is the negative control (plug read, walker blocked)', () => {
-    const R = 0.3, picks = [...SEL.filter((q) => q.fy == 0).slice(0, 2), ...SEL.filter((q) => q.fy == 0.25).slice(0, 2)];
-    let steps = 0, maxDy = 0, nSamp = 0, ov = 0, plug = 0;
+  await t('hall: TWO-GRID COLLISION HANDOVER: the END grid and the hall grid (real collideG / collideAdd, both registered, in both orders, overlapping about 4 m round the seam) - the hall grid owns x past its core plane, so the END grid\'s closed plug (tunnel ends .5 m past the seam) is never read: clearance at the door, and the real player.step walks END court -> door -> hall centre and back; a grid registered WITHOUT a core is the negative control (plug read, walker blocked); the clearance at the ownership plane (x = seam + CORE_OFF) is >= 2 walker radii - k/4 at 0.05 / 0.10 / 0.12 / 0.14 / 0.25 m past the seam, and the walker hugs each side wall of the passage both ways', () => {
+    const R = +/const R = ([\d.]+)/.exec(readFileSync(new URL('../src/player.js', import.meta.url), 'utf8'))[1], picks = [...SEL.filter((q) => q.fy == 0).slice(0, 2), ...SEL.filter((q) => q.fy == 0.25).slice(0, 2)];
+    let steps = 0, maxDy = 0, nSamp = 0, ov = 0, plug = 0, minC = 1e9, hugs = 0;
     const reg = (m, fy, order, cored) => { // END sector grid + the hall sector (a window of it round the route: same origin x, same lattice, the sector's own core) as the engine registers them
       const D = hallD(m), F = m.fin, o = m.rooms[m.end], se = roomSector(m, o.id), hs = roomSector(m, hallId(m));
       const j0 = Math.ceil((fy - 1 - hs.origin[1]) / VOX - 1e-9), j1 = Math.floor((fy + 4.5 - hs.origin[1]) / VOX), k0 = Math.ceil((F.z - 5.5 - hs.origin[2]) / VOX - 1e-9), k1 = Math.floor((F.z + 5.5 - hs.origin[2]) / VOX), i1 = Math.floor((D[0] + 3 - hs.origin[0]) / VOX),
@@ -191,14 +191,25 @@ const run = async (t) => {
       return { D, F, E: F.x, SH };
     };
     // negative control: no core on the hall grid = the first containing grid wins (END first), the END's plug is read inside the tunnel mouth
-    for (const { m, fy } of picks.slice(0, 2)) { const { E, F } = reg(m, fy, 'END first', false); const c = sdf(E + 0.7, fy + 0.9, F.z); plug = Math.min(plug || 9, c); assert.ok(c < R, `seed ${m.seed}: no-core control reads clearance ${c} at the tunnel mouth (expected the plug, < ${R})`);
+    for (const { m, fy } of picks.slice(0, 2)) { const { E, F } = reg(m, fy, 'END first', false); const c = sdf(E + OVR - 0.02, fy + 0.9, F.z); plug = Math.min(plug || 9, c); assert.ok(c < R, `seed ${m.seed}: no-core control reads clearance ${c} at the tunnel mouth (expected the plug, < ${R})`);
       pl.setWorld(worldBox(m), [0, -100, 0]); pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
       let far = -1e9; for (let it = 0; it < 60 * 8; it++) { pl.step(1, 0, 0, 0, 0, 1 / 60); far = Math.max(far, pl.P[0]); }
-      assert.ok(far < E + 0.5, `seed ${m.seed}: the control walker reached x ${far - E} m past the seam (the END's tunnel ends 0.5 m past it, closed)`); }
+      assert.ok(far < E + OVR, `seed ${m.seed}: the control walker reached x ${far - E} m past the seam (the END's tunnel ends ${OVR} m past it, closed)`); }
     for (const order of ['END first', 'hall first']) for (const { m, fy } of picks.slice(0, order == 'END first' ? 4 : 2)) {
       const { D, F, E, SH } = reg(m, fy, order, true), at = `seed ${m.seed} (fy ${fy}, ${order})`;
       assert.ok(ov > 3.5 && ov < 4.5, `${at}: the two grids overlap by ${ov} m`);
       for (let x = E - 1; x <= E + 3; x += 0.25) assert.ok(sdf(x, fy + 0.9, F.z) > R, `${at}: clearance ${sdf(x, fy + 0.9, F.z)} at x ${x - E} m from the seam, door centre line, belt height`); // a 0.3 m capsule fits through the door, no plug
+      // THE OWNERSHIP PLANE: west of seam + CORE_OFF the END grid answers, with its closed end OVR past the seam. Bound: >= 2 R - k/4 (the radius itself, one more for the grad probe / weathering / blend slack; k/4 = the blend's largest zero-level shift); read at belt and head height, on the door axis and 1 m either side
+      { const se = roomSector(m, m.rooms[m.end].id), TOL = tunnelRec(se.prims, se.n, F.z, F.w, E - 2, E)[2] / 4, lim = 2 * R - TOL;
+        assert.ok(R == WR && Math.abs(CORE_OFF - (SH.origin[0] + SH.core[0][0] * VOX - E)) < 1e-9, `${at}: the plane offset ${CORE_OFF} / radius ${WR}`);
+        for (const dx of [0.05, 0.1, 0.12, 0.14, 0.25]) for (const dz of [0, 1, -1]) for (const dy of [0.9, 1.5]) { const c = sdf(E + dx, fy + dy, F.z + dz); minC = Math.min(minC, c); assert.ok(c >= lim, `${at}: clearance ${c} < ${lim} (2 R - k/4) at ${dx} m past the seam, dz ${dz}, dy ${dy}`); } }
+      // the real walker hugs each side wall of the 4 m passage (centre 1.65 m off the axis = R + .05 from the wall), hall -> END court and END court -> hall: never respawned, never stuck, the lateral line held
+      for (const [x0, x1, yaw, nm] of [[E + 3, E - 4.5, Math.PI, 'hall -> court'], [E - 4.5, E + 3, 0, 'court -> hall']]) for (const side of [1, -1]) {
+        const z0 = F.z + side * (F.w / 2 - R - 0.05); pl.setWorld(worldBox(m), [0, -100, 0]); pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [x0, fy + 0.02, z0]; pl.P[11] = pl.P[1] + 1.7;
+        for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
+        let n = 0; for (; n < 60 * 20 && (x1 - pl.P[0]) * Math.sign(x1 - x0) > 0.3; n++) { pl.step(1, 0, yaw, 0, 0, 1 / 60); assert.ok(pl.P[1] > -50 && Math.abs(pl.P[1] - fy) < 0.6 && Math.abs(pl.P[2] - z0) < 0.2, `${at}: ${nm}, side ${side}: respawned / fell / left the wall line at ${[pl.P[0], pl.P[1], pl.P[2]]}`); }
+        assert.ok(n < 60 * 20 && pl.P[6] == 1, `${at}: ${nm}, side ${side}: stuck at x ${pl.P[0] - E} after ${n} steps`); hugs++;
+      }
       pl.setWorld(worldBox(m), [0, -100, 0]);
       pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
       for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
@@ -223,10 +234,11 @@ const run = async (t) => {
     }
     assert.ok(maxDy < 0.12, `floor deviation ${maxDy}`);
     sdfInit(new Float32Array(8), [2, 2, 2], [0, 0, 0], 1, false); sdfPlugs([]); // leave a neutral grid behind
-    HAND = `${picks.length} seeds, both orders, grids ${(nSamp / 1000).toFixed(0)}k samples in all, overlap ${ov.toFixed(2)} m, ${steps} steps there and back, max floor deviation ${maxDy.toFixed(3)} m; no-core control: clearance ${plug.toFixed(2)} m at the tunnel mouth (the plug)`;
+    assert.equal(hugs, 4 * 4 + 2 * 4, 'wall-hugging walks: 4 seeds END first + 2 hall first, 2 directions x 2 sides');
+    HAND = `${picks.length} seeds, both orders, ownership-plane clearance min ${minC.toFixed(3)} m (bound 2 R - k/4 = ${(2 * R - 0.025).toFixed(3)}, R ${R}), ${hugs} wall-hugging walks, grids ${(nSamp / 1000).toFixed(0)}k samples in all, overlap ${ov.toFixed(2)} m, ${steps} steps there and back, max floor deviation ${maxDy.toFixed(3)} m; no-core control: clearance ${plug.toFixed(2)} m at the tunnel mouth (the plug)`;
     stats.hand = HAND;
   });
-  await t('hall: source purity: imports only util.js and layout.js, no DOM / Math.random, and only rooms.js imports it (the page does not reach it: stream.js and main.js stay clear)', () => {
+  await t('hall: source purity: imports only util.js and layout.js, no DOM / Math.random, and only rooms.js imports it (the page builds the hall since ce343b8, but through rooms.js: stream.js and main.js never import hall.js)', () => {
     const src = readFileSync(new URL('../src/hall.js', import.meta.url), 'utf8');
     assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((q) => q[1]), ['./util.js', './layout.js']);
     assert.ok(!/Math\.random|document\.|window\.|navigator\./.test(src));

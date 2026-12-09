@@ -32,8 +32,11 @@
 //   MOON), starting .75 m above the floor patch, padded .25 m, ending in a collapse hole / oculus / blade mouth; below y 3.8 it stays within .75 m
 //   of the room's own cell (neighbour walls are >= 1.25 m of rock there), above it may cross the neighbour's roof rock.
 import { CELL, DX, DZ, LH, HALL } from './gen.js';
-import { hallPrims, hallSector } from './hall.js';
+import { hallPrims, hallSector, CORE_X0 } from './hall.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
+// The END tunnel's closed east end, past the seam plane x = fin.x: the hall's grid owns x >= fin.x + CORE_OFF (its core, sdf.js), west of that plane the END's own grid answers and its closed end must stay clear of the walker there:
+// WR = the walker radius (src/player.js R), CORE_OFF = the hall core plane past the seam (CORE_X0 samples from the sector origin ORG[0], seam at HALL.x0 in the hall frame = .12 m), OVR = CORE_OFF + 2 WR (a full radius for the capsule, one more for the probe / weathering / blend slack): clearance >= 2 WR = .6 m at the plane; < the sector's 1 m east skirt, so the cap stays inside the grid
+export const WR = 0.3, CORE_OFF = ORG[0] + CORE_X0 * VOX - HALL.x0, OVR = CORE_OFF + 2 * WR;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
   HW = [0, 1.2, 2], DT = [0, 2.75, 3], AW = [0, 1.8, 2.5], YAW = [-1.5708, 0, 1.5708, 3.1416], SX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const t = i * Math.PI / 4, o = i & 1, a = (i + (o ? 3 : 4)) * Math.PI / 4, n = [Math.round(Math.cos(a)), Math.round(Math.sin(a))], c = o ? [2.4 * Math.sign(Math.cos(t)), 2.4 * Math.sign(Math.sin(t))] : [3.4 * Math.round(Math.cos(t)), 3.4 * Math.round(Math.sin(t))]; return { c, n, p: [c[0] + 0.2 * n[0], c[1] + 0.2 * n[1]] }; }), // END ring of 8 standing slabs round the ring centre: slab centre, unit normal of its face toward the centre (a pinwheel on the diagonals), glyph point on that face (the stone shader rebuilds the same table from ring[0])
@@ -111,7 +114,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     const [ex, ez] = dp(d0), q = rp(ex, ez, d0.side, -2.6, 0.5, -aw0, aw0);
     bx(A, 1, q[0], q[1], fy, ch, q[2], q[3]);
     BL.push(rp(ex, ez, d0.side, -5, 0.5, -aw0 - 0.5, aw0 + 0.5));
-    bx(A, 1, E - 2.5, fn.x + 0.5, fy, fn.h, fn.z - fn.w / 2, fn.z + fn.w / 2); // the great-hall door (maze.fin): an ordinary socket on the seam plane x = E: a tunnel through the east wall (overlaps the court .5 m) to .5 m past the plane, closed beyond (the hall owns the east), floor = the court's fy, top fin.h (3.25; the maze's own type-2 doors stay 3 m: DT)
+    bx(A, 1, E - 2.5, fn.x + OVR, fy, fn.h, fn.z - fn.w / 2, fn.z + fn.w / 2); // the great-hall door (maze.fin): an ordinary socket on the seam plane x = E: a tunnel through the east wall (overlaps the court .5 m) to OVR (.72 m) past the plane, closed beyond (the hall owns the east), floor = the court's fy, top fin.h (3.25; the maze's own type-2 doors stay 3 m: DT)
     FR.push([X + 2, X + 4.1, Z + 2, S - 2]);
   } else {
     if (hub) {
