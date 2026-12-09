@@ -170,9 +170,12 @@ const run = async (t) => {
     assert.ok(W.includes('var kr=vec2(1.);if h{kr=vec2(' + HALL_PEN[0] + ',' + HALL_PEN[1] + ')*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);}') && W.includes('*sqrt((f32(k)+.5)/6.)*.0052*kr,'), 'hall-only kernel');
     const pen = (b) => { const m = lightMatrix(MOON, b); return [[0, 4, 8], [1, 5, 9]].map(([i, j, k]) => V1.SM_R * 2 / Math.hypot(m[i], m[j], m[k])); }, v1 = pen(V1.SM_BOX);
     assert.ok(HALL_PEN.every((p, i) => Math.abs(p - v1[i]) < 6e-4) && v1[0] > 0.1 && v1[0] < 0.3 && v1[1] > 0.1 && v1[1] < 0.4, `HALL_PEN ${HALL_PEN} = v1's ${v1} m`);
-    for (const hb of [hallBox(gen(1)), [[-27, 0, -11.6], [29, 24, 11.6]]]) { // the kernel in metres on the hall's actual map = v1's, for any hall box: uv radius .0052 x (PEN x |row| x .5 / .0052) x span (2 / |row|)
-      const m = lightMatrix(MOON, hb.map((c, i) => c)), uvr = [[0, 4, 8], [1, 5, 9]].map(([i, j, k]) => HALL_PEN[i ? 1 : 0] * Math.hypot(m[i], m[j], m[k]) * 0.5);
-      assert.ok(uvr.every((r, i) => Math.abs(r * 2 / Math.hypot(m[i], m[i + 4], m[i + 8]) - HALL_PEN[i]) < 1e-9), 'world radius = HALL_PEN'); }
+    for (const hb of [hallBox(gen(1)), [[-27, 0, -11.6], [29, 24, 11.6]]]) { // the kernel in metres on the hall's actual map = v1's, for any hall box: the shader's uv radius (.0052 x kr, kr = PEN x |row| x .5 / .0052) must equal the uv distance the real matrix puts between a point and the point HALL_PEN metres away along that map axis (the uv maps clip x by .5)
+      const m = lightMatrix(MOON, hb), clip = (r, p) => m[r] * p[0] + m[r + 4] * p[1] + m[r + 8] * p[2] + m[r + 12], p0 = [3, 5, -2];
+      for (const ax of [0, 1]) {
+        const row = [m[ax], m[ax + 4], m[ax + 8]], len = Math.hypot(...row), uvr = 0.0052 * (HALL_PEN[ax] * len * (0.5 / 0.0052)), p1 = p0.map((c, i) => c + HALL_PEN[ax] * row[i] / len), duv = 0.5 * (clip(ax, p1) - clip(ax, p0));
+        assert.ok(Math.abs(duv - uvr) < 1e-9 * Math.max(1, len), `map axis ${ax}: kernel uv radius ${uvr} vs HALL_PEN ${HALL_PEN[ax]} m on the real matrix (${duv})`);
+      } }
     const r = src('render.js'); assert.ok(/const smh = device\.createTexture\(\{ size: \[SMS, SMS\], format: 'depth16unorm'/.test(r), 'the hall map keeps Q.sm: v1\'s world penumbra is reproduced by the kernel, not by a bigger map (no extra GPU memory)');
     const tap3 = '(sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002))';
     assert.ok(P.includes(`let l=select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.);`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');

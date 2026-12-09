@@ -35,15 +35,17 @@ export default async (t) => {
     dec.draws.forEach(([, , c, f], k) => { for (let i = f; i < f + c; i++) { const a = Array.from(dec.inst.subarray(i * 12, i * 12 + 12)); rows.push(['d' + k, a[0] - D[0], a[1] - D[1], a[2] - D[2], ...a.slice(3, 7), a[7] - D[1], ...a.slice(8)]); } });
     return rows;
   };
-  await t('hallgrow: the growth is the same in two mazes (END floor 0 and .25) apart from the offset, and equals the pinned hash', () => {
-    // same offset D, different maze: identical. Another offset (z 20 -> 12, or the END floor .25 -> 0): the field's stone detail is keyed to the WORLD position (weathering hash, field.js), so a surface differs by millimetres and some accept tests flip: the same rules and seed, kinds within 30 % (flowers live on a narrow band of baked openness)
-    const [a, c, b, e] = [1, 6, 5, 2].map((s) => hall(s)), A = local(a), C = local(c);
-    assert.deepEqual(a.D, c.D); assert.equal(A.length, C.length); assert.ok(A.length > 1000, 'a populated hall: ' + A.length);
-    A.forEach((r, i) => r.forEach((v, j) => assert.ok(j ? Math.abs(v - C[i][j]) < 5e-3 : v == C[i][0], `row ${i} col ${j}: ${v} vs ${C[i][j]}`)));
+  await t('hallgrow: the growth is the same in four mazes (three D, END floor 0 and .25) in hall-local coordinates, to 1e-3 m with equal counts, and equals the pinned hash', () => {
+    // the hall is the same in every maze, in its LOCAL frame (v1's streams, the field and the grid taken with the hall noise offset D): in four mazes with three distinct D (both END floor heights) the per-kind counts are exactly equal and every instance equals the reference instance (maze seed 1) to 1e-3 m. Tolerance: instances are stored as float32 world positions (|world| < 512 m: ulp <= 3.1e-5) and taken back by subtracting D in double, so the round trip costs at most about 3e-5; 1e-3 leaves 30x for that and still fails on any real shift (the pinned hash below is 1 cm)
+    const [a, c, b, e] = [1, 6, 5, 2].map((s) => hall(s)), A = local(a), TOL = 1e-3;
+    assert.deepEqual(a.D, c.D); assert.ok(A.length > 1000, 'a populated hall: ' + A.length);
     assert.notEqual(a.D[1], b.D[1], 'the other maze has the other END floor height'); assert.notEqual(a.D[2], e.D[2]);
-    for (const o of [b, e]) {
-      const k = (x) => [...x.g.fl.draws, ...x.g.dec.draws].map((d) => d[2]);
-      k(a).forEach((v, i) => assert.ok(Math.abs(v - k(o)[i]) <= (i == 2 ? 0.5 : 0.3) * v + 2, `kind ${i}: ${v} vs ${k(o)[i]}`));
+    assert.ok(new Set([a, c, b, e].map((x) => x.D.join())).size >= 2, 'at least two distinct D');
+    const k = (x) => [...x.g.fl.draws, ...x.g.dec.draws].map((d) => d[2]);
+    for (const [name, o] of [['seed 6 (same D)', c], ['seed 5', b], ['seed 2', e]]) {
+      assert.deepEqual(k(o), k(a), `${name} D ${o.D}: per-kind counts differ from the reference`);
+      const O = local(o); assert.equal(O.length, A.length);
+      A.forEach((r, i) => r.forEach((v, j) => assert.ok(j ? Math.abs(v - O[i][j]) <= TOL : v == O[i][0], `${name} D ${o.D}: row ${i} kind ${r[0]} col ${j}: ${v} vs ${O[i][j]}`)));
     }
     const h = createHash('sha1'); for (const r of A) h.update(r[0] + r.slice(1).map((v) => Math.round(v * 100)).join(','));
     const dg = h.digest('hex'); assert.equal(dg, PIN, 'pinned growth hash, now ' + dg);
