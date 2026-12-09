@@ -18,7 +18,18 @@ export function settleDecision(readings, limitMs) {
   return { done: false, settled: false, ms: Math.round(last.t), scale: last.scale };
 }
 export const settleText = (d) => (d.settled === null ? '' : d.settled ? `settled in ${d.ms} ms` : `NOT SETTLED (scale ${Number.isFinite(d.scale) ? d.scale.toFixed(2) : 'n/a'} after ${d.ms} ms)`);
-export const overloadTag = (ms) => (Number.isFinite(ms) && ms > OVERLOAD_MS ? 'OVERLOADED' : '');
+// Frame-average catch-up (window.__ms is a 60-frame average that still holds the slow frames of the teleport / build): after the settle decision, poll it every SETTLE_POLL_MS until it is at or below OVERLOAD_MS, for at most MS_SETTLE_MS.
+export const MS_SETTLE_MS = 5000;
+// Pure. readings = [{ t (ms since the wait began), ms }]. { done, recovered, ms (wait so far), value }: done and recovered when the last value is finite and <= OVERLOAD_MS; done and not recovered at/after the limit; else keep polling.
+export function msDecision(readings, limitMs = MS_SETTLE_MS) {
+  const last = readings.length ? readings[readings.length - 1] : { t: 0, ms: NaN };
+  const r = { ms: Math.round(last.t), value: last.ms };
+  if (Number.isFinite(last.ms) && last.ms <= OVERLOAD_MS) return { done: true, recovered: true, ...r };
+  if (last.t >= limitMs) return { done: true, recovered: false, ...r };
+  return { done: false, recovered: false, ...r };
+}
+export const msText = (d) => (d.done && !d.recovered ? `ms/frame not recovered after ${d.ms} ms` : '');
+export const overloadTag =(ms) => (Number.isFinite(ms) && ms > OVERLOAD_MS ? 'OVERLOADED' : '');
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
 // The options shots.mjs reads from argv (A = process.argv.slice(2)). Moved as-is from shots.mjs; the one change: --poses without --seed loads seed DEFAULT_SEED instead of a random maze per page.
 export function parseArgs(A) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, settleDecision, settleText, overloadTag } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -164,6 +164,15 @@ const run = async (t) => {
     const no = settleDecision([{ t: 0, scale: 0.5 }, { t: 45010, scale: 0.55 }], 45000); assert.equal(no.done, true); assert.equal(no.settled, false); assert.equal(settleText(no), 'NOT SETTLED (scale 0.55 after 45010 ms)');
     const off = settleDecision([{ t: 0, scale: 0.5 }], 0); assert.deepEqual([off.done, off.settled], [true, null]); assert.equal(settleText(off), '');
     assert.equal(settleDecision([{ t: 0, scale: NaN }], 1000).done, false); assert.equal(settleText(settleDecision([{ t: 1000, scale: NaN }], 1000)), 'NOT SETTLED (scale n/a after 1000 ms)');
+  });
+  await t('args: frame-average catch-up: recovered at or below 50 ms/frame, not recovered after MS_SETTLE_MS, polling in between', () => {
+    assert.equal(MS_SETTLE_MS, 5000);
+    assert.deepEqual(msDecision([{ t: 0, ms: 20 }]), { done: true, recovered: true, ms: 0, value: 20 }); assert.equal(msDecision([{ t: 0, ms: 50 }]).recovered, true);
+    const rd = [{ t: 0, ms: 130 }, { t: 250, ms: 90 }]; assert.equal(msDecision(rd).done, false);
+    rd.push({ t: 1500.2, ms: 30 }); const ok = msDecision(rd); assert.equal(ok.recovered, true); assert.equal(ok.ms, 1500); assert.equal(msText(ok), '');
+    const no = msDecision([{ t: 0, ms: 130 }, { t: 5000, ms: 120 }]); assert.deepEqual([no.done, no.recovered], [true, false]); assert.equal(msText(no), 'ms/frame not recovered after 5000 ms');
+    assert.equal(msDecision([{ t: 4999, ms: 120 }]).done, false); assert.equal(msDecision([{ t: 0, ms: NaN }]).done, false); assert.equal(msDecision([{ t: 9, ms: 500 }], 9).recovered, false);
+    assert.equal(msText(msDecision([{ t: 0, ms: 130 }])), '', 'no text while still polling');
   });
   await t('args: overload tag above 50 ms/frame only', () => {
     assert.equal(overloadTag(50), ''); assert.equal(overloadTag(50.1), 'OVERLOADED'); assert.equal(overloadTag(1000), 'OVERLOADED'); assert.equal(overloadTag(16.7), ''); assert.equal(overloadTag(NaN), ''); assert.equal(overloadTag(undefined), '');

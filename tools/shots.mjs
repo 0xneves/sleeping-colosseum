@@ -34,7 +34,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, settleDecision, settleText, overloadTag, SETTLE_POLL_MS } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
@@ -187,9 +187,13 @@ try {
     const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = [...(vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), ...tps.map((t, i) => { const c = t.split(',').map(Number); V['tp' + (i + 1)] = { name: 'tp' + (i + 1), room: m.end, position: c.slice(0, 3), yaw: c[3], pitch: c[4], fov: c[5] ?? 0.7 }; return 'tp' + (i + 1); })], r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
+    // Same mechanism as the pose / walk page loads (see shoot, walkSeed): the wake capture starts before the navigation and runs through ready, the frames after it, the settle and frame-average waits; it is stopped (in-flight capture awaited) only right before the real screenshot, and restarted after it for the next view's teleport.
+    let stopWake = keepAwake();
+    try {
     await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}${budget ? '&b=' + budget : ''}`, { waitUntil: 'load' });
     for (const [i, n] of viewNames.entries()) {
       const t1 = performance.now();
+      if (!stopWake) stopWake = keepAwake();
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
       await waitReady(`seed ${seed} view ${n}`, 50, () => '', false); // any failure here ends as a ready timeout (as before: no detached retry)
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
@@ -199,15 +203,18 @@ try {
       const readCanvas = () => page.evaluate(() => { const c = document.querySelector('canvas'); return c && { w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight, dpr: devicePixelRatio }; }).catch(() => null);
       let cv = await readCanvas(); const firstScale = canvasScale(cv), ts = performance.now(), rd = [{ t: 0, scale: firstScale }];
       let sd = settleDecision(rd, settle);
-      if (!sd.done) {
-        const stopSettle = keepAwake();
-        try { while (!sd.done) { await sleep(SETTLE_POLL_MS); cv = await readCanvas(); rd.push({ t: performance.now() - ts, scale: canvasScale(cv) }); sd = settleDecision(rd, settle); } } finally { await stopSettle(); }
-      }
+      while (!sd.done) { await sleep(SETTLE_POLL_MS); cv = await readCanvas(); rd.push({ t: performance.now() - ts, scale: canvasScale(cv) }); sd = settleDecision(rd, settle); }
+      // Then let the 60-frame average catch up (at most MS_SETTLE_MS), so OVERLOADED means the page really was slow at the shot.
+      const tm = performance.now(), mr = [{ t: 0, ms: await page.evaluate(() => window.__ms) }];
+      let md = msDecision(mr);
+      while (!md.done) { await sleep(SETTLE_POLL_MS); mr.push({ t: performance.now() - tm, ms: await page.evaluate(() => window.__ms) }); md = msDecision(mr); }
+      await stopWake(); stopWake = null;
       const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
       writeFileSync(file, png);
-      const msf = await page.evaluate(() => window.__ms), st2 = settleText(sd), ov = overloadTag(msf);
-      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${ov ? ' ' + ov : ''} -> ${file}`);
+      const msf = await page.evaluate(() => window.__ms), st2 = settleText(sd), ov = overloadTag(msf), mt = msText(md);
+      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${mt ? ' (' + mt + ')' : ''}${ov ? ' ' + ov : ''} -> ${file}`);
     }
+    } finally { if (stopWake) await stopWake(); }
     const d = await page.evaluate(() => { const b = window.__dbg; return b && { ttfw: b.ttfw, frames: b.frames, pumpAvg: b.pump / b.pumpN, pumpMax: b.pumpMax, rooms: b.rooms.map((r) => ({ id: r.id, arch: r.arch, v: r.v, t: r.t, frames: r.frames, st: r.stages.map((x) => x.join(':')).join(' ') })) }; });
     if (d) { console.log(`seed ${seed} DEV: first walkable ${d.ttfw?.[0]} ms after navigation (${d.ttfw?.[1]} ms after the renderer was ready) | pump per frame avg ${d.pumpAvg.toFixed(2)} max ${d.pumpMax.toFixed(2)} ms over ${d.frames} frames | ${d.rooms.length} rooms built`); for (const r of d.rooms) console.log(`   room ${r.id} ${r.arch}: ${r.v} v ${r.t} t, ${r.frames} frames | stage:frames:ms ${r.st}`); }
     for (const l of logs) console.log('   ' + l);
