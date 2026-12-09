@@ -52,6 +52,7 @@ export const V1 = {
   BLOOM: 0.05, // shaders.js:476 (v2: .06)
   SPEC: [0.05, 0.14], // specular scale dry / wet: shaders.js:338 (v2: .022, .12); v1 also has no desaturation of key + bounce (shaders.js:340, v2: mix(kb, luma, .55))
   SKY_BAND: [0.35, 0.8, 0.5], // sky milky-band axis (not normalised): shaders.js:418 (v2: the moon-relative vector (-moon.z * .7, .75, moon.x * .7), normalised)
+  OCC: 0.85, // contact occlusion 1 - OCC * a: shaders.js:217 (v2 rooms: max(1 - 1.2 a, .06)); the hall's occ() takes it by its flag
   GLOWK: 3.3, // fungi light on stone, gc = glc(GL) * GLOWK * oc.x: shaders.js:176, 339 (v2 rooms: 1.6); the hall's shade takes it by its flag
   GLOW_R: 5, // the fungi light's splat radius, light.js:55 (v2 rooms: 4); the hall bakes it
   SM_R: 0.0013, // moon-shadow PCF kernel radius in uv of the 4096^2 map: shaders.js:205 (v2: .0052 uv of Q.sm^2)

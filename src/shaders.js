@@ -226,7 +226,7 @@ fn occ(p:V3,n:V3)->V3{
 var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
-return vec3(max(1.-1.2*a,.06),max(o.x,o.y),o.y);}
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;return vec3(select(max(1.-1.2*a,.06),1.-.85*a,hl),max(o.x,o.y),o.y);} // hl: the great hall's contact occlusion is v1's (97kb-giant shaders.js:217), not the maze retune
 // ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed. A seed hash picks one of four constructions (so the END ring differs from seed to seed): five open spiral arms with a quarter missing; a crescent (seeded radius, opening and rotation) with a dot; a stem with branches leaning outward, different on each side; a winding chain of four dots joined by lines. Seeded parameters inside each; no letters, no mirror axis, no centre mark. sgl = distance to the nearest line in glyph units (9 = off the face; the depth and facing cut-offs are smooth); c = (position, size), f = (surface normal, seed); size 0 = none.
 fn sar(v:V2,r:f32,a:f32,w:f32)->f32{let g=abs(fract((atan2(v.y,v.x)-a)/6.2832+.5)-.5)*6.2832;let k=max(g,w);return length(length(v)*vec2(cos(g),sin(g))-r*vec2(cos(k),sin(k)));}
 fn sgm(p:V2,a:V2,b:V2)->f32{let l=b-a;return length(p-a-l*clamp(dot(p-a,l)/dot(l,l),0.,1.));}
@@ -340,7 +340,7 @@ al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
-al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),vec3(.46,.48,.52),st)*(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.));
+al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),vec3(.46,.48,.52),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),select(1.,1.-ss(hx+.3,hx+3.7,p.x),hl)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
 al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*(.6+1.3*hr(RP[rb()+2u].z,6.,5.)),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
