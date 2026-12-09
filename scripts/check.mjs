@@ -208,6 +208,7 @@ await suite('./hallgrow.test.mjs');
 await suite('./hallskin.test.mjs');
 await suite('./halllight.test.mjs');
 await suite('./stream.test.mjs');
+await suite('./setpiece.test.mjs');
 await suite('./boot.test.mjs');
 await suite('./sector.test.mjs');
 console.log(`${pass} passed, ${fail} failed, ${soft} soft-failed`);

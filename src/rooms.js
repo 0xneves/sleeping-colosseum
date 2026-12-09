@@ -298,7 +298,7 @@ export const hallId = (m) => m.rooms.length;
 const hc = new WeakMap();
 export const hallRec = (m) => {
   let h = hc.get(m);
-  if (!h) { const F_ = m.fin, id = hallId(m); hc.set(m, h = { id, hall: 1, arch: 'hall', x: m.W, z: (F_.z + HALL.z0) / CELL, w: (F_.D[0] + HALL.x1) / CELL - m.W, d: (HALL.z1 - HALL.z0) / CELL, doors: [{ side: 3, cx: m.W, cz: F_.row, type: 2, to: m.end }], gate: { side: 1, cx: F_.cx, cz: F_.row, type: 2, to: id } }); }
+  if (!h) { const F_ = m.fin, id = hallId(m); hc.set(m, h = { id, hall: 1, arch: 'hall', x: m.W, z: (F_.z + HALL.z0) / CELL, w: (F_.D[0] + HALL.x1) / CELL - m.W, d: (HALL.z1 - HALL.z0) / CELL, box: [m.W * CELL, F_.D[0] + HALL.x1, F_.z + HALL.z0, F_.z + HALL.z1], doors: [{ side: 3, cx: m.W, cz: F_.row, type: 2, to: m.end }], gate: { side: 1, cx: F_.cx, cz: F_.row, type: 2, to: id } }); }
   return h;
 };
 export const roomInfo = (m, id) => id == hallId(m) ? hallInfo(m) : roomsOf(m).info[id];

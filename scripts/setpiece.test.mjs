@@ -1,0 +1,87 @@
+// The set-piece unit (src/stream.js `unit`): the hall is the first PART of the one unit outside m.rooms (part ids m.rooms.length + index). (a) GOLDEN: with parts = [hall] the streaming layer behaves exactly as it did before the parts existed:
+// one hash per seed (60) over a walk spawn -> END -> hall -> back -> far side (the build queue, evictions, live set, RESIDENT flag, LRU, shells, plugs, rescue, shadow windows after every update) and over a lattice of probes (roomAt, door tables, cores, hall box),
+// recorded at the commit before the refactor (37ad9cf). (b) a SYNTHETIC second part injected here only proves the mechanism is real: its own id, footprint, RESIDENT bit, and removing it restores the golden hashes.
+import assert from 'node:assert/strict';
+import { gen as gen0, CELL, HALL } from '../src/gen.js';
+import { roomSector, roomInfo, hallRec } from '../src/rooms.js';
+import { gate, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, rescue, needed } from '../src/stream.js';
+
+const GOLD = [502283831,1131297361,2751637456,2347774237,9157846,2324061354,2518811404,2643573805,1514484438,807665786,833658585,1689452389,3887109202,2042954594,3471600031,2998115832,2614418283,2809329511,1366717079,404485128,3194189771,4268952562,3238678639,3091258687,3715024309,1188961057,2914302740,2102652075,3125538666,1987496899,3775969436,3734678479,3839621566,3189095102,1414539566,356371813,1035814170,687357463,2648263718,2976646453,1410240055,3763682619,176731192,1060875274,108767747,2884641117,300192678,3611420777,1353791367,2001722831,3736571787,2174756738,3250621370,880141760,96762195,3900922893,1561941639,1811684969,674611939,1975115583];
+const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
+const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
+const route = (m) => { const P = m.path, pts = []; for (let i = 0; i < P.length - 1; i++) { const d = m.rooms[P[i]].doors.find((q) => q.to == P[i + 1]); pts.push(mid(m, P[i]), doorAt(d)); } pts.push(mid(m, P.at(-1))); return [...pts, ...[...pts].reverse()]; };
+const steps = (pts) => { const o = []; for (let i = 0; i + 1 < pts.length; i++) { const [a, b] = pts[i], [c, d] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b))); for (let k = 0; k < n; k++) o.push([a + (c - a) * k / n, b + (d - b) * k / n]); } return o; };
+const fnv = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h; };
+const arr = (f) => Array.from(f, (v) => +v.toFixed ? +v.toFixed(6) : v);
+const golden = (s) => {
+  const was = gate.hall; gate.hall = 1;
+  try {
+    const m = gen0(seedOf(s), undefined, undefined, 1), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, o = [], info = (id) => roomInfo(m, id);
+    const P = route(m), fwd = P.slice(0, P.length / 2), pts = [...fwd, [X - 4, F.z], [X + 10, F.z], [X + 40, F.z], [X + 10, F.z], [X - 4, F.z], ...P.slice(P.length / 2)];
+    const st = mk(), have = new Set(), q = [];
+    steps(pts).forEach(([x, z], i) => {
+      const r = update(st, m, x, z, new Set([...have, ...q]), undefined, i % 2 ? i * 0.37 : undefined);
+      o.push(['u', r.cur, r.live, r.hall, r.nm, r.nh, r.queue, r.evict, Object.entries(r.dn), Object.entries(r.dw).map(([k, v]) => [k, +v.toFixed(6)]), [...st.use], st.hp ?? 0]);
+      o.push(['sb', arr(shadowBox(m, r.live).flat(1)), hallWin(m, r.live), hallWin(m, [])]);
+      if (i % 5 == 0) { o.push(['sh', shellsOf(m, r.live, 6, x, z)]); const ss = new Map(); o.push(['st', shellTick(m, ss, r.live, new Set(have), x, z, 1, 0), [...ss]]); }
+      const pb = new Set(have); o.push(['pl', JSON.stringify(plugsOf(m, info, r.live, pb)), JSON.stringify(plugsOf(m, info, r.live, new Set([...pb, N]))), JSON.stringify(gateQuad(m, info, r.live, pb)), JSON.stringify(gateQuad(m, info, r.live, new Set([...pb, N])))]);
+      o.push(['rs', [E, N, r.cur].map((id) => { const jb = { id, c: { rd: 1 }, w: 0, j: { sw() {} } }; return [!!needed(r, id), !!rescue(jb, 1e4, r)]; })]);
+      for (const id of r.evict) have.delete(id);
+      for (const id of r.queue) if (!q.includes(id)) q.push(id);
+      for (let k = q.length - 1; k >= 0; k--) if (!r.live.includes(q[k])) q.splice(k, 1);
+      if (i % 3 == 0) q.splice(0, 1).forEach((id) => have.add(id));
+    });
+    const pr = []; // a fixed lattice of roomAt probes: maze cells at y 0 / 6.5, END, seam, hall interior and edges, outside
+    for (let cz = 0; cz < m.H; cz += 2) for (let cx = 0; cx < m.W; cx += 2) pr.push([cx * CELL + 4, cz * CELL + 4, 0], [cx * CELL + 4, cz * CELL + 4, 6.5]);
+    for (const dx of [-8, -0.01, 0, 0.01, 5, 20, 40, 57, F.D[0] + HALL.x1 - X - 0.01, F.D[0] + HALL.x1 - X, F.D[0] + HALL.x1 - X + 5]) for (const dz of [-30, HALL.z0 - 0.01, HALL.z0, 0, HALL.z1 - 0.01, HALL.z1, 30]) for (const y of [0, 9]) pr.push([X + dx, F.z + dz, y]);
+    pr.push([-1, 4, 0], [4, -1, 0], [X + 20, -50, 0], [mid(m, E)[0], mid(m, E)[1], 0]);
+    o.push(['ra', pr.map(([x, z, y]) => roomAt(m, x, z, y))]);
+    gate.hall = 0; o.push(['r0', pr.map(([x, z, y]) => roomAt(m, x, z, y)), nbrs(m, E), update(mk(), m, X + 2, F.z).cur]); gate.hall = 1;
+    const hr = hallRec(m), hs = roomSector(m, N), es = roomSector(m, E);
+    o.push(['nb', nbrs(m, E), nbrs(m, N), JSON.stringify(m.rooms[E].doors), JSON.stringify(hr.doors), JSON.stringify(hr.gate), JSON.stringify([hr.id, hr.x, hr.z, hr.w, hr.d, hr.hall, hr.arch])]);
+    o.push(['co', JSON.stringify(coreOf(hs, hr)), JSON.stringify(coreOf(es, m.rooms[E])), JSON.stringify(coreOf(roomSector(m, m.spawn), m.rooms[m.spawn]))]);
+    o.push(['hb', arr(hallBox(m).flat(1)), arr(shadowBox(m, [E]).flat(1)), arr(shadowBox(m, [m.spawn, N]).flat(1)), arr(shadowBox(m, []).flat(1)), hallWin(m, [N]), hallWin(m, [E])]);
+    o.push(['qa', JSON.stringify(plugsOf(m, info, [E], new Set())), JSON.stringify(plugsOf(m, info, [E], new Set([N]))), JSON.stringify(gateQuad(m, info, [E], new Set([N]))), JSON.stringify(gateQuad(m, info, [N], new Set([N]))), JSON.stringify(plugsShell(m, info, [E], new Set([E]), [N]))]);
+    return fnv(JSON.stringify(o));
+  } finally { gate.hall = was; }
+};
+
+const run = async (t) => {
+  await t('setpiece: GOLDEN, parts = [hall]: the streaming state of a walk spawn -> END -> hall -> back, hall gate on, 60 seeds, hashes equal the ones recorded before the parts refactor', () => {
+    assert.equal(GOLD.length, 60);
+    assert.deepEqual(unit.parts(gen0(1)).map((p) => p.hall), [1], 'the unit is the hall alone');
+    for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s}`);
+  });
+  await t('setpiece: a SYNTHETIC second part (injected here only): own id and footprint, resident independently of the hall, removing it restores the golden hashes', () => {
+    const was = unit.parts, ids = [];
+    try {
+      for (const s of [0, 7, 21]) {
+        const m = gen0(seedOf(s), undefined, undefined, 1), N = m.rooms.length, F = m.fin, X = m.W * CELL, hall = hallRec(m), hx1 = hall.box[1];
+        const fake = { id: N + 1, hall: 1, x: hx1 / CELL, z: hall.z, w: 2, d: hall.d, doors: [], box: [hx1 + 8, hx1 + 8 + 2 * CELL, hall.box[2], hall.box[3]] }; // east of the hall's far wall, own box, no door, no END gate
+        unit.parts = () => [hall, fake];
+        gate.hall = 1;
+        assert.deepEqual(unit.parts(m).map((p) => p.id), [N, N + 1], 'part ids are consecutive from m.rooms.length');
+        assert.equal(roomAt(m, X + 20, F.z), N, 'inside the hall: the hall'); assert.equal(roomAt(m, hx1 + 9, F.z), N + 1, 'inside the fake part: its id'); assert.equal(roomAt(m, hx1 + 2, F.z), -1, 'between the two footprints: outside');
+        assert.equal(roomAt(m, hx1 + 9, F.z, 9), N + 1, 'any y'); assert.equal(roomAt(m, hx1 + 9, hall.box[3] + 0.01), -1, 'past its z edge');
+        gate.hall = 0; assert.equal(roomAt(m, hx1 + 9, F.z), -1, 'gate off: no part claims anything'); gate.hall = 1;
+        const st = mk(), r = update(st, m, hx1 + 9, F.z);
+        assert.equal(r.cur, N + 1); assert.ok(r.live.includes(N + 1) && !r.live.includes(N)); assert.deepEqual(r.res, [N, N + 1]);
+        assert.equal(st.hp, 2, 'only the fake part is marked RESIDENT (bit 1), the hall (bit 0) is not');
+        const [sx, sz] = mid(m, m.spawn), far = update(st, m, sx, sz, new Set(), 3);
+        assert.ok(far.live.includes(N + 1) && !far.evict.includes(N + 1) && !far.live.includes(N), 'the fake part stays live at the tail, never in evict; the hall (never live) does not appear');
+        assert.equal(far.live.at(-1), N + 1); assert.ok(far.live.filter((id) => id < N).length >= 1);
+        const jb = { id: N + 1, c: { rd: 1 }, w: 0, j: { sw() {} } }; assert.ok(!rescue(jb, 1e4, { ...far, nm: 2, live: [N + 1] }), 'a resident part is never rescued');
+        assert.deepEqual(shadowBox(m, [N + 1, N]), shadowBox(m, []), 'the maze window ignores every part'); assert.ok(hallWin(m, [N + 1]) && !hallWin(m, []));
+        ids.push(N);
+      }
+    } finally { unit.parts = was; gate.hall = 0; }
+    assert.equal(ids.length, 3);
+    for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s} after removing the fake part`);
+  });
+};
+export default run;
+if (process.argv[1] && process.argv[1].endsWith('setpiece.test.mjs')) {
+  let p = 0, f = 0;
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 90)); } catch (x) { f++; console.log('FAIL', n.slice(0, 90), x.stack.split('\n').slice(0, 3).join(' | ').slice(0, 500)); } });
+  console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
+}

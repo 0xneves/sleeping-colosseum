@@ -2,7 +2,7 @@
 // LIVE SET = the rooms that are built or queued. current room + ring 1 (door neighbours) always; ring 2 (neighbours of ring-1 rooms) only while the walker is within PRE metres of the door that leads
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
-import { CELL, DX, DZ, LH, HALL } from './gen.js';
+import { CELL, DX, DZ, LH } from './gen.js';
 import { bakeOpen } from './light.js';
 import { roomSector, roomInfo, hallRec, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
@@ -11,14 +11,18 @@ export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
 // THE HALL GATE: gate.hall = 0 (the page's value) = the maze only, exactly as before the hall existed: roomAt is -1 east of the seam, the END has no hall neighbour, no id past m.rooms is ever live. gate.hall = 1 = the great hall is the streamed unit with id m.rooms.length (rooms.js hallRec):
 // roomAt claims its footprint, the END <-> hall door is a ring-1 relation, and the hall is RESIDENT: once live it is pinned (never in `evict`, outside the CAP rooms of the LRU). Node tests switch it on; the engine slice that builds the hall in main.js flips it (src/main.js: gate.hall = 1).
 export const gate = { hall: 0 };
-const hid = (m) => gate.hall ? m.rooms.length : -1; // the hall's id while the gate is on, else -1 (no id equals it)
-const rm = (m, id) => id == m.rooms.length ? hallRec(m) : m.rooms[id]; // the record of a room id, or the hall's
-const doorsOf = (m, id) => id == m.rooms.length ? hallRec(m).doors : gate.hall && id == m.end ? [...m.rooms[id].doors, hallRec(m).gate] : m.rooms[id].doors; // gate on: the END also has the east door to the hall (last, so the maze's own door order is unchanged)
+// THE SET-PIECE UNIT: the units outside m.rooms are the PARTS of one set piece (all share one placement, the hall's frame); part i has id m.rooms.length + i. A part is a room-like record {id, hall: 1, x, z, w, d, doors, box: [x0, x1, z0, z1] its footprint in metres (any y), gate?: the END's door to it}.
+// unit.parts(m) = the parts, today [the hall] (rooms.js hallRec); a test may swap it. They count only while the gate is on (`ps`).
+export const unit = { parts: (m) => [hallRec(m)] };
+const ps = (m) => gate.hall ? unit.parts(m) : [];
+const hid = (m) => ps(m)[0]?.id ?? -1; // the hall's id (the first part) while the gate is on, else -1 (no id equals it)
+const rm = (m, id) => m.rooms[id] ?? unit.parts(m)[id - m.rooms.length]; // the record of a room id, or of the part
+const doorsOf = (m, id) => id >= m.rooms.length ? rm(m, id).doors : gate.hall && id == m.end ? [...m.rooms[id].doors, ...ps(m).filter((p) => p.gate).map((p) => p.gate)] : m.rooms[id].doors; // gate on: the END also has the east door to each part that has one (last, so the maze's own door order is unchanged)
 // Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side. Second level (maze.cell1, only with the generator's option): y >= 6 reads level 1 (the stair is in both maps); y defaults to level 0.
 // Gate on: x from the seam plane (W*CELL) to the hall's far wall (fin.D[0] + HALL.x1) and z in [fin.z + HALL.z0, fin.z + HALL.z1) is the hall (any y); east of the seam outside that footprint stays -1 (the caller keeps its current room).
 export const roomAt = (m, x, z, y = 0) => {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
-  if (gate.hall && x >= m.W * CELL && x < m.fin.D[0] + HALL.x1 && z >= m.fin.z + HALL.z0 && z < m.fin.z + HALL.z1) return m.rooms.length;
+  for (const { id, box: b } of ps(m)) if (x >= b[0] && x < b[1] && z >= b[2] && z < b[3]) return id;
   return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : (y >= 6 && m.cell1 || m.cell)[cz * m.W + cx];
 };
 export const nbrs = (m, id) => [...new Set(doorsOf(m, id).map((d) => d.to))];
@@ -27,7 +31,7 @@ export const doorAt = (d) => [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 
 const mid = (m, id) => { const r = rm(m, id); return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
 export const mk = () => ({ use: new Map(), live: [], cur: -1, t: 0 });
 export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
-  const H = hid(m), c = roomAt(m, x, z, y), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
+  const H = hid(m), N = m.rooms.length, PI = ps(m).map((p) => p.id), c = roomAt(m, x, z, y), cur = c < 0 ? st.cur < 0 ? m.spawn : st.cur : c, cs = (a, b) => ((a - x) * Math.cos(yaw) + (b - z) * Math.sin(yaw)) / (Math.hypot(a - x, b - z) || 1), dist = (id) => { const [a, b] = mid(m, id); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); };
   const by = (a, b) => dist(a) - dist(b) || a - b, dd = (id) => Math.min(...doorsOf(m, cur).filter((d) => d.to == id).map((d) => { const [a, b] = doorAt(d); return Math.hypot(a - x, b - z) * (yaw == null ? 1 : 1.5 - cs(a, b)); })), r1 = nbrs(m, cur).sort((a, b) => dd(a) - dd(b) || a - b), must = [cur, ...r1], pre = [], dn = {}; // ring 1: by the door that leads to the room (distance x view weight): the room behind the door the walker closes on is first; dn = ring-1 room -> metres to its nearest door (no view weight: the PRE test of `urgent`); dw = ring-1 room -> that weighted distance (the order's own metric: `urgent` compares it, so the drop rule and the queue order cannot disagree)
   for (const d of doorsOf(m, cur)) {
     const [a, b] = doorAt(d);
@@ -39,13 +43,15 @@ export function update(st, m, x, z, have = new Set(), cap = CAP, yaw, y) {
   pre.sort((a, b) => ap.includes(b) - ap.includes(a) || by(a, b));
   const nh = must.length + pre.filter((q) => ap.includes(q)).length;
   st.t++; st.cur = cur;
-  for (const id of [...must, ...pre]) id == H || st.use.set(id, st.t); // the hall is not in the LRU (st.use)
+  for (const id of [...must, ...pre]) id < N && st.use.set(id, st.t); // the parts (the hall) are not in the LRU (st.use)
   const old = [...st.use.keys()].filter((id) => !must.includes(id) && !pre.includes(id)).sort((a, b) => st.use.get(b) - st.use.get(a) || a - b);
-  // RESIDENT HALL: it keeps the place the order gives it (current / ring 1 / ring 2) and the cap counts the other rooms only; once it has been live (st.hp) it stays live at the tail, so it is never in `evict`.
-  const L = [...must, ...pre, ...old], hi = L.indexOf(H), rest = L.filter((id) => id != H).slice(0, Math.max(cap, must.filter((id) => id != H).length)), live = hi >= 0 ? (st.hp = 1, [...rest.slice(0, hi), H, ...rest.slice(hi)]) : st.hp && H >= 0 ? [...rest, H] : rest, prev = st.live, keep = new Set(live);
+  // RESIDENT PARTS (the hall): each keeps the place the order gives it (current / ring 1 / ring 2) and the cap counts the maze rooms only; once a part has been live (bit id - N of st.hp) it stays live at the tail, so it is never in `evict`.
+  const L = [...must, ...pre, ...old], rest = new Set(L.filter((id) => id < N).slice(0, Math.max(cap, must.filter((id) => id < N).length)));
+  for (const id of L) if (id >= N) st.hp |= 1 << id - N;
+  const live = [...L.filter((id) => id >= N || rest.has(id)), ...PI.filter((id) => st.hp >> id - N & 1 && !L.includes(id))], prev = st.live, keep = new Set(live);
   for (const id of st.use.keys()) if (!keep.has(id)) st.use.delete(id);
   st.live = live;
-  return { cur, live, hall: H, nm: must.length, nh, dn, dw: Object.fromEntries(r1.map((id) => [id, dd(id)])), queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
+  return { cur, live, hall: H, res: PI, nm: must.length, nh, dn, dw: Object.fromEntries(r1.map((id) => [id, dd(id)])), queue: live.filter((id) => !have.has(id)), evict: prev.filter((id) => !keep.has(id)) };
 }
 // Slot preemption (main.js): the one build slot must not keep the room the walker needs behind another job's GPU wait (a readback with no timeout). A job whose wait has lasted PARK ms (jb.w = when it began, kept here) is dropped when the queue head is a
 // more urgent room (earlier in the live order) among the HEADING-FOR rooms (the first r.nh live rooms: current + ring 1 + one step through the approached door); the dropped room is not in `have` any more, so it simply queues again. A job that is not waiting is never touched.
@@ -54,7 +60,7 @@ export const PARK = 350;
 // (PARK > 2x the longest normal wait, 167 ms; urgent runs first and may drop it) leaves the wait: jb.c.cpu makes fieldG compute the grid on the CPU (evalGridG, sliced), j.sw abandons the promise (a late settle is ignored by pump).
 // The hall is `needed` like any room (the walker at the END's east door waits on it, so it is first in the queue), but it is never rescued: its CPU grid is 2.5M samples x 254 records (seconds of frames), so its readback wait is waited out.
 export const needed = (r, id) => r.live.slice(0, Math.min(2, r.nm)).includes(id);
-export const rescue = (jb, now, r) => jb.c.rd && jb.w != null && now - jb.w >= PARK && needed(r, jb.id) && jb.id != r.hall && !jb.c.cpu && (jb.c.cpu = 1, jb.j.sw(), 1);
+export const rescue = (jb, now, r) => jb.c.rd && jb.w != null && now - jb.w >= PARK && needed(r, jb.id) && !(r.res || [r.hall]).includes(jb.id) && !jb.c.cpu && (jb.c.cpu = 1, jb.j.sw(), 1);
 // Closing on the queue head: it is a ring-1 room whose door is within PRE m and nearer than the job's door (the job's room is not the current room). Such a head is dropped for even when the job is ahead of it in the live order (the live order follows the gaze, the door the walker pushes against may be another one):
 // a job that has waited PARK ms, or one on the CPU path (jb.c.cpu: not in a wait, so the rule below never reaches it, and it would hold the slot for 80..190 CPU frames), is dropped (partial work lost, the room queues again) before it can be rescued.
 export const urgent = (jb, now, r) => { jb.w = jb.j.wait ? jb.w ?? now : null; const a = r.live.indexOf(r.queue[0]), b = r.live.indexOf(jb.id), h = r.dn?.[r.queue[0]], w = r.dw ?? r.dn, cl = jb.id != r.cur && h <= PRE && w[r.queue[0]] < (w[jb.id] ?? 1e9); return cl && (jb.c?.cpu || jb.w != null && now - jb.w >= PARK) || jb.w != null && now - jb.w >= PARK && a >= 0 && a < (r.nh ?? r.nm) && (b < 0 || a < b); };
@@ -78,8 +84,9 @@ export const slot = (S, jb, r, now) => {
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
 // TWO SHADOW MAPS: the MAZE window below is the same for every cur (the END court and the great hall included, the hall is no part of it: the walker's side of the door changes nothing) and the hall mesh is never drawn into the maze map.
 // The great hall has its OWN map, the window `hallBox` (the hall's sector box rounded outward to 0.1 m, v1 light.js BOUNDS; the nave is 11.5 m high, the roof and the breach reach y 19.5), fixed; it is rendered when the hall is drawable (hallWin: gate on, hall in ids) and the shaders pick the map by position.
-export const hallWin = (m, ids) => !!gate.hall && ids.includes(m.rooms.length);
-export const hallBox = (m) => { const { origin: o, dims: d, vox: v } = roomSector(m, m.rooms.length); return [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)]; };
+export const hallWin = (m, ids) => ps(m).some((p) => ids.includes(p.id)); // some part is drawable (today: the hall)
+export const partBox = (m, id) => { const { origin: o, dims: d, vox: v } = roomSector(m, id); return [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)]; };
+export const hallBox = (m) => partBox(m, unit.parts(m)[0].id); // the hall's window (the first part's), gate on or off
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
@@ -94,7 +101,7 @@ export const coreOf = (s, o) => { const { dims, origin, vox } = s, c = (x, a) =>
 // info(id) = the rooms.js descriptor.
 const plugQuad = (d, s) => { const [x, fy, z] = d.p, ox = DX[s], oz = DZ[s]; return [x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, d.w / 2 + 0.45, +!ox, +!oz, d.h / 2 + 0.35, 0]; };
 // The occluder for the MAZE moon map at the END's east door (the same quad as the plug): while the hall is built the plug is gone, and the maze map has no hall mesh, so without it the moon would shine into the tunnel through its open east end. [] unless the gate is on, the END is drawable and the hall is built.
-export const gateQuad = (m, info, ids, built) => gate.hall && [...ids].includes(m.end) && built.has(hid(m)) ? plugQuad(info(hid(m)).doors[0], hallRec(m).gate.side) : [];
+export const gateQuad = (m, info, ids, built) => [...ids].includes(m.end) ? ps(m).filter((p) => p.gate && built.has(p.id)).flatMap((p) => plugQuad(info(p.id).doors[0], p.gate.side)) : [];
 export const plugsOf = (m, info, ids, built) => {
   const quads = [], boxes = [];
   ids = [...ids]; // may be an iterator (Map.keys()): read twice below
@@ -104,7 +111,7 @@ export const plugsOf = (m, info, ids, built) => {
     boxes.push([x + ox * 0.45, fy + d.h / 2, z + oz * 0.45, ox ? 0.45 : hw, hh, oz ? 0.45 : hw]);
   };
   for (const id of ids) if (id < m.rooms.length) for (const d of info(id).doors) if (!built.has(d.to)) plug(d, m.rooms[id].doors.find((o) => o.to == d.to).side); // the hall has no plugs of its own here
-  if (gate.hall && ids.includes(m.end) && !built.has(hid(m))) plug(info(hid(m)).doors[0], hallRec(m).gate.side); // gate on: the END's east door (the hall's west door seen from the END) is a plug while the hall is not built: the hall is no info door of the END
+  if (ids.includes(m.end)) for (const p of ps(m)) p.gate && !built.has(p.id) && plug(info(p.id).doors[0], p.gate.side); // gate on: the END's east door (the hall's west door seen from the END) is a plug while the part is not built: the hall is no info door of the END
   return { quads, boxes };
 };
 // SHELL SET: the rooms outside the live set that a doorway can see, for coarse far geometry (shellOf). Sorted ids. From every door of every live room the sightline runs straight out along the door axis, cell by cell (<= reach cells),
