@@ -30,7 +30,7 @@ export const roomBlock = (i, main) => {
 // the dust-mote beam = shaders.js:402: cross-section 14 m (x) by 8 m (z) at the breach centre x 16, z .5, y 17, carried down the moon ray (v2 `vq`: patch half x 7 at POOL, opening half z 4 at (16, 17, .5)); the shaft roof plane 14.5 = shaders.js:449;
 // the nave ceiling YN 11.5 = layout.js:24. The moon DIRECTION is the one MOON above (v1 light.js:4-5, same EL / AZ). v1's key colour [1.27, 1.23, 1.18], ambient [.11, .19, .29] and bounce .4 (render.js:11-13) are NOT page-wide uniforms in v2 (MC [2.2, 2.13, 2.05],
 // AMB [.08, .128, .18], .3, render.js: retuned for the maze); the hall takes them by its room flag (V1 below).
-export const BREACH = [16, 0.5], POOL = [-6.3, 0, -3.6], OPEN_Y = 17, NAVE_H = 11.5, HALL_ROOF = 14.5, HALL_HALF = [7, 4];
+export const BREACH = [16, 0.5], POOL = [-6.3, 0, -3.6], RUBBLE = [-6, -1], AISLE = [-17.3, 7.2], OPEN_Y = 17, NAVE_H = 11.5, HALL_ROOF = 14.5, HALL_HALF = [7, 4];
 // v1's HALL LIGHT (97kb-giant/src, read-only). shaders.js carries these as literals (the guard in stream.test bans v1's absolute 11.4), keyed on the hall only: per fragment on the room flag (bit 16: key, ambient, bounce), per camera on HALL_BLEND (fog, sky clamp, grade), per shaft sample on inh().
 export const V1 = {
   MC: [1.27, 1.23, 1.18], // key colour: render.js:11 (v2 page-wide: 2.2, 2.13, 2.05)

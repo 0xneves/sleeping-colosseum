@@ -56,13 +56,13 @@ export const RCAP = 56; // rubble pieces per room at quality 1 (twice that in th
 // Generator (yield = slice boundary: one per placement attempt, each attempt is bounded work, the exact seating is the costly part). Rubble rests on the room's floor (dens > 0 is rock): a fan under the light well and the moonlit patch, small heaps at the descriptor's rubble anchors, scree along the wall bases, a fallen drum or broken column. Low (<~0.55 m), not collidable, kept off the door corridors and the door-to-door lanes.
 // Returns { inst: F32 (12 f32 each: pos, hash | scale, floorY | quat), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 6] }.
 export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact density (the CPU twin) that seats pieces; dens (the coarse grid) places them
-  const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, r = rng(o.growth.seed ^ 0x9e3779b9), U = (a, b) => a + (b - a) * r(), cap = mround(RCAP * (0.5 + 0.5 * qf)) * (end ? 2 : 1), out = G.sh.map(() => []), [lx0, lz0, lx1, lz1] = o.litBox;
+  const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, r = rng(o.growth.seed ^ 0x9e3779b9), U = (a, b) => a + (b - a) * r(), cap = mround(RCAP * (0.5 + 0.5 * qf)) * (end ? 2 : 1) * (o.hall ? 7 : 1), out = G.sh.map(() => []), [lx0, lz0, lx1, lz1] = o.litBox;
   const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2];
   const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = o.spawn ? [o.spawn.pos[0], o.spawn.pos[2]] : [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
   const lane = (x, z, m) => seg.some(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = mmin(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return mhypot(x - a[0] - dx * t, z - a[1] - dz * t) < 0.7 + m; });
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
   const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {
-    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || lane(x, z, s * 0.5)) return 0;
+    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || (o.hall ? s > 0.3 && mabs(z) < 1.1 && x < 18.5 : lane(x, z, s * 0.5))) return 0; // the great hall: pebbles only in the nave lane (v1)
     const g = floorY(dens, x, z, fy + 1.7);
     if (!(g === g) || dens(x, g + s * 0.6 + 0.12, z) > 0) return 0;
     const sc = k == 5 ? [U(0.9, 1.5), s, s] : [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
@@ -80,6 +80,12 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     return 1;
   };
   const at = (c, d) => { const a = U(0, 6.28), q = Math.sqrt(r()) * d; return [c[0] + mcos(a) * q, c[1] + msin(a) * q]; }, sz = (big) => big ? 0.15 + 0.4 * r() ** 1.5 : 0.1 + 0.25 * r() ** 2.2;
+  if (o.hall) { // the great hall (v1 makeDecor): a collapse cone of many small and few large pieces around the third ZONE record, fallen megaliths (each with a leaner now and then), scree where rock meets the floor
+    const ring = (a, b) => { const t = U(0, 6.28), d = U(a, b); return [-5.5 + mcos(t) * d, -0.4 + msin(t) * d * 0.8]; };
+    for (let i = 0, m = 160; i < 900 && m > 0; i++) { yield; m -= add(...ring(0, 4.6), 0.15 + 1.5 * r() ** 3); }
+    for (let i = 0, m = 9; i < 900 && m > 0; i++) { yield; const s = U(1.1, 2.6), c = r() < 0.45 ? ring(2.5, 5) : [U(-17, 17), (r() < 0.5 ? -1 : 1) * (r() < 0.6 ? U(2, 4.8) : U(7.5, 10.5))]; add(...c, s) && (m--, r() < 0.5 && add(c[0] + s * 0.65, c[1] + s * 0.4, s * 0.7, r() * 5 | 0, 0.5)); }
+    for (let i = 0, m = 200; i < 900 && m > 0; i++) { yield; const x = U(-22, 22), z = U(-11, 11), s = 0.15 + 0.75 * r() ** 2; m -= (r() < 0.25 || [0, 1, 2, 3, 4].some((j) => dens(x + mcos(j * 1.26) * 0.8, 0.5, z + msin(j * 1.26) * 0.8) > 0)) && add(x, z, s); }
+  } else {
   for (let i = 0, m = mround(U(7, 12)); i < 90 && m > 0; i++) { yield; m -= add(...at(r() < 0.6 ? cc : lc, U(0.8, 1.9)), sz(r() < 0.25)); } // the debris fan under the well and its patch
   if (end) for (let i = 0; i < 8; i++) for (let j = 0, m = 1 + (r() < 0.6); j < 6 && m > 0; j++, yield) m -= add(...at([lc[0] + 3.9 * mcos(i * 0.7854), lc[1] + 3.9 * msin(i * 0.7854)], 0.4), sz(0) * 0.8); // low scree at the stone bases
   if (!end) for (const d of o.doors) for (let i = 0, m = 2; i < 24 && m > 0; i++, yield) m -= add(...at([d.p[0] - DX[d.side] * 3, d.p[2] - DZ[d.side] * 3], 2.4), sz(0)); // rubble beside each doorway's near field
@@ -96,6 +102,7 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     m--;
     const L = out[5].at(-1)[4], d = [mcos(2 * h), -msin(2 * h)];
     r() < 0.5 && add(x + d[0] * (L + 1.2) + d[1] * 0.15, z + d[1] * (L + 1.2) - d[0] * 0.15, s * 0.9, 5, 0, h + U(-0.2, 0.2));
+  }
   }
   for (let i = 4; !n() && i--;) add(X0 + 1 + i % 2 * 6, Z0 + 1 + (i >> 1) * 6, sz(0)); // a cross (door lanes over its whole floor) still gets a piece in a corner
   const draws = [], inst = [];

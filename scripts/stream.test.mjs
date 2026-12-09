@@ -1051,7 +1051,7 @@ const run = async (t) => {
       const F = { DEV: false, dbg: {}, fr: 0, mround: (x) => x, mmin: Math.min, roomSector: () => sc, maze: { rooms: { 7: { arch: 'x' } }, path: [] }, coreOf: (s, o) => (L.core.push([s, o]), [[0, 0, 0], [1, 1, 1]]),
         dev: { createTexture: () => ({ destroy() {} }), queue: { writeTexture: (t, v, l, z) => L.wt.push(z[2]) } }, fp: {}, fieldG: function* () { yield; return new Float32Array(sc.dims[0] * sc.dims[1] * sc.dims[2]); }, GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2 }, Float16Array: Float32Array,
         surfaceNetsG: ys({ vbuf: {}, vcount: 1, idx: [] }), projG: ys({ destroy() {} }), gridDens: () => () => 0, bakeOpenG: function* (d, o, s, st, top, sl) { L.bake = [top, sl]; yield; return new Uint8Array(1); }, OPEN_STEP: 0.5, TOP: 4.75, roomInfo: () => ({ hall: hall ? 1 : 0 }),
-        draw: { geo: { PG: { v: 1 }, DG: 1 }, add: (i, o) => L.add.push([i, o]) }, kinds: [], q: { flora: 1 }, growG: function* () { L.grow++; yield; return { fg: [], inst: [] }; }, rubbleG: function* () { L.rub++; yield; return { inst: [] }; }, evalDensityCPU: () => 0, bakeGlow() {}, collideG: ys(new Float32Array(1)),
+        draw: { geo: { PG: { v: 1 }, DG: 1 }, add: (i, o) => L.add.push([i, o]) }, kinds: [], q: { flora: 1 }, growG: function* () { L.grow++; yield; return { fg: [], inst: [] }; }, rubbleG: function* () { L.rub++; yield; return { inst: [] }; }, evalDensityCPU: () => 0, bakeGlow() {}, collideG: ys(new Float32Array(1)), hallD: () => [0, 0, 0], growHall: function* () { L.hg = (L.hg || 0) + 1; yield; return { fl: { fg: [], inst: [], draws: [] }, dec: { inst: [], draws: [] } }; },
         placeSigil: () => L.sig++, placeGuide: () => L.sig++, SS: { live: [id] }, have: new Set(), collideAdd: (s, g, ad) => L.cadd.push([s, ad]), rooms: new Map(), refresh() {}, window: L.win };
       const g = new Function(...Object.keys(F), 'return ' + text)(...Object.values(F))(id, [], {}); while (!g.next().done);
       return { L, F, id };
@@ -1060,7 +1060,7 @@ const run = async (t) => {
     assert.equal(H.L.core[0][0], H.L.sc); assert.equal(H.L.core[0][1], H.L.sc, 'coreOf reads the hall sector (no m.rooms[id])'); assert.equal(R.L.core[0][1], R.F.maze.rooms[7]);
     assert.deepEqual(H.L.wt, [6, 6], 'hall: f16 upload in slabs of 6 layers'); assert.deepEqual(R.L.wt, [24, 6], 'room: slabs of 24 as before');
     assert.deepEqual(H.L.bake, [2 + 3 * 0.25, 1]); assert.deepEqual(R.L.bake, [4.75, 2]);
-    assert.deepEqual([H.L.grow, H.L.rub, H.L.sig], [0, 0, 0], 'no plants, rubble or sigil in the hall'); assert.deepEqual([R.L.grow, R.L.rub, R.L.sig], [1, 1, 2]);
+    assert.deepEqual([H.L.grow, H.L.rub, H.L.sig, H.L.hg], [0, 0, 0, 1], 'the hall grows through growHall only (v1 plants and rubble, not the room generators), no sigil'); assert.deepEqual([R.L.grow, R.L.rub, R.L.sig, R.L.hg], [1, 1, 2, undefined]);
     assert.equal(H.L.cadd.length, 1); assert.ok(H.L.cadd[0][1] && H.L.cadd[0][0].core && H.L.cadd[0][0].core[0][0] == 2, 'collision registered (add) with the sector core'); assert.equal(R.L.cadd[0][0].core, undefined);
     assert.equal(H.L.add[0][0], 99); assert.ok(H.L.add[0][1].info.hall && H.F.rooms.has(99) && H.F.have.has(99)); assert.equal(H.L.win.__hall, true); assert.equal(R.L.win.__hall, undefined, 'a maze room does not set __hall');
   });
