@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { gen as gen0, CELL } from '../src/gen.js';
 import { roomsOf, roomSector, hallD } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
-import { hallPrims, hallSector, SKIN_X, SKIN_Z, S1_ORIGIN, S1_DIMS, VOX, CORE_X0 } from '../src/hall.js';
+import { hallPrims, hallSector, SKIN_X, SKIN_Z, SKIN_UP, S1_ORIGIN, S1_DIMS, VOX, CORE_X0 } from '../src/hall.js';
 
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration, as hall.test.mjs
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
@@ -48,7 +48,7 @@ const run = async (t) => {
         if (dE(ex, ey, ez) >= 0) { nEyeRock++; continue; } // the END ring's inner block: no eye inside rock
         for (const [dx, dy, dz, yaw, pitch] of rays) {
           let entry = null, blocked = false, missed = false;
-          for (let u = STEP; u * dx + ex < F.x; u += STEP) if (dE(ex + dx * u, ey + dy * u, ez + dz * u) > 0) { blocked = true; break; } // the END field up to the seam
+          for (let u = STEP; u * dx + ex < X1 + D[0]; u += u * dx + ex > X1 + D[0] - 0.15 ? 0.002 : u * dx + ex > X1 + D[0] - 0.5 ? 0.01 : STEP) if (dE(ex + dx * u, ey + dy * u, ez + dz * u) > 0) { blocked = true; break; } // the END field up to the first core plane (hall.test.mjs: END core hi = hall core lo, 0.12 m past the seam): the END's own mesh owns it, the tunnel ceiling there is the END's
           if (!blocked) {
             // the entry sample = the exact crossing of the first core plane (a marched sample could land past the new face and read its rock side): through the west face only if it is inside the grid box in y and z
             const u = (X1 + D[0] - ex) / dx, y = ey + dy * u, z = ez + dz * u;
@@ -78,7 +78,8 @@ const run = async (t) => {
     const L = noZone(L0), Lc = { prims: L.prims.subarray(0, (L.count - 1) * 12), count: L.count - 1 };
     assert.equal(L0.count, 255, 'the skin survives sectorPrims');
     const sk = L0.prims.subarray(254 * 12, 255 * 12); // the skin is record 254: a BOX carve whose east face is SKIN_X, and the last record of the sector list too (hall.test.mjs drops it by position)
-    assert.ok(sk[0] == 0 && sk[1] == 1 && sk[11] < 0 && Math.abs(sk[4] - sk[8] - SKIN_X) < 1e-4 && sk[5] == 0 && sk[6] == 0 && sk[10] == SKIN_Z, `record 254 (BOX carve, aux2 < 0 = outside; west face SKIN_X, east end far past the grid, centre y 0, |z| <= SKIN_Z): ${[...sk]}`);
+    assert.ok(sk[0] == 0 && sk[1] == 1 && sk[11] < 0 && Math.abs(sk[4] - sk[8] - SKIN_X) < 1e-4 && Math.abs(sk[5] - (3.25 + SKIN_UP)) < 1e-6 && sk[6] == 0 && sk[10] == SKIN_Z, `record 254 (BOX carve, aux2 < 0 = outside; west face SKIN_X, east end far past the grid, base = top + SKIN_UP, |z| <= SKIN_Z): ${[...sk]}`);
+    const Y0 = sk[5]; // the base of the skin (hall-local) for this list (top 3.25)
     assert.ok(sk[4] + sk[8] > BOX[1][0] + 50, 'the east end of the kept box is far past the grid');
     for (const zc of [-SKIN_Z, SKIN_Z]) { const k = (zc - S1_ORIGIN[2]) / VOX, i = Math.floor(k); assert.ok(i >= 1 && i + 1 <= S1_DIMS[2] - 1 && k - i > 0.05 && k - i < 0.95, `z plane ${zc} sits strictly between sample rows ${i} / ${i + 1}, both of them meshed (mesh.js: a z edge p[2] is emitted for 1 <= p[2] < N - 1, the cells of layer p[2] exist up to N - 2)`); } // the south plane is in the LAST meshed cell pair (rows 110 / 111 of 112), the north one in rows 2 / 3
     assert.deepEqual([...sec.prims.subarray((sec.n - 1) * 12)], [...sk]);
@@ -88,16 +89,16 @@ const run = async (t) => {
     // wherever d0 <= b - K (air, and rock nearer to its own surface) it is EXACTLY equal; everywhere the carve never raises the density.
     const K = 0.05, NOISE = 0.012; /* the weathering noise, <= 2 x 0.006 m (hall.test.mjs) */ let nEq = 0, nIn = 0, nAir = 0, nCh = 0, worst = -1e9;
     for (let i = 0; i < 2000; i++) {
-      const [x, y, z] = pt(-26.6, BOX[1][0], -SKIN_Z + 0.15, SKIN_Z - 0.15), a = evalDensityCPU(L.prims, L.count, x, y, z), b = evalDensityCPU(Lc.prims, Lc.count, x, y, z), dist = Math.max(Math.min(x - SKIN_X, SKIN_Z - Math.abs(z)), -y); // the skin's own distance inside the kept box: to the nearest of the three planes, and the floor y 0 (max = the intersection); the east end is far
+      const [x, y, z] = pt(-26.6, BOX[1][0], -SKIN_Z + 0.15, SKIN_Z - 0.15), a = evalDensityCPU(L.prims, L.count, x, y, z), b = evalDensityCPU(Lc.prims, Lc.count, x, y, z), dist = Math.max(Math.min(x - SKIN_X, SKIN_Z - Math.abs(z)), Y0 - y); // the skin's own value inside the kept box: the nearest of the three planes, and the base Y0 (max = the intersection); the east end is far
       assert.ok(a <= b, `the skin raised the density at ${[x, y, z]}: ${a} vs ${b}`);
       if (b <= dist - K) { assert.ok(a === b, `density differs at ${[x, y, z]}: ${a} vs ${b} (dist to the skin plane ${dist})`); nEq++; if (b > 0) nIn++; else nAir++; } else { nCh++; assert.ok(a <= dist + NOISE && a >= Math.min(b, dist) - K - NOISE, `changed density ${a} (was ${b}) is not within K + noise of min(d0, ${dist})`); }
     }
     for (let i = 0; i < 2000; i++) {
-      const [x, y0, z] = pt(BOX[0][0], SKIN_X - NOISE), y = Math.abs(y0) + NOISE, a = evalDensityCPU(L.prims, L.count, x, y, z); worst = Math.max(worst, a);
+      const [x, y0, z] = pt(BOX[0][0], SKIN_X - NOISE), y = Y0 + NOISE + (BOX[1][1] - Y0 - NOISE) * (y0 - BOX[0][1]) / (BOX[1][1] - BOX[0][1]), a = evalDensityCPU(L.prims, L.count, x, y, z); worst = Math.max(worst, a);
       assert.ok(a <= 0, `rock west of the skin plane at ${[x, y, z]}: ${a}`);
     }
     for (let i = 0; i < 2000; i++) { // north / south of the kept box: air for every x of the grid core past the west plane
-      const [x, y0, z0] = pt(X1, BOX[1][0], SKIN_Z + NOISE, BOX[1][2]), y = Math.abs(y0) + NOISE, z = i & 1 ? z0 : -z0, a = evalDensityCPU(L.prims, L.count, x, y, z);
+      const [x, y0, z0] = pt(X1, BOX[1][0], SKIN_Z + NOISE, BOX[1][2]), y = Y0 + NOISE + (BOX[1][1] - Y0 - NOISE) * (y0 - BOX[0][1]) / (BOX[1][1] - BOX[0][1]), z = i & 1 ? z0 : -z0, a = evalDensityCPU(L.prims, L.count, x, y, z);
       assert.ok(a <= 0, `rock beyond the north / south skin plane at ${[x, y, z]}: ${a}`);
     }
     assert.ok(nIn > 20 && nAir > 20 && nCh > 0, `identical points: ${nIn} in rock, ${nAir} in air; changed ${nCh}`);
@@ -107,13 +108,34 @@ const run = async (t) => {
 
   const sectorOf = (top, apse) => { const S = hallSector(hallPrims({ top, apse, w: 4 })), L = { prims: S.prims, count: S.n }; return [L, { prims: S.prims.subarray(0, (S.n - 1) * 12), count: S.n - 1 }]; }; // [the list the game uploads, the control without its last record]
 
-  await t('hallskin: boundary lattice (every 0.5 m, 0.3 m above the floor up to the grid top) on the grid\'s WEST (first core plane), NORTH and SOUTH cut: air with the skin, mostly rock without it', () => {
+  await t('hallskin: below the skin\'s base the hall is as before the skin: 4000 points anywhere in the grid (west of the core plane and |z| > 13.5 included) with y < base - 0.1: the SIGN is identical; the density is EXACTLY equal wherever |d0| <= skin value - K; and for every point with |d0| < 0.5 and y < base - 0.6', () => {
+    // the skin's value at a point below its base Y0 (the field's own: max(inside distance to the planes, Y0 - y); outside the kept box the plane term is negative, so Y0 - y): a carve is a smooth min of d0 and that value (blend K), so d0 is untouched where d0 <= value - K. Deep rock reads the (smaller) value instead: a truthful distance to the new air above the base, same sign.
+    const K = 0.05, out = [];
+    for (const top of [3.25, 3]) {
+      const [L, Lc] = sectorOf(top, 0), Y0 = top + SKIN_UP; let s = 777 + top; const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296;
+      let n = 0, signBad = 0, eq = 0, capped = 0, band = 0, bandBad = 0, nA = 0, aBad = 0, west = 0, ns = 0;
+      for (let i = 0; i < 16000; i++) {
+        const x = BOX[0][0] + (BOX[1][0] - BOX[0][0]) * rnd(), z = BOX[0][2] + (BOX[1][2] - BOX[0][2]) * rnd(), y = BOX[0][1] + (Y0 - 0.1 - BOX[0][1]) * rnd();
+        const a = evalDensityCPU(L.prims, L.count, x, y, z), b = evalDensityCPU(Lc.prims, Lc.count, x, y, z), h = Math.abs(x) < 1e9 && x >= SKIN_X && Math.abs(z) <= SKIN_Z ? Math.min(x - SKIN_X, SKIN_Z - Math.abs(z)) : -1, v = Math.max(h, Y0 - y);
+        if (i < 4000) { n++; if ((a < 0) !== (b < 0)) signBad++; if (x < X1) west++; if (Math.abs(z) > SKIN_Z) ns++; if (Math.abs(b) <= v - K) { nA++; if (a !== b) aBad++; } if (a === b) eq++; else capped++; }
+        if (Math.abs(b) < 0.5 && y < Y0 - 0.6) { band++; if (a !== b) bandBad++; }
+      }
+      assert.equal(signBad, 0, `${top}: ${signBad} of ${n} points below the base change sign with the skin`);
+      assert.equal(aBad, 0, `${top}: ${aBad} of ${nA} points with |d0| <= skin value - K differ`);
+      assert.equal(bandBad, 0, `${top}: ${bandBad} of ${band} points with |d0| < 0.5, y < base - 0.6 differ`);
+      assert.ok(nA > 1000 && band > 200 && west > 100 && ns > 100, `${top}: classes ${nA} / ${band} / west ${west} / z ${ns}`);
+      out.push(`top ${top} (base ${Y0}): ${n} pts, sign changes 0, exact ${eq} (of which ${nA} by the |d0| <= value - K rule), capped deep rock ${capped}, band |d0| < 0.5: ${band} pts all exact; ${west} west of the core plane, ${ns} beyond |z| 13.5`);
+    }
+    console.log('     hallskin: below the base ' + out.join('; '));
+  });
+
+  await t('hallskin: boundary lattice (every 0.5 m, from 0.3 m above the base of the skin to the grid top) on the grid\'s WEST (first core plane), NORTH and SOUTH cut: air with the skin, mostly rock without it', () => {
     const planes = { west: (u, y) => [X1, y, u], north: (u, y) => [u, y, BOX[0][2]], south: (u, y) => [u, y, BOX[1][2]] }, us = { west: [BOX[0][2], BOX[1][2]], north: [X1, BOX[1][0]], south: [X1, BOX[1][0]] }, out = [];
     for (const [top, apse] of [[3.25, 0], [3, 0.9]]) {
       const [L, Lc] = sectorOf(top, apse);
       for (const nm of Object.keys(planes)) {
         let n = 0, rock = 0, ctl = 0;
-        for (let u = us[nm][0]; u <= us[nm][1] + 1e-9; u += 0.5) for (let y = 0.3; y <= BOX[1][1] + 1e-9; y += 0.5) {
+        for (let u = us[nm][0]; u <= us[nm][1] + 1e-9; u += 0.5) for (let y = top + SKIN_UP + 0.3; y <= BOX[1][1] + 1e-9; y += 0.5) {
           const p = planes[nm](u, y), a = evalDensityCPU(L.prims, L.count, ...p), c = evalDensityCPU(Lc.prims, Lc.count, ...p);
           n++; if (a > 0) rock++; if (c > 0) ctl++;
         }
@@ -130,8 +152,8 @@ const run = async (t) => {
     const lo = [X1, BOX[0][1], BOX[0][2]], hi = [BOX[1][0], BOX[1][1], BOX[1][2]];
     for (const { m } of SEL) {
       const D = hallD(m), F = m.fin, [L, Lc] = sectorOf(F.h - D[1], 0); let n = 0, w = 0, c = 0;
-      for (const ex of [F.x - 15, F.x - 30]) for (const ez of [F.z - 35, F.z - 18, F.z + 18, F.z + 35]) {
-        const e = [ex - D[0], D[1] + 5.5 - D[1], ez - D[2]];
+      for (const ex of [F.x - 15, F.x - 30]) for (const ez of [F.z - 35, F.z - 18, F.z + 18, F.z + 35]) for (const eh of [5.5, 4.75 + 0.2 - D[1]]) { // eye heights above the hall floor: 5.5, and the LOWEST a maze ray can have (the rock top rooms.js TOP = 4.75, absolute) + 0.2
+        const e = [ex - D[0], eh, ez - D[2]];
         for (let xt = -26; xt <= 24; xt += 4) for (let el = 0; el <= 60; el += 10) {
           const hx = xt - e[0], hz = -e[2], hl = Math.hypot(hx, hz), ce = Math.cos(el * Math.PI / 180), dr = [ce * hx / hl, Math.sin(el * Math.PI / 180), ce * hz / hl];
           let t0 = 0, t1 = 1e9, ax = -1;

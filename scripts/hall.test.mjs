@@ -16,8 +16,8 @@ import { hallPrims, hallSector, hallHash, entrance, ENTRANCE_X, S1_ORIGIN, S1_DI
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const tm = {}, T = (k, f) => { const t0 = performance.now(), r = f(); tm[k] = (tm[k] || 0) + performance.now() - t0; return r; };
 // pinned content hash (FNV-1a over the record bits) of hallPrims for (entrance top in the hall frame: 3.25 = END floor 0, 3.0 = END floor .25) x (apse depth: 0.9 = the finale's deepened apse, 0 = the closed v1 apse)
-const PIN = { '3.25/0.9': 4186789823, '3.25/0': 12318057, '3/0.9': 462247871, '3/0': 1589376361 };
-// the list without its last record, the WEST SKIN (scripts/hallskin.test.mjs): the seam checks below compare the hall's ENTRANCE against the END's tunnel on layers west of the core plane, where the skin (air west of SKIN_X, by design) cannot agree with the END's rock
+const PIN = { '3.25/0.9': 3709687743, '3.25/0': 4188796265, '3/0.9': 2410502079, '3/0': 2870736233 };
+// the list without its last record, the OUTER SKIN (scripts/hallskin.test.mjs): the seam checks below compare the hall's ENTRANCE against the END's tunnel on the layers straddling the seam, and the skin is a signed distance to its air (base top + 0.5): rock just under the base (y 3.62 vs base 3.75) reads the distance to the base where the END reads its own deep-rock value (tried with the full list: value difference 0.84 at x 79.62, y 3.62; signs and surfaces agree). So they read the list without it
 const noSkin = (L) => ({ prims: L.prims.subarray(0, (L.count - 1) * 12), count: L.count - 1 });
 const FY_TOP ={ 0: 3.25, 0.25: 3 }; // fin.h (3.25) - the hall's y offset (the END court floor: 0 or .25)
 // the tunnel carve box of the END's east door in a field's prim list (world frame for the END sector, hall frame for the hall): the BOX carve whose z extent is the door's, nearest to the seam
@@ -66,8 +66,9 @@ const run = async (t) => {
     // the entrance is the ONLY difference between two tops, the apse depth moves only the apse records: nothing else of the list depends on either
     const a = hallPrims({ top: 3.25, apse: 0 }), b = hallPrims({ top: 3, apse: 0 }), diff = [];
     for (let i = 0; i < a.count; i++) if (a.prims.subarray(i * 12, i * 12 + 12).some((v, q) => v != b.prims[i * 12 + q])) diff.push(i);
-    assert.equal(diff.length, 1, `top changes one record, changed ${diff}`);
-    assert.deepEqual([...a.prims.subarray(diff[0] * 12, diff[0] * 12 + 12)], [...Float32Array.from(entrance(3.25))], 'it is the entrance record');
+    assert.deepEqual(diff, [44, 254], `top changes the entrance and the skin's base only, changed ${diff}`);
+    assert.deepEqual([...a.prims.subarray(44 * 12, 45 * 12)], [...Float32Array.from(entrance(3.25))], 'it is the entrance record');
+    assert.ok([...a.prims.subarray(254 * 12, 255 * 12)].every((v, q) => q == 5 ? Math.abs(v - 3.75) < 1e-6 && Math.abs(b.prims[254 * 12 + 5] - 3.5) < 1e-6 : v == b.prims[254 * 12 + q]), 'the skin differs between the two tops only in its base height (top + 0.5)');
     const c = hallPrims({ top: 3.25, apse: 0.9 }), dd = [];
     for (let i = 0; i < a.count; i++) if (a.prims.subarray(i * 12, i * 12 + 12).some((v, q) => v != c.prims[i * 12 + q])) dd.push(i);
     assert.equal(dd.length, 2, `the apse depth changes the apse recess and the dais platform only, changed ${dd}`);
@@ -179,7 +180,7 @@ const run = async (t) => {
       const rE = tunnelRec(se.prims, se.n, F.z, F.w, F.x - 2, F.x), TOL = rE[2] / 4, kx = Math.floor((F.x - ORG[0]) / VOX + 1e-9), xl = ORG[0] + kx * VOX;
       const j0 = Math.ceil((fy - 1 - ORG[1]) / VOX - 1e-9), j1 = Math.floor((F.h + 1 - ORG[1]) / VOX + 1e-9), k0 = Math.ceil((F.z - F.w / 2 - 1 - ORG[2]) / VOX - 1e-9), k1 = Math.floor((F.z + F.w / 2 + 1 - ORG[2]) / VOX + 1e-9);
       for (const x of [xl - VOX, xl, xl + VOX]) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
-        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n - 1, x, y, z, false, D), c = evalDensityCPU(H.prims, H.n - 1, x - D[0], y - D[1], z - D[2]); // n - 1: without the skin (the last record of the sector list; checked above to be the last of the list)
+        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n - 1, x, y, z, false, D), c = evalDensityCPU(H.prims, H.n - 1, x - D[0], y - D[1], z - D[2]); // n - 1: without the skin (its last record). With the full list the check still fails at the layers just below the skin's base (y 3.62 vs base 3.75): the skin is a signed distance to its air, so rock there reads the distance to the base (0.13) where the END reads its own (0.97) - a capped deep-rock value, the sign and the surface agree
         assert.ok((a < 0) == (b < 0), `${at}: sign differs at ${[x, y, z]}: END ${a}, hall ${b}`);
         if (Math.abs(a) <= VOX || Math.abs(b) <= VOX) { nV++; worst = Math.max(worst, Math.abs(a - b)); assert.ok(Math.abs(a - b) <= TOL, `${at}: value differs by ${Math.abs(a - b)} (> ${TOL}) at ${[x, y, z]}`); }
         if (Math.abs(b) <= VOX) { worstF = Math.max(worstF, Math.abs(b - c)); assert.ok(Math.abs(b - c) <= TOL, `${at}: translated records at world p vs the hall frame at p - D differ by ${Math.abs(b - c)} at ${[x, y, z]}`); }
