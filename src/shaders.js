@@ -392,23 +392,23 @@ let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x)*ss(.5,1.8,length(a.xyz-u.cam.xyz)))+wv;
 return F(u.vp*vec4(p,1.),p,qr(q,h.xyz),vec2(g.w,h.w),vec2(a.w,s.z));}
 @fragment fn ff(i:F)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let dl=length(d);let e=d/dl;var n=normalize(i.n);n=n*select(-1.,1.,dot(n,-e)>=0.);
-let kd=floor(i.m.y);let tn=fract(i.m.y)*1.001;let hh=i.m.x;let h=i.c.x;let mt=i.c.y;let L=u.moon.xyz;
-var al=mix(vec3(.03,.075,.038),vec3(.1,.12,.04),fract(tn*3.1+hh*.5)*(.4+.5*h));al=mix(al,vec3(.045,.064,.05),step(.68,fract(hh*5.1))*.8);al=mix(al,vec3(.12,.078,.03),step(.93,fract(hh*9.7+tn)));
+let kd=floor(i.m.y);let tn=fract(i.m.y)*1.001;let hh=i.m.x;let h=i.c.x;let mt=i.c.y;let L=u.moon.xyz;let hl=(u32(RP[rb()+2u].w)&16u)>0u; // hl: the great hall's plants and fungi are v1's fixed values (97kb-giant shaders.js:371-389), whatever the maze: no palette comes from the END's hash
+var al=mix(select(vec3(.03,.075,.038),vec3(.016,.05,.026),hl),select(vec3(.1,.12,.04),vec3(.07,.09,.026),hl),fract(tn*3.1+hh*.5)*(.4+.5*h));al=mix(al,vec3(.045,.064,.05),step(.68,fract(hh*5.1))*.8);al=mix(al,vec3(.12,.078,.03),step(.93,fract(hh*9.7+tn)));
 if(kd==3.&&sg.h.w>.5){al=vec3(.05,.04,.03)*(.5+fract(hh*5.));}
-if false{al=mix(al,V3(dot(al,vec3(.3,.5,.2))),.4)*.8;}
+if select(false,true,hl){al=mix(al,V3(dot(al,vec3(.3,.5,.2))),.4)*.8;}
 var ao=mix(.3,1.,ss(0.,.55,h));
 if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),ss(.3,.36,tn)),vec3(.36,.26,.07),ss(.64,.7,tn));ao=1.;}
 if(mt>1.8){al=vec3(.5,.26,.04);}
 let og=textureSampleLevel(OP,SC,gp(p+vec3(0.,select(.3,0.,kd>2.),0.)),0.);let o=og.rg;
 if kd>3.5{ // glowing fungi: emissive HDR, gills brightest, slow per-cluster pulse
-let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(.05,.07+.06*h,mt>.5),.15,mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
+let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(select(.05,.08,hl),select(.07+.06*h,.14+.14*h,hl),mt>.5),select(.15,.34,hl),mt>1.5)*(.82+.18*sin(u.amb.w*.6+hh*40.));
 return vec4(cc*em*(1.+.3*fract(hh*7.))*(.5+.5*clamp(n.y*.7+.4,0.,1.)),dl);}
 let sh=msh(p+n*.06)*ss(.1,.4,o.y);
 let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
 let key=u.mc.rgb*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
-let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*2.6;
+let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*select(2.6,1.8,hl);
 let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
-return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*GLOWK+sg.h.w*u.amb.rgb*(.4+.6*o.x)),dl);}
+return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*select(GLOWK,3.3,hl)+sg.h.w*u.amb.rgb*(.4+.6*o.x)),dl);}
 // ---- additive sprites per live room (render.js draws CAP slots x (fireflies + motes) instances): instances below RP[0].y*RP[0].z are fireflies (RP[0].z per slot), the rest dust motes (RP[0].w per slot). A slot with flags 0 or no firefly spread collapses its sprites.
 struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
