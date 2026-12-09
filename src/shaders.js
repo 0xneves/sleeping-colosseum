@@ -122,7 +122,7 @@ textureStore(o,id,c);}
 // The prim only chooses the joint frame (planar / cylindrical / voussoir); every tint, grain, moss and stain term is a continuous WORLD-space field.
 // u.moon.xyz = unit vector TOWARD the moon, u.mc = moon light colour, u.amb.xyz = cold ambient, u.amb.w = fog density, u.fog = clear colour. The sector's first ZONE record and record count are in the sg uniform.
 const UD = `
-struct U{vp:mat4x4<f32>,cam:V4,moon:V4,mc:V4,amb:V4,fog:V4,lm:mat4x4<f32>,F:V4,R:V4,Q:V4}
+struct U{vp:mat4x4<f32>,cam:V4,moon:V4,mc:V4,amb:V4,fog:V4,lm:mat4x4<f32>,F:V4,R:V4,Q:V4,lh:mat4x4<f32>,hf:V4} // lh = the great hall's own shadow map matrix (binding 16), hf = the hall's cell box (x0,z0,x1,z1; empty while the hall is not drawable): a world position inside hf samples the hall map, every other the maze map (lm, binding 8)
 // Per-sector grid data (quality.js sgData + render.js): o = grid origin xyz + first ZONE record, s = box size m xyz + record count, h = half a density texel in uv, k.x = the room's slot in the room-params buffer RP.
 struct SG{o:V4,s:V4,h:V4,k:V4}
 @group(0)@binding(15) var<uniform> sg:SG;
@@ -138,6 +138,7 @@ export const SOLID_WGSL = SDF + UD + FG + `
 // moon = dir, mc = moon colour, amb = sky colour, fog = (pool centre xyz, bounce), lm = moon view-projection (the baked shadow map), F/R/Q = sky ray basis (F.w = rad per pixel).
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(8) var SM:texture_depth_2d;
+@group(0)@binding(16) var SMH:texture_depth_2d;
 @group(0)@binding(9) var CS:sampler_comparison;
 @group(0)@binding(10) var DT:texture_3d<f32>;
 @group(0)@binding(11) var SC:sampler;
@@ -207,9 +208,11 @@ return normalize(n-sl);}
 var<private> PX:V2;
 // Baked moon shadow: 8 rotated hardware-PCF taps (soft edge), q = receiver already pushed along its normal.
 fn msh(q:V3)->f32{return msb(q,0.);}
+fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;} // inside the drawn great hall's cell box (the rt() test): its own shadow map, else the maze's
+fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
 fn msb(q:V3,b:f32)->f32{
-let c=u.lm*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
-for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+textureSampleCompareLevel(SM,CS,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052,c.z-.0009-b);}
+let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
+for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+sx(h,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052,c.z-.0009-b);}
 return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.);} // 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
 // Density field (r16f copy of the room's field): negative = air, magnitude ~ distance to rock.
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
@@ -474,7 +477,10 @@ alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
 @group(0)@binding(2) var T:texture_3d<f32>;
 @group(0)@binding(3) var S:sampler;
 @group(0)@binding(8) var SM:texture_depth_2d;
+@group(0)@binding(16) var SMH:texture_depth_2d;
 @group(0)@binding(9) var CS:sampler_comparison;
+fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;} // twin of SOLID_WGSL inh / sx: the map by position
+fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
 @group(0)@binding(12) var SH:texture_2d<f32>;
 @group(0)@binding(13) var BL:texture_2d<f32>;
 @group(0)@binding(14) var<storage,read> RP:array<V4>; // room params (see SOLID_WGSL)
@@ -493,16 +499,16 @@ let B=1u+u32(RP[0].y)*9u;let c=RP[B+6u];return k*(1.-step(.5,RP[B+2u].w)*step(c.
 let q=vec2<i32>(p.xy);let fs=V2(textureDimensions(D));let dm=vec2<i32>(fs)-1;var d=120.;
 for(var i=0;i<4;i=i+1){d=min(d,dd(min(q*2+vec2(i&1,i>>1),dm)));}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
-let hB=1u+u32(RP[0].y)*9u;let hb=RP[hB+6u];let hu=step(.5,RP[hB+2u].w)*step(.5,RP[hB+7u].x);let pm=RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y);let rh=RP[hB+2u].x+14.25+.25; // hu: the hall is drawn and has its shadow map (union window); pm = the maze's roof plane at the camera's level (level 1 = +LH m, gen.js LH), rh = the hall's
+let hB=1u+u32(RP[0].y)*9u;let hu=step(u.hf.x,u.hf.z);let pm=RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y);let rh=RP[hB+2u].x+14.25+.25; // hu: the hall is drawn (u.hf non-empty) and has its own shadow map; pm =the maze's roof plane at the camera's level (level 1 = +LH m, gen.js LH), rh = the hall's
 if e.y>.01{let cm=(pm-O.y)/e.y;tm=min(tm,select(cm,max(cm,(rh-O.y)/e.y),hu>.5));} // the march reaches the farther of the two planes when the hall is in the window (the per-position cut is in the loop); above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
 var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;
-for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let c=u.lm*vec4(w,1.);
-let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=(textureSampleCompareLevel(SM,CS,sq,c.z-.002)*.5+.25*textureSampleCompareLevel(SM,CS,sq+vec2(.012,.008),c.z-.002)+.25*textureSampleCompareLevel(SM,CS,sq-vec2(.012,.008),c.z-.002))*step(abs(c.x),1.)*step(abs(c.y),1.); // the shared sliding moon map: lit air = the beams (and the open sky above the rock top)
+for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let ih=inh(w);var M=u.lm;if ih{M=u.lh;}let c=M*vec4(w,1.);
+let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=(sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002))*step(abs(c.x),1.)*step(abs(c.y),1.); // the map BY POSITION: inside the hall's footprint the hall's own map (u.lh), elsewhere the sliding maze map (u.lm): lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
-let ih=step(.5,RP[hB+2u].w)*step(hb.x,w.x)*step(w.x,hb.z)*step(hb.y,w.z)*step(w.z,hb.w);let g=max(hu,ih);let pl=select(pm,select(-1000.,rh,hu>.5),ih>.5); // roof plane PER POSITION: inside the hall's footprint the hall's (none while the hall has no shadow map: its air is dark there), elsewhere the maze's; the cut only acts when the hall is in the window or the sample is in its footprint, so a maze-only window marches exactly as before
-s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w))*(1.-g*(1.-step(w.y,pl)));}
+let pl=select(pm,rh,ih); // roof plane PER POSITION: inside the hall's footprint the hall's, elsewhere the maze's; the cut only acts while the hall is drawn, so a hall-less march is exactly as before
+s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w))*(1.-hu*(1.-step(w.y,pl)));}
 var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch / lower beam (closest approach of the view ray, no march)
 for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)!=1u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}

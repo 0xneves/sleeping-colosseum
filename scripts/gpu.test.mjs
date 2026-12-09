@@ -18,7 +18,7 @@ const reach = (src, entries) => {
   entries.forEach(go);
   return [...out].sort((a, b) => a - b);
 };
-const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15];
+const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16]; // 16 = the great hall's own shadow map (every pipeline that reads the maze map reads it too)
 
 // GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
 export default async (t) => {
@@ -49,7 +49,7 @@ export default async (t) => {
     const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
     const S = (...a) => a.flat().sort((x, y) => x - y);
     const solid = [
-      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 15]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13]], ['vs', 'fh', [0, 4, 5, 6]],
+      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 15, 16]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13, 16]], ['vs', 'fh', [0, 4, 5, 6]],
       ['vs', null, [0, 4, 5]], ['vi', null, [0, 6, 7]],
     ];
     for (const [v, f, want] of solid) {
@@ -57,7 +57,7 @@ export default async (t) => {
       assert.deepEqual(reach(SOLID_WGSL, [v, f].filter(Boolean)), want, v + '/' + f + ' bindings vs its bind group');
     }
     assert.deepEqual(reach(SOLID_WGSL, ['fv']).filter((b) => b == 2 || b == 3), [], 'door plug fragment uses no noise texture or sampler');
-    const post = [['pv', 'pf', [0, 1, 3, 12, 13, 14, 15]], ['pv', 'sf', [1, 2, 3, 8, 9, 14, 15]], ['pv', 'bd', [0, 3]], ['pv', 'bu', [0, 3]]];
+    const post = [['pv', 'pf', [0, 1, 3, 12, 13, 14, 15]], ['pv', 'sf', [1, 2, 3, 8, 9, 14, 15, 16]], ['pv', 'bd', [0, 3]], ['pv', 'bu', [0, 3]]];
     for (const [v, f, want] of post) assert.deepEqual(reach(POST_WGSL, [v, f]), want, v + '/' + f + ' bindings vs its bind group');
   });
   await t('gpu: 16-bit scene depth: the near / far of the projection (render.js) and the constants of dd() and the plg margin (shaders.js) agree; every scene pipeline uses the format of the depth target', async () => {

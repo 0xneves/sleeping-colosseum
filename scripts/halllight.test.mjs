@@ -7,7 +7,7 @@ import { roomSector, roomInfo, hallD, hallRec } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
 import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF } from '../src/light.js';
-import { gate, CAP, mk, update, roomAt, shadowBox, hallWin } from '../src/stream.js';
+import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 
@@ -50,32 +50,25 @@ const run = async (t) => {
     assert.ok(b[4] - b[0] > 15 && b[5] > b[1] + 16, 'the opening is up the beam from the patch');
     assert.equal(hallTop(0.25), 14.5, 'the header carries the roof plane minus the .25 the shaft pass adds back'); assert.equal(hallTop(0), 14.25); assert.equal(D[1], roomInfo(m, m.end).fy);
   });
-  await t('hall window: stream.shadowBox for any maze position is byte for byte the 5a34883 function, gate on or off, hall id in the set or not (20 seeds x every room)', () => {
+  await t('maze window: stream.shadowBox is byte for byte the 6222f86 maze window for EVERY cur (every room, the END and the hall included), gate on or off, hall id in the set or not (20 seeds x every room x every cur)', () => {
     let n = 0;
     for (const on of [0, 1]) for (let s = 0; s < 20; s++) {
       gate.hall = on; const m = gen(s * 7 + 1), N = m.rooms.length;
       for (const o of m.rooms) {
-        const [x, z] = mid(m, o.id), r = update(mk(), m, x, z), ids = r.live;
-        const un = on && o.id == m.end && ids.includes(N); // the END with the hall live: the union window (next test)
-        assert.equal(hallWin(m, ids, r.cur), !!un); if (!un) assert.deepEqual(shadowBox(m, ids, r.cur), shadowBox0(m, ids), `seed ${s} room ${o.id} gate ${on}`); assert.deepEqual(shadowBox(m, ids), shadowBox0(m, ids), 'no cur');
-        if (o.id != m.end) assert.deepEqual(shadowBox(m, [...ids, N], r.cur), shadowBox0(m, ids), 'the hall in the drawable set but the walker in the maze (not the END): the maze window'); assert.deepEqual(shadowBox(m, ids, -1), shadowBox0(m, ids));
-        n++;
+        const [x, z] = mid(m, o.id), ids = update(mk(), m, x, z).live, ref = shadowBox0(m, ids);
+        for (const cur of [...m.rooms.map((q) => q.id), N, -1, undefined]) { assert.deepEqual(shadowBox(m, ids, cur), ref, `seed ${s} room ${o.id} cur ${cur} gate ${on}`); assert.deepEqual(shadowBox(m, [...ids, N], cur), ref, 'the hall in the set: no part of the maze window'); n++; }
       }
     }
-    gate.hall = 0; assert.ok(n >= 400);
+    gate.hall = 0; assert.ok(n >= 2000);
   });
-  await t('union window: used only with the gate on, the walker in the END court or the hall and the hall drawable; it is the box hull of the maze window and the hall sector box (rounded out to .1 m), y span the nave + breach; identical for cur = END and cur = hall; the maze window for every other cur', () => {
-    const m = gen(1), N = m.rooms.length, ids = [...m.path.slice(0, 4), m.end, N], sc = roomSector(m, N), X = m.W * CELL;
-    gate.hall = 0; assert.ok(!hallWin(m, ids, N), 'gate off: never'); assert.deepEqual(shadowBox(m, ids, N), shadowBox0(m, ids)); assert.deepEqual(shadowBox(m, ids, m.end), shadowBox0(m, ids));
+  await t('hall window: hallWin = gate on and the hall in the drawable set (no cur); hallBox = the 6222f86 hall window, the hall sector box rounded out to .1 m, y span the nave + breach, for 20 seeds; the same box wherever the walker is', () => {
+    for (let s = 0; s < 20; s++) { const m = gen(s * 7 + 1), N = m.rooms.length, q = roomSector(m, N), ids = [...m.path.slice(0, 4), m.end, N];
+      assert.deepEqual(hallBox(m), [q.origin.map((c) => Math.floor(c * 10) / 10), q.origin.map((c, a) => Math.ceil((c + q.dims[a] * q.vox) * 10) / 10)], `seed ${s}: the 6222f86 hall window`);
+      gate.hall = 0; assert.ok(!hallWin(m, ids), 'gate off: never'); gate.hall = 1; assert.ok(hallWin(m, ids)); assert.ok(!hallWin(m, ids.slice(0, -1)), 'hall not drawable yet'); gate.hall = 0; }
+    const m = gen(1), N = m.rooms.length, ids = [...m.path.slice(0, 4), m.end, N], X = m.W * CELL;
     gate.hall = 1;
     assert.equal(roomAt(m, X + 1, m.fin.z), N, 'the walker 1 m past the seam is in the hall'); assert.equal(roomAt(m, X - 1, m.fin.z), m.end, '1 m before it, in the END court');
-    assert.ok(hallWin(m, ids, N)); assert.ok(hallWin(m, ids, m.end), 'the END court is the union window too'); assert.ok(!hallWin(m, ids.slice(0, -1), N), 'hall not drawable yet: the maze window'); assert.ok(!hallWin(m, ids.slice(0, -1), m.end));
-    assert.deepEqual(shadowBox(m, ids.slice(0, -1), m.end), shadowBox0(m, ids.slice(0, -1)), 'END court, hall not drawable: the maze window');
-    const b = shadowBox(m, ids, N), mw = shadowBox0(m, ids), h = [sc.origin.map((c) => Math.floor(c * 10) / 10), sc.origin.map((c, a) => Math.ceil((c + sc.dims[a] * sc.vox) * 10) / 10)];
-    assert.deepEqual(shadowBox(m, ids, m.end), b, 'ONE window on both sides of the seam: nothing can switch at the door');
-    assert.deepEqual(b, [mw[0].map((c, a) => Math.min(c, h[0][a])), mw[1].map((c, a) => Math.max(c, h[1][a]))], 'the box hull of the maze window and the hall box');
-    for (const o of m.rooms) if (o.id != m.end) assert.deepEqual(shadowBox(m, ids, o.id), mw, `cur ${o.id}: the maze window`);
-    assert.ok(b[0].every((c, a) => c <= h[0][a] && c <= mw[0][a]) && b[1].every((c, a) => c >= h[1][a] && c >= mw[1][a]));
+    const b = hallBox(m), mw = shadowBox0(m, ids), h = b;
     assert.ok(b[1][1] - b[0][1] >= 24 - 1e-9 && b[1][1] - b[0][1] <= 24.3, 'y span 24 m: the nave (11.5), the roof slab to 19.5 and the sky above it');
     const D = hallD(m), mt = lightMatrix(MOON, b);
     for (const p of [[D[0] + 16, D[1] + 17, D[2] + 0.5], [D[0] + POOL[0], D[1], D[2] + POOL[2]], [D[0] - 23, D[1] + 1.7, D[2]], [D[0] + 23, D[1] + 1, D[2] + 5], [D[0], D[1] + 11.5, D[2]], [D[0] + 16, D[1] + HALL_ROOF, D[2] + 0.5]]) {
@@ -83,24 +76,27 @@ const run = async (t) => {
     }
     assert.equal(D[0], X - HALL.x0, 'D is the seam offset'); gate.hall = 0;
   });
-  await t('union window: walking the seam in the real update(): the window is the same box on both sides (no switch), and it flips only when the walker leaves the END westward into a neighbour room', () => {
+  await t('two windows: walking the seam in the real update(): the maze window (the 6222f86 one) and the hall box are the same at every step across the door and everywhere else (no switch at all)', () => {
     gate.hall = 1;
     for (const s of [1, 5, 9]) {
       const m = gen(s), N = m.rooms.length, X = m.W * CELL, z = m.fin.z, st = mk(), rows = [], ids = [...m.path.slice(0, 4), m.end, N];
-      for (let x = X - 6; x <= X + 6; x += 1) { const r = update(st, m, x, z, new Set(), undefined, 0, 1.95); rows.push([x, r.cur, hallWin(m, ids, r.cur), JSON.stringify(shadowBox(m, ids, r.cur))]); }
+      for (let x = X - 6; x <= X + 6; x += 1) { const r = update(st, m, x, z, new Set(), undefined, 0, 1.95); rows.push([x, r.cur, hallWin(m, ids), JSON.stringify(shadowBox(m, ids, r.cur)), JSON.stringify(hallBox(m))]); }
       assert.ok(rows.every(([x, c]) => c == (x >= X ? N : m.end)));
-      assert.ok(rows.every((r) => r[2] && r[3] == rows[0][3]), `seed ${s}: the same union window at every step across the door`);
+      assert.ok(rows.every((r) => r[2] && r[3] == JSON.stringify(shadowBox0(m, ids)) && r[4] == rows[0][4]), `seed ${s}: the same two windows at every step across the door`);
       const w = update(mk(), m, mid(m, m.end)[0] - 2 * CELL, mid(m, m.end)[1], new Set(), undefined, 0, 1.95); // somewhere west of the END
-      if (w.cur != m.end && w.cur != N) assert.deepEqual(shadowBox(m, ids, w.cur), shadowBox0(m, ids), 'a neighbour room: the maze window again');
+      assert.deepEqual(shadowBox(m, ids, w.cur), shadowBox0(m, ids), 'a neighbour room: the same maze window');
     }
     gate.hall = 0;
   });
-  await t('hall shadow pass: render.js draws the hall mesh into the shadow map only under the hall window; the header roof plane and the window travel together (draw.win)', () => {
+  await t('shadow passes: render.js draws every room but the hall into the MAZE map (smv, lm) and ONLY the hall mesh into the HALL map (smhv, lh, own uniform ub3, rendered when it arrives or its box changes); draw.win keeps the two windows apart', () => {
     const r = src('render.js');
-    assert.match(r, /for \(const r of R\.values\(\)\) if \(!r\.hall \|\| hw\) sp\.setPipeline\(ps\)/, 'the shadow loop skips the hall unless hw');
+    assert.match(r, /\[\[dirty, smv, ub2, lm, 0\], \[hd && hbx && hp, smhv, ub3, lh, 1\]\]/, 'one pass per map: maze (dirty), hall (hd, drawable)');
+    assert.match(r, /for \(const r of R\.values\(\)\) if \(!r\.hall == !h\) sp\.setPipeline\(ps\)/, 'maze pass (h = 0): no hall; hall pass (h = 1): only the hall');
+    assert.match(r, /sm: bg1\(ps, \[0, i\.hall \? ub3 : ub2\]/, 'the hall mesh is drawn with the hall map\'s matrix'); assert.match(r, /i\.hall \? \(hd = 1\) : \(dirty = 1\)/, 'a hall arrival re-renders only the hall map');
     assert.match(r, /R\.set\(id, \{ slot: s, hall: i\.hall,/, 'the entry knows it is the hall');
-    assert.match(r, /draw\.win = \(box, un = 0\) => \{ const k = box\.join\(\) \+ \+!!un; if \(k != wk\) wk = k, \(lm = lightMatrix\(MOON, box\)\), \(hw = \+!!un\), \(rpd\[4 \+ CAP \* RPS \+ 28\] = hw\), device\.queue\.writeBuffer\(rpb, 0, rpd\), \(dirty = 1\);/, 'hw (the hall mesh in the shadow pass) and the shader flag travel with the window; the header is never rewritten');
-    assert.ok(!/rpd\[0\] =/.test(r), 'the header roof plane is the maze\'s always'); assert.match(r, /f && s == CAP && \(rpd\[4 \+ CAP \* RPS \+ 28\] = hw\)/, 'a hall parked after the window keeps the flag');
+    assert.match(r, /draw\.win = \(box, hb = 0\) => \{ const k = box\.join\(\), h = hb \? hb\.join\(\) : ''; if \(k != wk\) wk = k, \(lm = lightMatrix\(MOON, box\)\), \(dirty = 1\); if \(h != hk\) hk = h, \(hbx = hb\), hb && \(\(lh = lightMatrix\(MOON, hb\)\), \(hd = 1\)\); \};/, 'the maze window never reads the hall box');
+    assert.match(r, /U\.set\(lh, 64\); U\.set\(hbx && hp \? rpd\.subarray\(4 \+ CAP \* RPS \+ 24, 4 \+ CAP \* RPS \+ 28\) : NOHF, 80\)/, 'the hall matrix and footprint (the RP hall block cell box) reach the shaders; empty while not drawable');
+    assert.ok(!/rpd\[0\] =/.test(r), 'the header roof plane is the maze\'s always'); assert.ok(!/\bhw\b/.test(r), 'no union flag any more');
     assert.match(r, /park\(s, i\.hall \? hallBlock\(i\) : roomBlock\(i, main\)\)/); assert.match(r, /new Float32Array\(4 \+ \(CAP \+ 1\) \* RPS\)/, 'one slot past the CAP room slots');
     assert.match(r, /pass\.draw\(6, CAP \* \(FPR \+ MPR\) \+ hp \* MPR\)/); assert.match(r, /rpd\.set\(\[TOP, CAP, FPR, MPR\]\)/, 'the maze header is unchanged');
   });
@@ -122,13 +118,19 @@ const run = async (t) => {
     assert.ok(POST_WGSL.includes(rtf) && SOLID_WGSL.includes(rtf), 'rt(w): the hall plane (floor + 14.25) inside the drawn hall\'s cell box, the maze header elsewhere');
     assert.ok(POST_WGSL.includes('*step(w.y,rt(w)));}}return k;}'), 'endk: the ceiling is the roof plane at the position (per-position rule)');
     assert.ok(POST_WGSL.includes('let rc=rt(u.cam.xyz);'), 'hook: the sky clamp uses the camera position\'s plane'); assert.ok(SOLID_WGSL.includes('let rr=rt(p);'), 'the pool reflection uses the surface\'s plane');
-    assert.ok(POST_WGSL.includes('let ih=step(.5,RP[hB+2u].w)*step(hb.x,w.x)*step(w.x,hb.z)*step(hb.y,w.z)*step(w.z,hb.w);let g=max(hu,ih);let pl=select(pm,select(-1000.,rh,hu>.5),ih>.5);'), 'shaft pass: the roof plane per position (hall inside its footprint, maze elsewhere)');
-    assert.ok(POST_WGSL.includes('*(1.-g*(1.-step(w.y,pl)));}') && POST_WGSL.includes('step(.5,RP[hB+7u].x)'), 'the per-position cut multiplies the march; hu reads the hall slot\'s window flag');
+    assert.ok(POST_WGSL.includes('let pl=select(pm,rh,ih);'), 'shaft pass: the roof plane per position (hall inside its footprint, maze elsewhere)');
+    assert.ok(POST_WGSL.includes('*(1.-hu*(1.-step(w.y,pl)));}') && POST_WGSL.includes('let hu=step(u.hf.x,u.hf.z);'), 'the per-position cut multiplies the march; hu = the hall is drawn (non-empty footprint)');
+    const inh = 'fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;}', sxf = 'fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}';
+    assert.ok(SOLID_WGSL.includes(inh) && POST_WGSL.includes(inh) && SOLID_WGSL.includes(sxf) && POST_WGSL.includes(sxf), 'the footprint test (the rt() cell box) and the one-map tap, in both modules');
+    assert.ok(SOLID_WGSL.includes('let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);') && SOLID_WGSL.includes('s=s+sx(h,uv+vec2(cos(a),sin(a))'), 'surface term (msb, so msh and every caller): the map and its matrix by position');
+    assert.ok(POST_WGSL.includes('let ih=inh(w);var M=u.lm;if ih{M=u.lh;}let c=M*vec4(w,1.);') && POST_WGSL.includes('sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)'), 'shaft march: the map and its matrix by position, every tap');
+    assert.ok(!/textureSampleCompareLevel\(SMH?,CS/.test((SOLID_WGSL + POST_WGSL).split(sxf).join('')), 'no direct maze-map tap outside sx()'); assert.ok(!/RP\[hB\+7u\]\.x|\bhw\b|union/i.test(SOLID_WGSL + POST_WGSL), 'no union rule left in the shaders');
+    assert.ok(SOLID_WGSL.includes('lm:mat4x4<f32>,F:V4,R:V4,Q:V4,lh:mat4x4<f32>,hf:V4}') && /@binding\(16\) var SMH:texture_depth_2d;/.test(SOLID_WGSL) && /@binding\(16\) var SMH:texture_depth_2d;/.test(POST_WGSL), 'u.lh / u.hf and the hall map binding');
     assert.match(POST_WGSL, /let ke=max\(endk\(u\.cam\.xyz\),endk\(u\.cam\.xyz\+e\*t\*\.5\)\)/, 'endk (thin fog in a live END court) is untouched: the hall is no END court'); assert.match(POST_WGSL, /let pm=RP\[0\]\.x\+\.25\+\d+\.\*step\(RP\[0\]\.x\+\.25,O\.y\);let rh=RP\[hB\+2u\]\.x\+14\.25\+\.25;/, 'the maze plane of the camera\'s level is unchanged; the hall\'s is its own value, never the header\'s');
   });
   await t('main.js: the window follows the walker\'s room; the hall block gets the END hash; the DEV room-distance report no longer reads maze.rooms[hall id]; a parked job keeps its original start meta', () => {
     const s = src('main.js');
-    assert.match(s, /const win = \(\) => \{ const ids = \[\.\.\.rooms\.keys\(\)\]; draw\.win\(shadowBox\(maze, ids, cur\), hallWin\(maze, ids, cur\)\); \};/);
+    assert.match(s, /const win = \(\) => \{ const ids = \[\.\.\.rooms\.keys\(\)\]; draw\.win\(shadowBox\(maze, ids, cur\), hallWin\(maze, ids\) && hallBox\(maze\)\); \};/);
     assert.match(s, /; win\(\); \}; \/\/ door plugs/, 'refresh ends in win()'); assert.match(s, /const pc = cur; cur = r\.cur; pc != cur && win\(\);/);
     assert.match(s, /hash: roomInfo\(maze, maze\.end\)\.hash/);
     const a = s.indexOf('window.__dg ='), b = s.indexOf('window.__walk ='); assert.ok(a > 0 && b > a);

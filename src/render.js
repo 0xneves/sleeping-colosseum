@@ -43,21 +43,22 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
   const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } }), psi = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
   const sb = (a) => mkBuf(device, a.byteLength, BU.STORAGE, a), SMS = q.sm;
-  const ub = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, 256, BU.UNIFORM | BU.COPY_DST);
+  const ub = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST), ub3 = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST); // 336 B = the shaders' struct U (shaders.js UD: lh = the hall map's light matrix at 256, hf = the hall footprint cell box at 320); ub2 / ub3 = the maze / hall shadow pass's (the light matrix first)
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+  const smh = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), smhv = smh.createView(); // the great hall's own shadow map (same size: Q.sm^2 x 2 B more GPU memory)
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
-  const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
-  let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hw = 0, hp = 0; // hw: the shadow window is the great hall's (its mesh is drawn into the map only then; the header's roof plane is the hall's); hp: the hall is drawable (its beam motes are drawn)
+  const U = new Float32Array(84), NOHF = [1, 1, -1, -1], R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
+  let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0; // lm = the maze window's light matrix (maze map: every room but the hall); hbx / lh / hd = the hall's own window box, light matrix and "its map needs rendering" (only the hall mesh is drawn into it); hp: the hall is drawable (its beam motes are drawn)
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
   const rpd = new Float32Array(4 + (CAP + 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
-  const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); f && s == CAP && (rpd[4 + CAP * RPS + 28] = hw); device.queue.writeBuffer(rpb, 0, rpd); }; // the hall block's spare float 28 (RP[hall + 7u].x) carries hw: the shaft pass reads whether the hall has a shadow map
+  const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
-  const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
+  const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb], [16, smhv]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
   const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main, dec, fl }) => {
     const s = i.hall ? CAP : slots.shift() ?? 0; // the great hall has its own slot past the CAP room slots (header counts, sprite and shaft loops stay on CAP: the maze is drawn exactly as before)
@@ -67,13 +68,13 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
-    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg]]; // bindings shared by every scene pipeline
+    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg], [16, smhv]]; // bindings shared by every scene pipeline
     const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
     hp ||= +!!i.hall;
-    R.set(id, { slot: s, hall: i.hall, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15)), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, dgb]) });
-    dirty = 1;
+    R.set(id, { slot: s, hall: i.hall, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15, 16)), sm: bg1(ps, [0, i.hall ? ub3 : ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, i.hall ? ub3 : ub2], [6, ibuf], [7, dgb]) }); // the hall's shadow bind groups carry the hall map's own uniform
+    i.hall ? (hd = 1) : (dirty = 1); // the hall mesh is no caster of the maze map: its arrival only re-renders the hall map
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.hall && (hp = 0), (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.hall ? (hp = 0) : (dirty = 1); };
   // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
   const SH = new Map(), F1 = new Float32Array(4);
   const shs = {
@@ -83,7 +84,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   };
   let depth, msaa, hdr, sht, bgp, bgs, shv, bl = [], bgd = [], bgu = [];
   const clamp = lin, t0 = performance.now();
-  const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14, 15][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
+  const bgf = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map((resource, i) => resource && { binding: [0, 1, 2, 3, 8, 9, 12, 13, 14, 15, 16][i], resource: resource.size ? { buffer: resource } : resource }).filter(Boolean) });
   const qs = ts && device.createQuerySet({ type: 'timestamp', count: 2 }), qb = ts && mkBuf(device, 16, 516 /* QUERY_RESOLVE | COPY_SRC */), mb = ts && mkBuf(device, 16, 9 /* MAP_READ | COPY_DST */), tw = (t) => ts && { timestampWrites: { querySet: qs, ...t } };
   // draw.t = latest GPU ms (0 = none new; the caller zeroes it after reading)
   const draw = (cam) => { // returns number of cull cells drawn
@@ -93,7 +94,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       [depth, msaa, hdr, sht, ...bl] = rts(W, H, HDR).map((d) => device.createTexture(d));
       const hv = hdr.createView(), dv = depth.createView(); shv = sht.createView();
       const bv = bl.map((b) => b.createView());
-      bgs = bgf(psf, null, ub, tex, smp, smv, cmp, null, null, rpb, dv); // shafts: march the shared moon map, glow around each room's patch (room params)
+      bgs = bgf(psf, null, ub, tex, smp, smv, cmp, null, null, rpb, dv, smhv); // shafts: march the shared moon map, glow around each room's patch (room params)
       bgd = bv.map((_, k) => bgf(pbd, k ? bv[k - 1] : hv, null, null, clamp));
       bgu = bv.map((_, k) => k < NB - 1 && bgf(pbu, bv[k + 1], null, null, clamp));
       bgp = bgf(pp, hv, ub, null, clamp, null, null, shv, bv[0], rpb, dv);
@@ -104,19 +105,18 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
     const t = 1 / Math.tan(cam.fov || 0.6), n = 0.15, z = 120; // near 0.15 m (16-bit depth; shaders.js `dd` and `plg` use the same near/far)
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
-    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36);
+    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); U.set(lh, 64); U.set(hbx && hp ? rpd.subarray(4 + CAP * RPS + 24, 4 + CAP * RPS + 28) : NOHF, 80); // the hall map's light matrix and, while the hall is drawable, its cell box (RP hall block float 24..27: the shaders' rt() box): the by-position map choice
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
     device.queue.writeBuffer(ub, 0, U);
     const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
     const [r0, r1, r2, r3] = [0, 1, 2, 3].map(row);
     const pl = [r3.map((x, i) => x + r0[i]), r3.map((x, i) => x - r0[i]), r3.map((x, i) => x + r1[i]), r3.map((x, i) => x - r1[i]), r2, r3.map((x, i) => x - r2[i])];
     const enc = device.createCommandEncoder();
-    if (dirty) { // moon shadow map: depth only, every drawable room's mesh, ortho over the window; only when the room set or the window changed
-      dirty = 0;
-      device.queue.writeBuffer(ub2, 0, new Float32Array([...lm, ...U.subarray(16, 64)]));
-      const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: smv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-      sp.setPipeline(ps);
-      for (const r of R.values()) if (!r.hall || hw) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws); // the hall mesh (about 139k vertices) only when the window is the union one (END court + hall): a maze window would clip it away anyway, partly, and a clipped slab of it casts false shadows
+    for (const [on, tv, ub_, m, h] of [[dirty, smv, ub2, lm, 0], [hd && hbx && hp, smhv, ub3, lh, 1]]) if (on) { // moon shadow maps: depth only, ortho over each window. MAZE map: every drawable room's mesh but the hall's, when the room set or the window changed; HALL map: only the hall mesh, when it became drawable or its box changed (it does not depend on the walker)
+      h ? (hd = 0) : (dirty = 0);
+      device.queue.writeBuffer(ub_, 0, new Float32Array([...m, ...U.subarray(16, 64)]));
+      const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+      for (const r of R.values()) if (!r.hall == !h) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws);
       sp.end();
     }
     const pass = enc.beginRenderPass({
@@ -156,7 +156,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   // Streaming interface. plugs: flat list of 8 floats each (centre xyz, half width | tangent x, z, half height, 0), at most 64.
   draw.sh = shs; draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
   draw.plugs = (l) => { np = Math.min(64, l.length >> 3); np && device.queue.writeBuffer(pbuf, 0, new Float32Array(l.slice(0, np * 8))); };
-  draw.win = (box, un = 0) => { const k = box.join() + +!!un; if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (hw = +!!un), (rpd[4 + CAP * RPS + 28] = hw), device.queue.writeBuffer(rpb, 0, rpd), (dirty = 1); }; // the maze window moves in whole 8 m steps (stream.js shadowBox); un = the window is the union of the END court and the hall (the hall mesh is drawn into the map, the shaft pass marches the hall's air). The header's roof plane stays the maze's: the hall's is per position in the shaders (rt)
+  draw.win = (box, hb = 0) => { const k = box.join(), h = hb ? hb.join() : ''; if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (dirty = 1); if (h != hk) hk = h, (hbx = hb), hb && ((lh = lightMatrix(MOON, hb)), (hd = 1)); }; // the maze window moves in whole 8 m steps (stream.js shadowBox); hb = the great hall's own window box (stream.js hallBox) while it is drawable, else 0: its map is re-rendered only when the box changes or the hall mesh arrives. The header's roof plane stays the maze's: the hall's is per position in the shaders (rt)
   draw.geo = { PG, DG }; // shared geometry (vertex ranges for growG / rubbleG)
   draw.light = { shadow: smt, view: smv, sampler: cmp, uniform: ub, hdr: () => hdr };
   return draw;
