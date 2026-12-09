@@ -288,11 +288,11 @@ else if t==3u{let v=vor(pL/.7);ee=v.x*.7+.012;sk=v.y*97.;rub=1.;n=normalize(n+(v
 let seam=fwidth(pk*64.+sk+fr)>0.; // masonry frame (prim, box face, cylinder cap/side, rubble cell) changes inside this 2x2 quad
 var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
-else{bd=bond(q,L*vec2(1.05+.9*hr(RP[rb()+2u].z,1.,5.),.9+.9*hr(RP[rb()+2u].z,2.,5.)),sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
+else{bd=bond(q,L*select(vec2(1.05+.9*hr(RP[rb()+2u].z,1.,5.),.9+.9*hr(RP[rb()+2u].z,2.,5.)),vec2(1.),hl),sk);bd.x=min(bd.x,ee);if L.x>1e3&&L.y>1e3{bd.y=hr(pk,3.,4.);}}
 let one=select(1.,.25,L.x>1e3&&L.y>1e3);
 let pw=fw/max(RP[rb()+4u].w,.1);let gs=(1.-ss(.05,.12+pw*1.5,sgr(p,n)))*(1.-ss(.1,.4,pw));
 n=bump(n,p,vec2(dpdx(gs),dpdy(gs))*-.06);
-let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.3*gs,select(1.,.8,t==3u));
+let c=shade(p,n,d,fw,bd,one,seam,dm,1.-.3*gs,select(1.,select(.8,.5,hl),t==3u));
 var sw=0.;if gs>.01{sw=msh(p+n*.05)*max(dot(n,u.moon.xyz),0.);}
 return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*(gs*.15+gs*(1.-gs)*1.6)*sw*.4,c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
@@ -301,7 +301,7 @@ var n=n0;let dist=length(d);
 let hD=select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),(u32(RP[rb()+2u].w)&16u)>0u);let pq=p-hD; // pq: the procedural position (detail volume, heights): the hall's local frame (world - D), p itself for every room
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
 let sA=tx(pq,.09);let pw=pq+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
-let sB=tx(pw,.7+.5*hr(RP[rb()+2u].z,8.,5.));let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
+let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let sB=tx(pw,select(.7+.5*hr(RP[rb()+2u].z,8.,5.),.9,hl));let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-ss(.6,1.,mr);
 let aC=1.-ss(.003,.013,fw);
@@ -310,26 +310,26 @@ let flr=ss(.86,.96,n.y)*(1.-ss(.15,.35,pq.y));
 let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
 let gd=1.-ss(.006+.02*flr,.03+.03*flr+fw,e2);
 let ch=(1.-ss(.02,.12,e2))*ss(.35,.7,sB.a)*select(1.,0.,seam);
-var hf=-.07*(1.-ss(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
+var hf=-select(.07,.04,hl)*(1.-ss(0.,.07,e2))*amp-ch*.03*amp*(1.-gd);
 var hc=(sB.r-.5)*.025*amp*(1.+flr)+(sC.r-.5)*.03*amp*aC+(sD.r-.5)*(.007+.012*rk)*amp*aD+(sC.r-.5)*.02*rk*amp*aC;
 hf=hf+dot(vec2(hr(bd.y,1.,7.)-.5,hr(bd.y,2.,7.)-.5)*.05,bd.zw)*ss(.01,.1,e2); // block tilt fades into the joint: no height step across it
 // pits and cracks (rare, patchy)
 let pit=ss(.72,.84,sC.g*.65+sB.g*.35)*ss(.4,.6,sA.r)*amp*aC;hc=hc-pit*.025;
 let ck=abs(sB.b-.5);let cw=max(max(.013,fwidth(sB.b)*1.2),fw*.9);
-let crack=(1.-ss(0.,cw,ck))*(.013/cw)*ss(.55,.72,sA.g+sB.a*.3)*ss(.5,.7,sC.g)*step(.25+.5*hr(RP[rb()+2u].z,7.,5.),hr(bd.y,4.,8.))*(1.-ss(.004,.012,fw))*(1.-.6*sg.h.w);
+let crack=(1.-ss(0.,cw,ck))*(.013/cw)*ss(.55,.72,sA.g+sB.a*.3)*ss(.5,.7,sC.g)*step(select(.25+.5*hr(RP[rb()+2u].z,7.,5.),.3,hl),hr(bd.y,4.,8.))*(1.-ss(.004,.012,fw))*(1.-.6*sg.h.w);
 hc=hc-crack*.025*amp;
 // weather layers
 let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width comes from fwidth(), which would stamp 2x2 quads onto the moss edge
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p-vec3(0.,hD.y,0.),n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p-vec3(0.,hD.y,0.),n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35&&abs(mr-.9)>.01);
+let ng=n0;let oc=occ(p,ng);let wt=wetM(p-vec3(0.,hD.y,0.),n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(select(0.,1.,mr>.35&&abs(mr-.9)>.01),1.,hl);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
 let lich=ss(.74,.86,lv+(rg-.5)*.1)*(1.-mo)*(.35+.65*lit)*(1.-gd);
 let wall=1.-ss(.3,.8,n.y);
-let st=ss(.46+.16*hr(RP[rb()+2u].z,3.,5.),.78,sE.g)*wall*ss(.3,.6,sA.b)*(.15+.8*dm)*(1.-mo);
+let st=ss(select(.46+.16*hr(RP[rb()+2u].z,3.,5.),.55,hl),.78,sE.g)*wall*ss(.3,.6,sA.b)*(.15+.8*dm+select(0.,.6*ss(8.8,11.2,pq.y)*(1.-ss(11.2,11.5,pq.y)),hl))*(1.-mo);
 hf=hf-lich*.002; // no moss relief: a derivative bump of its steep edge stamped 2x2-quad stairs on rocks
 // hc is continuous across prim seams; hf (frame groove/tilt, moss, lichen) is not, so its slope is dropped on the quads that straddle a seam
 let wk=1.-wt.x*.85;
@@ -341,11 +341,11 @@ var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,pq.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
-let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
-al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),vec3(.46,.48,.52),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),select(1.,1.-ss(hx+.3,hx+3.7,p.x),hl)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
+let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
+al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),select(vec3(.46,.48,.52),vec3(.55,.57,.6),hl),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),select(1.,1.-ss(hx+.3,hx+3.7,p.x),hl)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
-al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*(.6+1.3*hr(RP[rb()+2u].z,6.,5.)),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
+al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*select(.6+1.3*hr(RP[rb()+2u].z,6.,5.),1.,hl),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-ss(.15,.75,mo);
 let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(select(vec3(.07,.11,.045),vec3(.09,.14,.035),hl),select(vec3(.11,.115,.05),vec3(.17,.14,.045),hl),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);

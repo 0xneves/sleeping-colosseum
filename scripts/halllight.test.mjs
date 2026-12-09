@@ -264,6 +264,27 @@ const run = async (t) => {
       assert.ok(W.includes(x), x);
     assert.equal(src('quality.js').match(/NFF = (\d+)/)[1], '260', 'v1 NFF'); assert.ok(W.includes('cl=vec3(1.,.62,.2)') && W.includes('b=7.*ss(.3,.9,'), 'v1 firefly colour and blink');
   });
+  // F5a: the hall's stone terms are v1's (97kb-giant/src/shaders.js: 265 bond, 269 rubble mr .5, 279 sB .9, 288 groove -.04, 294 crack .3, 307-309 stain, 321 tint, 324 groove albedo, 302 wet): keyed on the hall flag, the maze keeps its retuned values
+  await t('hall fidelity F5a: rubble roughness, bond scale, sB scale, groove depth, crack step, stain mask and tint, groove albedo and the wet gate carry v1\'s values on the hall flag; the maze text is unchanged', () => {
+    const W = SOLID_WGSL, strip = (s) => {
+      for (let i; (i = s.indexOf('select(')) >= 0;) {
+        let d = 0, j = i + 7, a = [], from = j;
+        for (; ; j++) { const c = s[j]; if (c == '(') d++; else if (c == ')') { if (!d) break; d--; } else if (c == ',' && !d) { a.push(s.slice(from, j)); from = j + 1; } }
+        a.push(s.slice(from, j));
+        if (a[2] == 'hl') s = s.slice(0, i) + `(${a[0]})` + s.slice(j + 1);
+        else s = s.slice(0, i) + 'sELECT(' + s.slice(i + 7);
+      }
+      return s.replace(/sELECT\(/g, 'select(');
+    };
+    const hall = ['select(1.,select(.8,.5,hl),t==3u)', 'select(vec2(1.05+.9*hr(RP[rb()+2u].z,1.,5.),.9+.9*hr(RP[rb()+2u].z,2.,5.)),vec2(1.),hl)', 'tx(pw,select(.7+.5*hr(RP[rb()+2u].z,8.,5.),.9,hl))', '-select(.07,.04,hl)*(1.-ss(0.,.07,e2))', 'step(select(.25+.5*hr(RP[rb()+2u].z,7.,5.),.3,hl),hr(bd.y,4.,8.))',
+      'ss(select(.46+.16*hr(RP[rb()+2u].z,3.,5.),.55,hl),.78,sE.g)', '(.15+.8*dm+select(0.,.6*ss(8.8,11.2,pq.y)*(1.-ss(11.2,11.5,pq.y)),hl))', 'select(vec3(.46,.48,.52),vec3(.55,.57,.6),hl),st)', 'select(.6+1.3*hr(RP[rb()+2u].z,6.,5.),1.,hl),gd*amp)', 'select(select(0.,1.,mr>.35&&abs(mr-.9)>.01),1.,hl)'];
+    for (const x of hall) assert.equal(W.split(x).length, 2, x);
+    const maze = strip(W);
+    for (const x of ['select(1.,(.8),t==3u)', 'L*(vec2(1.05+.9*hr(RP[rb()+2u].z,1.,5.),.9+.9*hr(RP[rb()+2u].z,2.,5.))),sk)', 'tx(pw,(.7+.5*hr(RP[rb()+2u].z,8.,5.)))', '-(.07)*(1.-ss(0.,.07,e2))', 'step((.25+.5*hr(RP[rb()+2u].z,7.,5.)),hr(bd.y,4.,8.))',
+      'ss((.46+.16*hr(RP[rb()+2u].z,3.,5.)),.78,sE.g)', '(.15+.8*dm+(0.))', 'mix(vec3(1.),(vec3(.46,.48,.52)),st)', 'mix(1.,(.1+.15*sg.h.w)*(.6+1.3*hr(RP[rb()+2u].z,6.,5.)),gd*amp)', '*(select(0.,1.,mr>.35&&abs(mr-.9)>.01));'])
+      assert.ok(maze.includes(x), 'maze expression changed: ' + x);
+    assert.ok(W.includes('let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let sB=') && W.split('let hl=(fg&16u)>0u;').length === 2, 'shade reads the flag once, before its first use');
+  });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('halllight.test.mjs')) {
