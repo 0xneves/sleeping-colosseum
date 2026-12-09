@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, tpArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, tpArg, shotPlan, probeOpts, optArg, dsfArg, budgetArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harnessHash, harnessFiles, makeStamp, checkStamp, gate, REMEDY, MAX_AGE_MS } from '../tools/stamp.mjs';
@@ -72,6 +72,14 @@ export default async (t) => {
     assert.deepEqual(probeOpts([]), { states: ['start'], frames: 8, capMs: 60000, dsf: [1] });
     assert.deepEqual(probeOpts(['--probe-states=play,start', '--probe-frames', '3', '--probe-cap=20']), { states: ['start', 'play'], frames: 3, capMs: 20000, dsf: [1] }); assert.deepEqual(probeOpts(['--probe-dsf=2']).dsf, [1, 2]);
     for (const bad of ['--probe-frames=9', '--probe-frames=0', '--probe-cap=0', '--probe-cap=999', '--probe-states=stop', '--probe-frames=x', '--probe-dsf=3', '--probe-dsf=0']) assert.throws(() => probeOpts([bad]), /bad --probe/);
+  });
+  await t('tools.shots --budget=<ms>: default 200, 0 off, junk throws; the page\'s pump budget is 14 / 3.5 without ?b= and ?b= replaces both (main.js cannot run in Node: the pump expression is cut from the source and evaluated)', () => {
+    assert.equal(budgetArg([]), 200); assert.equal(budgetArg(['--budget=0']), 0); assert.equal(budgetArg(['--budget', '50']), 50);
+    for (const bad of ['--budget=-1', '--budget=x', '--budget=9999', '--budget=1.5']) assert.throws(() => budgetArg([bad]), /bad --budget/);
+    const m = /if \(jb\) pump\(jb\.j, ([^;]*)\); \/\//.exec(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')); assert.ok(m, 'pump call found');
+    const bud = (search, sr0) => new Function('DEV', 'window', 'qs', 'sr0', 'return ' + m[1])(false, {}, new URLSearchParams(search), sr0);
+    assert.equal(bud('', 0), 14); assert.equal(bud('?seed=1', 1), 3.5);
+    assert.equal(bud('?b=200', 0), 200); assert.equal(bud('?b=200', 1), 200); assert.equal(bud('?b=0', 0), 14); assert.equal(bud('?b=-5', 1), 3.5); assert.equal(bud('?b=x', 0), 14);
   });
   await t('tools.shots bench args: --dsf 1..3, --tier name, --gov off,on list', () => {
     assert.equal(dsfArg([]), 1); assert.equal(dsfArg(['--dsf=2']), 2); assert.equal(dsfArg(['--dsf', '3']), 3);

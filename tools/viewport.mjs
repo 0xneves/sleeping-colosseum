@@ -62,6 +62,8 @@ export function probeOpts(A) {
 }
 // --dsf=N (device scale factor of the shots / bench, 1..3, default 1); --tier=Low|Medium|High (forced through localStorage '97.q'; undefined = the page's own choice);
 // --gov=off,on (bench only: which governor modes to measure, in this order; default both). All throw on junk.
+// --budget=<ms>: the page's per-frame build budget, sent as ?b=ms on every capture URL (default 200: a hidden window's frames come ~1 Hz; 0 = off, the page keeps its own 14 / 3.5 ms). Throws on junk.
+export function budgetArg(A) { const v = optArg(A, '--budget'); if (v === undefined) return 200; if (!/^\d+$/.test(v) || +v > 5000) throw new Error(`bad --budget "${v}" (want 0..5000 ms)`); return +v; }
 export function dsfArg(A) { const v = optArg(A, '--dsf'); if (v === undefined) return 1; if (!/^[123]$/.test(v)) throw new Error(`bad --dsf "${v}" (want 1..3)`); return +v; }
 export function tierArg(A) { const v = optArg(A, '--tier'); if (v !== undefined && !['Low', 'Medium', 'High'].includes(v)) throw new Error(`bad --tier "${v}" (want Low,Medium,High)`); return v; }
 export function govArg(A) {

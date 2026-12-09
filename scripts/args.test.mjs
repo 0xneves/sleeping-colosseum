@@ -46,6 +46,10 @@ const run = async (t) => {
     assert.throws(() => parseArgs(['--tier=Ultra']), /bad --tier/);
     assert.throws(() => parseArgs(['--dsf=4']), /bad --dsf/);
   });
+  await t('args: --budget=<ms> parses (default 200, 0 disables, junk throws)', () => {
+    assert.equal(parseArgs([]).budget, 200); assert.equal(parseArgs(['--budget=0']).budget, 0); assert.equal(parseArgs(['--budget=75']).budget, 75);
+    assert.throws(() => parseArgs(['--budget=abc']), /bad --budget/);
+  });
   await t('args: the ready limit is one shared 300 s constant', () => { assert.equal(READY_MS, 300000); });
   await t('args: genText prints only the fields the page reports and never "undefined"', () => {
     assert.equal(genText(undefined), ''); assert.equal(genText(null), ''); assert.equal(genText({}), '');

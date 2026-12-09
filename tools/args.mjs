@@ -1,5 +1,5 @@
 // Pure argument handling and report formatting for tools/shots.mjs (no browser, no fs, nothing launched): importable by a test.
-import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg } from './viewport.mjs';
+import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg, budgetArg } from './viewport.mjs';
 // Hidden windows run about 1 frame per second and the great hall's sliced build plus its growth needs more than 120 of them.
 export const READY_MS = 300000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
@@ -15,7 +15,8 @@ export function parseArgs(A) {
   const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses });
   const wantViews = vn !== undefined || tps.length > 0 || (!menu && !cams.length && !poses.length);
   const seedList = seeds || [DEFAULT_SEED]; // no --seed: the room views, the poses, --cam and --menu all use the one fixed maze (never a random one)
-  return { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
+  const budget = budgetArg(A);
+  return { budget, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
 }
 // The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL; no longer reachable from parseArgs).
 export const seedLabel = (seedList) => (seedList.length ? String(seedList[0]) : 'random');

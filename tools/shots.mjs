@@ -45,7 +45,7 @@ if (!bm.ok) { console.error(bm.message); process.exit(EXIT_REFUSED); }
 if (bm.banner) console.log(bm.banner);
 // The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
 // --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
-const { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
+const { budget, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
 let [W, H] = vps[0];
 const viewNames = vn || VIEWS, seedTxt = seedLabel(seedList);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -157,7 +157,7 @@ try {
     logs.length = 0;
     // start / pause load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
-    const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : ''].filter(Boolean).join('&');
+    const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : '', budget ? 'b=' + budget : ''].filter(Boolean).join('&');
     // Wake capture from before the navigation until the page is ready, and ONLY then: it is stopped (and its in-flight capture awaited) before the settle wait, the 120 measured bench frames, the HUD read and the saved screenshot, so none of those can contain a wake capture.
     const stopWake = keepAwake();
     let load;
@@ -187,7 +187,7 @@ try {
     const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = [...(vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), ...tps.map((t, i) => { const c = t.split(',').map(Number); V['tp' + (i + 1)] = { name: 'tp' + (i + 1), room: m.end, position: c.slice(0, 3), yaw: c[3], pitch: c[4], fov: c[5] ?? 0.7 }; return 'tp' + (i + 1); })], r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
-    await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });
+    await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}${budget ? '&b=' + budget : ''}`, { waitUntil: 'load' });
     for (const [i, n] of viewNames.entries()) {
       const t1 = performance.now();
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
