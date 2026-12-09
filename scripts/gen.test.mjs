@@ -115,8 +115,8 @@ const run = async (t) => {
   // S1 (finale): END on the east edge, one wide east door (descriptor m.fin, not in END.doors), the hall offset and footprint box (the seam plane = the grid's east edge, no stub)
   const boxes = (m) => m.rooms.map((o) => [o.x * CELL, (o.x + o.w) * CELL, o.z * CELL, (o.z + o.d) * CELL]), hit = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
   const finBad = (m) => {
-    const e = [], R = m.rooms, E = R[m.end], f = m.fin, W = m.W, { HALL, STUB } = G;
-    if (!HALL || !STUB) return ['HALL / STUB constants exported'];
+    const e = [], R = m.rooms, E = R[m.end], f = m.fin, W = m.W, { HALL, FIN_H } = G;
+    if (!HALL || FIN_H != 3.25 || 'STUB' in G) return ['HALL / FIN_H constants exported, STUB deleted'];
     if (E.x != W - 2 || E.x + E.w != W) e.push(`END ex ${E.x} != W-2`);
     if (!f) return [...e, 'no fin'];
     if (f.side != 1 || f.type != 2 || f.cx != E.x + 1 || f.cz != f.row || f.row < E.z || f.row >= E.z + E.d) e.push(`fin door side/type/row ${f.side}/${f.type}/${f.row}`);
@@ -126,7 +126,7 @@ const run = async (t) => {
     if (!(f.z - f.w / 2 > E.z * CELL && f.z + f.w / 2 < (E.z + E.d) * CELL)) e.push('door touches a corner of the END east wall');
     // contract: the seam plane is the grid's east edge; D = [Dx, Dz] (no y: the hall's y is the END court's floor, rooms.js hallD); Dx = W*CELL - HALL.x0 (= W*CELL + 27: the 4 m passage + the v1 arch plane at local -23); no stub
     const D = f.D;
-    if (STUB.d != 0 || f.stub) e.push('stub retired (STUB.d 0, no fin.stub)');
+    if (f.stub) e.push('no fin.stub (the stub is retired)');
     if (HALL.x0 != -27) e.push(`HALL.x0 ${HALL.x0}`);
     if (!D || D.length != 2 || D[0] != W * CELL - HALL.x0 || D[0] != W * CELL + 27 || D[1] != f.z || D.some((v) => v * 4 != Math.round(v * 4))) e.push(`D ${D}`);
     const hb = [D[0] + HALL.x0, D[0] + HALL.x1, D[1] + HALL.z0, D[1] + HALL.z1];

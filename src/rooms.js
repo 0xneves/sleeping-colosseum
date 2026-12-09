@@ -32,6 +32,7 @@
 //   MOON), starting .75 m above the floor patch, padded .25 m, ending in a collapse hole / oculus / blade mouth; below y 3.8 it stays within .75 m
 //   of the room's own cell (neighbour walls are >= 1.25 m of rock there), above it may cross the neighbour's roof rock.
 import { CELL, DX, DZ, LH, HALL } from './gen.js';
+import { hallPrims, hallSector } from './hall.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
@@ -287,10 +288,26 @@ export const worldBox = (m) => { // the walker's respawn box: the union of the m
   const D = hallD(m);
   return [[-2, -3, mn(-2, D[2] + HALL.z0 - 2)], [mx(m.W * CELL + 2, D[0] + HALL.x1 + 2), 9 + LH, mx(m.H * CELL + 2, D[2] + HALL.z1 + 2)]];
 };
-export const roomInfo = (m, id) => roomsOf(m).info[id];
+// THE GREAT HALL AS A STREAMED UNIT. Its id is m.rooms.length (one past the last room: the maze records, their doors and hash() do not know it). hallRec(m) = a room-like record {id, hall: 1, x, z, w, d (cell units of its footprint: the seam plane to HALL.x1, door row +- HALL.z1),
+// doors: [the west door to the END], gate: the END's east door seen from the END (to: the hall)}; it is the END <-> hall ring-1 relation, used by stream.js only while its gate is on. roomInfo(m, hall) = a minimal descriptor (the light / lit-patch descriptor is a later slice).
+// roomSector(m, hall) = the v1 hall grid (hall.js, apse depth 0 = the closed v1 apse) with every record translated by D = hallD(m) and the origin moved by D (so samples are taken at world p, as the END's are), core from sample column 13 (the seam plane), whole height / depth.
+export const hallId = (m) => m.rooms.length;
+const hc = new WeakMap();
+export const hallRec = (m) => {
+  let h = hc.get(m);
+  if (!h) { const F_ = m.fin, id = hallId(m); hc.set(m, h = { id, hall: 1, arch: 'hall', x: m.W, z: (F_.z + HALL.z0) / CELL, w: (F_.D[0] + HALL.x1) / CELL - m.W, d: (HALL.z1 - HALL.z0) / CELL, doors: [{ side: 3, cx: m.W, cz: F_.row, type: 2, to: m.end }], gate: { side: 1, cx: F_.cx, cz: F_.row, type: 2, to: id } }); }
+  return h;
+};
+export const roomInfo = (m, id) => id == hallId(m) ? hallInfo(m) : roomsOf(m).info[id];
+const hallInfo = (m) => { const c = roomsOf(m), F_ = m.fin, D = hallD(m), h = hallRec(m); return c.hall ||= { id: h.id, arch: 'hall', hall: 1, fy: D[1], cell: [h.x * CELL, F_.z + HALL.z0, (h.x + h.w) * CELL, F_.z + HALL.z1], doors: [{ to: m.end, side: 3, type: 2, w: F_.w, h: F_.h, p: [F_.x, D[1], F_.z] }] }; };
 export const roomSector = (m, id) => {
   const c = roomsOf(m);
   if (c.sec[id]) return c.sec[id];
+  if (id == hallId(m)) {
+    const D = hallD(m), H = hallSector(hallPrims({ top: m.fin.h - D[1], apse: 0, w: m.fin.w })), prims = new F(H.prims);
+    for (let i = 0; i < H.n; i++) for (let a = 0; a < 3; a++) prims[i * 12 + 4 + a] += D[a];
+    return c.sec[id] = { origin: H.origin.map((v, a) => v + D[a]), dims: H.dims, vox: VOX, prims, n: H.n, own: H.n, core: H.core, hall: 1 };
+  }
   const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
     k = lo.map((v, a) => Math.floor((v - ORG[a]) / VOX + 1e-9)), dims = hi.map((v, a) => Math.ceil((v - ORG[a]) / VOX - 1e-9) - k[a] + 1), origin = k.map((v, a) => ORG[a] + v * VOX),
     box = [origin, origin.map((v, a) => v + dims[a] * VOX)], L = [];

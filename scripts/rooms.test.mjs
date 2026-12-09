@@ -120,9 +120,9 @@ const run = async (t) => {
       }
     });
   });
-  await t('rooms: source is pure (imports only gen.js, no DOM / Math.random), moon slopes match light.js, main.js streams them (imports roomSector)', () => {
+  await t('rooms: source is pure (imports only gen.js and the pure hall.js, no DOM / Math.random), moon slopes match light.js, main.js streams them (imports roomSector)', () => {
     const src = readFileSync(new URL('../src/rooms.js', import.meta.url), 'utf8');
-    assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js']);
+    assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js', './hall.js']); // hall.js (pure itself: hall.test.mjs) = the great hall unit, roomSector(m, hallId)
     for (const w of ['Math.random', 'document', 'window', 'navigator', 'GPU']) assert.ok(!src.replace(/^\/\/.*$/gm, '').includes(w), w);
     assert.ok(Math.abs(MOON[0] / MOON[1] - MX) < 2e-3 && Math.abs(MOON[2] / MOON[1] - MZ) < 2e-3, `${MOON[0] / MOON[1]} ${MOON[2] / MOON[1]}`);
     
@@ -621,7 +621,7 @@ const run = async (t) => {
   // hallD(m) = [W*CELL - HALL.x0, END floor, fin.z] is the hall's world offset; worldBox = maze box + hall footprint box, 2 m margin
   const N_RW = SW ? Math.min(SW, 40) : 4, TUN = 0.5, MARG = 2;
   // TOL = k / 4: the carve boxes are exact and the bisection error is ~3e-9; the zero level of the smooth-blended density moves by at most a quarter of the blend radius k of the box (the polynomial smooth-min's maximum shift), k read from the END's own tunnel record (src/rooms.js mk: bx default k)
-  const blendTol = (s, F) => { for (let i = 0; i < s.n; i++) { const r = s.prims.subarray(i * 12, i * 12 + 12); if (r[0] == 0 && r[1] == 1 && r[4] > F.x - 2 && Math.abs(r[6] - F.z) < 1e-3 && Math.abs(r[10] - F.w / 2) < 1e-3) return r[2] / 4; } throw Error('END tunnel record not found'); };
+  const blendTol = (s, F) => { const hit = []; for (let i = 0; i < s.n; i++) { const r = s.prims.subarray(i * 12, i * 12 + 12); if (r[0] == 0 && r[1] == 1 && r[4] > F.x - 2 && Math.abs(r[6] - F.z) < 1e-3 && Math.abs(r[10] - F.w / 2) < 1e-3) hit.push(r[2] / 4); } assert.equal(hit.length, 1, `exactly one END tunnel record must match (found ${hit.length})`); return hit[0]; }; // one match, not the first of several: a second record of that shape would make the tolerance ambiguous
   const bis = (g, a, b) => { for (let k = 0; k < 30; k++) { const c = (a + b) / 2; if (g(c) === g(a)) a = c; else b = c; } return (a + b) / 2; }; // the plane where g (true = air) flips between a and b
   await t(`rooms: FINALE east door on the seam plane, ${N_CHEAP} seeds: opening 4 m x (END fy .. fin.h) at the cell edge, tunnel closed ${TUN} m past it (flood fill), END sector box / core ordinary, hallD = [W*CELL - HALL.x0, measured floor, fin.z] on the .25 lattice, worldBox = maze + hall + ${MARG} m; a capsule walks from the court into the tunnel; the real walker does it on ${N_RW} seeds`, () => {
     let nrw = 0, fl = 0, rows = [1e9, -1]; const fys = new Set(); // the END floor height is r(2) * 0.25 per seed (src/rooms.js: end -> fy): the sweep must have seen both

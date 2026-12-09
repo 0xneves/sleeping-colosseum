@@ -35,10 +35,10 @@ export const GRID = 10, PATH_MAX = 22, PATH_MIN = 12; // default grid size (cell
 //   fin = { side 1, cx = W-1 (cell inside END), cz = row (END's cell row, ez or ez+1), type 2, x = W*CELL (the seam plane = END's east cell edge, m), z = (row+.5)*CELL (door centre, m), w, h, D: [Dx, Dz] hall translation (m) }.
 //   The door is an ordinary socket on the seam plane (END's tunnel ends .5 m past it, closed); everything east of the plane belongs to the hall. The hall's y offset is the END court's floor height, a look chosen in rooms.js, so it is NOT here: rooms.js hallD(m) = [Dx, END fy, Dz].
 //   HALL = hall footprint in its LOCAL frame (m), x0 = the seam plane in the hall frame, z centred on the door row; world box = local + D, so Dx = x - HALL.x0.
-//   HALL.x0 -27 = the v1 arch plane at local x -23 minus the 4 m passage between the door plane and that arch (S1's old stub depth), so the hall does not move (Dx = W*CELL + 27 as before).
+//   HALL.x0 -27 = the v1 arch plane at local x -23 minus the 4 m passage between the door plane and that arch (the retired stub depth), so the hall does not move (Dx = W*CELL + 27 as before).
 //   HALL numbers from the v1 hall (97kb-giant/src/layout.js testHall): x1 29 = apse recess back wall (:40, x 25.2 + 1.9 + 1.9), z +-11.6 = nave 5.35 + aisles (z +-9.125 +- 2.475, :24, :29). The entry corridor / undercroft are not in the box.
-// STUB.d is retired (0: no vestibule beyond the seam; stream.js still reads it, the next engine slice deletes STUB.d with those readers); STUB.h is the door height.
-export const STUB = { d: 0, h: 3.25 }, HALL = { x0: -27, x1: 29, z0: -11.6, z1: 11.6 };
+// The stub is gone (no vestibule beyond the seam); FIN_H is the door height.
+export const FIN_H = 3.25, HALL = { x0: -27, x1: 29, z0: -11.6, z1: 11.6 };
 export const MASK = { chamber: 1, pass: 5, straight: 5, bend: 3, tee: 7, cross: 15, end: 1, cistern: 1, nave: 0, stair: 5 };
 export const rotMask = (m, r) => ((m << r) | (m >> (4 - r))) & 15;
 const M = Math.imul, mix = (s) => (s = M(s ^ (s >>> 16), 0x85ebca6b), s = M(s ^ (s >>> 13), 0xc2b2ae35), (s ^ (s >>> 16)) >>> 0);
@@ -172,5 +172,5 @@ const attempt = (seed, S, W, H) => {
   for (const o of rooms) { cls(o, rooms, r); do o.seed = R(); while (used.has(o.seed)); used.add(o.seed); }
   const dn = rooms.filter((o) => o.dead); dn[r(dn.length)].arch = 'cistern'; // the reward: one dead end is a flooded cistern (mask 1 like the chamber; its only neighbour has >= 2 doors, so never the same archetype)
   const row = ez + r(2), z = (row + 0.5) * CELL, x = W * CELL; // the great-hall door: one wide east door on END's east wall, row = END cell row (door centre z = multiple of 4 m)
-  return { seed, W, H, tries: 0, spawn: 0, end: E, path: rooms.slice(0, E + 1).map((o) => o.id), cell, rooms, fin: { side: 1, cx: ex + 1, cz: row, row, type: 2, x, z, w: 4, h: STUB.h, D: [x - HALL.x0, z] } };
+  return { seed, W, H, tries: 0, spawn: 0, end: E, path: rooms.slice(0, E + 1).map((o) => o.id), cell, rooms, fin: { side: 1, cx: ex + 1, cz: row, row, type: 2, x, z, w: 4, h: FIN_H, D: [x - HALL.x0, z] } };
 };

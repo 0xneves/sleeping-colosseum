@@ -2,8 +2,11 @@
 import { lerp } from './util.js';
 import { mabs, mceil, mfloor, mhypot, mmax, mmin, mround, F32 } from './quality.js';
 // The field is a list of grids {D, n: dims, o: origin, V}, one per sector. A point is read from the first grid whose box contains it (ties go to the earlier grid: the lookup is deterministic), the nearest grid otherwise; outside all of them it is solid.
+// OWNERSHIP BY CORE: a grid registered with a core c = [[i0, j0, k0], [i1, j1, k1]] (sample edges, half-open; the sector's own core, e.g. the great hall's, which starts at the seam plane) answers only inside that core and is not part of the overlap rules
+// above (box lookup, nearest, seam): where it overlaps a neighbour whose own field is closed past the shared plane (the END's tunnel ends 0.5 m past the seam, its grid 1 m past it) the neighbour's grid must not win there, and the two grids are never equalised.
 let GR = [], E;
-export const sdfInit = (D, n, o, V, add) => { GR = [...add ? GR : [], { D, n, o, V }]; }; // replaces the list with this grid, or (add) appends it
+export const sdfInit = (D, n, o, V, add, c) => { GR = [...add ? GR : [], { D, n, o, V, c }]; }; // replaces the list with this grid, or (add) appends it
+const ok = (g, v, a) => v >= g.o[a] + g.c[0][a] * g.V && (g.c[1][a] >= g.n[a] ? v <= g.o[a] + (g.n[a] - 1) * g.V : v < g.o[a] + g.c[1][a] * g.V), own = (g, x, y, z) => ok(g, x, 0) && ok(g, y, 1) && ok(g, z, 2); // inside the core (the last sample plane belongs to it when the core runs to the grid's end)
 export const sdfDel = (D) => { GR = GR.filter((g) => g.D !== D); }; // streaming: a room's grid leaves the field (its box is solid again)
 let PL = []; // door plugs [cx, cy, cz, hx, hy, hz] boxes: solid, laid over the grids (a doorway to a room that is not built yet)
 export const sdfPlugs = (l) => { PL = l; };
@@ -19,8 +22,9 @@ const at = ({ D, n: [nx, ny, nz], o: [ox, oy, oz], V }, x, y, z) => {
 };
 export const sdf = (x, y, z) => {
   let r = -9, b = 1e9; // no grid at all (nothing built yet): solid
-  for (const g of GR) if (x >= g.o[0] && y >= g.o[1] && z >= g.o[2] && x <= g.o[0] + (g.n[0] - 1) * g.V && y <= g.o[1] + (g.n[1] - 1) * g.V && z <= g.o[2] + (g.n[2] - 1) * g.V) { r = at(g, x, y, z); b = 0; break; } // the first grid that contains the point
-  if (b) for (const g of GR) { const d = at(g, x, y, z); if (E < b && (b = E, r = d, !b)) break; }
+  for (const g of GR) if (g.c && own(g, x, y, z)) { r = at(g, x, y, z); b = 0; break; } // a grid whose core holds the point owns it
+  if (b) for (const g of GR) if (!g.c && x >= g.o[0] && y >= g.o[1] && z >= g.o[2] && x <= g.o[0] + (g.n[0] - 1) * g.V && y <= g.o[1] + (g.n[1] - 1) * g.V && z <= g.o[2] + (g.n[2] - 1) * g.V) { r = at(g, x, y, z); b = 0; break; } // the first grid that contains the point
+  if (b) for (const g of GR) if (!g.c) { const d = at(g, x, y, z); if (E < b && (b = E, r = d, !b)) break; }
   for (const [a, c, e, h, i, j] of PL) {
     const u = mabs(x - a) - h, v = mabs(y - c) - i, w = mabs(z - e) - j;
     r = mmin(r, mhypot(mmax(u, 0), mmax(v, 0), mmax(w, 0)) + mmin(mmax(u, v, w), 0));
@@ -61,4 +65,4 @@ const seam = (a, b) => {
 };
 // The walker's copy of a density grid, repaired a slab at a time (generator, returns the copy); collideAdd registers it (and seams it to the grids already there) in one cheap step.
 export function* collideG({ dims, vox }, d) { const c = new F32(d); yield; yield* eikG(c, dims, vox); return c; }
-export const collideAdd = ({ dims, origin, vox }, c, add) => { sdfInit(c, dims, origin, vox, add); add && GR.slice(0, -1).forEach((g) => seam(g, GR.at(-1))); };
+export const collideAdd = ({ dims, origin, vox, core }, c, add) => { sdfInit(c, dims, origin, vox, add, core); add && !core && GR.slice(0, -1).forEach((g) => g.c || seam(g, GR.at(-1))); }; // sector.core (only the hall's sector has one) = ownership by core, no seam

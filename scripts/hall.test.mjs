@@ -1,13 +1,13 @@
 // The great hall (src/hall.js, FINALE S2b): the v1 hall's primitives in the hall's local frame, joined to the labyrinth's END door seam (x = W*CELL). Node only: prim count and pinned content, the shared .25 lattice, the seam fields (END sector vs hall sector),
-// the core planes, a capsule walk (the real player.step) from the END court through the door to the hall centre, and the source's purity. Every bound is derived from a named constant (the blend radius k of the tunnel record, VOX, the door geometry).
+// the core planes, a capsule walk (the real player.step) from the END court through the door to the hall centre, the hall as a unit of rooms.js (roomSector with the records translated by D), the two-grid collision handover (real sdf with both grids), and the source's purity. Every bound is derived from a named constant (the blend radius k of the tunnel record, VOX, the door geometry).
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gen as gen0, HALL, CELL } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)), as scripts/rooms.test.mjs
-import { roomsOf, roomSector, hallD, worldBox, VOX, ORG } from '../src/rooms.js';
+import { roomsOf, roomSector, hallD, hallId, hallRec, worldBox, VOX, ORG } from '../src/rooms.js';
 import { coreOf } from '../src/stream.js';
-import { evalDensityCPU } from '../src/field.js';
-import { collideG, collideAdd, sdfPlugs } from '../src/sdf.js';
+import { evalDensityCPU, evalGridCPU } from '../src/field.js';
+import { collideG, collideAdd, sdfPlugs, sdfInit, sdf } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { MAXP } from '../src/layout.js';
 import { hallPrims, hallSector, hallHash, entrance, ENTRANCE_X, S1_ORIGIN, S1_DIMS, CORE_X0, VOX as HVOX } from '../src/hall.js';
@@ -147,13 +147,93 @@ const run = async (t) => {
     WALK = `${picks.length} seeds (END fy ${picks.map((q) => q.fy)}), sub-box ${(nSamp / picks.length / 1000).toFixed(0)}k samples, ${steps} steps (${(steps / 60).toFixed(0)} s of walking), max floor deviation ${maxDy.toFixed(3)} m (y above the END floor when the feet pass the plane: ${step.map((v) => v.toFixed(3))}): the 0.25 floor step is absent (hall floor = D y = END fy)`;
     stats.walk = WALK;
   });
-  await t('hall: source purity: imports only util.js and layout.js, no DOM / Math.random, and no page module imports it in this slice', () => {
+  await t(`hall: the unit in rooms.js, ${SEL.length} seeds (END floor 0 and .25): roomSector(m, hallId) = the hall sector translated by D (dims, origin on the lattice, core from the seam plane, records = hallPrims with only the centres moved by D, <= MAXP), the END <-> hall core planes agree, the seam fields agree with the translated records at world p`, () => {
+    let nV = 0, worst = 0, worstF = 0;
+    for (const { m, fy } of SEL) {
+      const D = hallD(m), F = m.fin, id = hallId(m), s = roomSector(m, id), at = `seed ${m.seed} (fy ${fy})`, top = F.h - D[1], L = hallPrims({ top, apse: 0 }), H = hallSector(L);
+      assert.equal(id, m.rooms.length, 'the hall id is one past the last room');
+      assert.equal(roomSector(m, id), s, 'cached');
+      assert.deepEqual(s.dims, S1_DIMS); assert.equal(s.vox, VOX);
+      S1_ORIGIN.forEach((o, a) => assert.ok(Math.abs(s.origin[a] - (o + D[a])) < 1e-9, `${at}: origin axis ${a}`));
+      assert.deepEqual(s.core, H.core); assert.ok(s.n == H.n && s.own == H.n && s.n <= MAXP && s.prims.length == s.n * 12, `${at}: ${s.n} records`);
+      for (let i = 0; i < s.n; i++) for (let q = 0; q < 12; q++) assert.ok(Math.abs(s.prims[i * 12 + q] - (H.prims[i * 12 + q] + (q >= 4 && q < 7 ? D[q - 4] : 0))) < 1e-4, `${at}: record ${i} field ${q}`); // only the centre (fields 4-6) moves by D
+      const o = m.rooms[m.end], se = roomSector(m, o.id), hr = hallRec(m);
+      assert.equal(coreOf(s, hr), s.core);
+      assert.ok(Math.abs(se.origin[0] + coreOf(se, o)[1][0] * VOX - (s.origin[0] + s.core[0][0] * VOX)) < 1e-9, `${at}: END core hi plane = hall core lo plane`);
+      assert.ok([hr.x * CELL - F.x, (hr.x + hr.w) * CELL - (D[0] + HALL.x1), hr.z * CELL - (F.z + HALL.z0), (hr.z + hr.d) * CELL - (F.z + HALL.z1)].every((v) => Math.abs(v) < 1e-9), `${at}: footprint ${hr.x},${hr.w},${hr.z},${hr.d}`);
+      // the seam at world p: END sector vs the translated hall records (and vs the same records at p - D): within k/4 of the tunnel record's blend radius, as the untranslated check above
+      const rE = tunnelRec(se.prims, se.n, F.z, F.w, F.x - 2, F.x), TOL = rE[2] / 4, kx = Math.floor((F.x - ORG[0]) / VOX + 1e-9), xl = ORG[0] + kx * VOX;
+      const j0 = Math.ceil((fy - 1 - ORG[1]) / VOX - 1e-9), j1 = Math.floor((F.h + 1 - ORG[1]) / VOX + 1e-9), k0 = Math.ceil((F.z - F.w / 2 - 1 - ORG[2]) / VOX - 1e-9), k1 = Math.floor((F.z + F.w / 2 + 1 - ORG[2]) / VOX + 1e-9);
+      for (const x of [xl - VOX, xl, xl + VOX]) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n, x, y, z), c = evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
+        assert.ok((a < 0) == (b < 0), `${at}: sign differs at ${[x, y, z]}: END ${a}, hall ${b}`);
+        if (Math.abs(a) <= VOX || Math.abs(b) <= VOX) { nV++; worst = Math.max(worst, Math.abs(a - b)); assert.ok(Math.abs(a - b) <= TOL, `${at}: value differs by ${Math.abs(a - b)} (> ${TOL}) at ${[x, y, z]}`); }
+        if (Math.abs(b) <= VOX) { worstF = Math.max(worstF, Math.abs(b - c)); assert.ok(Math.abs(b - c) <= TOL, `${at}: translated records at world p vs the hall frame at p - D differ by ${Math.abs(b - c)} at ${[x, y, z]}`); }
+      }
+    }
+    assert.ok(nV > 500, `value comparisons ${nV}`);
+    stats.unit = `${SEL.length} seeds, END vs translated hall at world p: ${nV} values, worst ${worst.toExponential(2)} m; world p vs p - D: worst ${worstF.toExponential(2)} m (k/4 = 0.025)`;
+  });
+  let HAND = '';
+  await t('hall: TWO-GRID COLLISION HANDOVER: the END grid and the hall grid (real collideG / collideAdd, both registered, in both orders, overlapping about 4 m round the seam) - the hall grid owns x past its core plane, so the END grid\'s closed plug (tunnel ends .5 m past the seam) is never read: clearance at the door, and the real player.step walks END court -> door -> hall centre and back; a grid registered WITHOUT a core is the negative control (plug read, walker blocked)', () => {
+    const R = 0.3, picks = [...SEL.filter((q) => q.fy == 0).slice(0, 2), ...SEL.filter((q) => q.fy == 0.25).slice(0, 2)];
+    let steps = 0, maxDy = 0, nSamp = 0, ov = 0, plug = 0;
+    const reg = (m, fy, order, cored) => { // END sector grid + the hall sector (a window of it round the route: same origin x, same lattice, the sector's own core) as the engine registers them
+      const D = hallD(m), F = m.fin, o = m.rooms[m.end], se = roomSector(m, o.id), hs = roomSector(m, hallId(m));
+      const j0 = Math.ceil((fy - 1 - hs.origin[1]) / VOX - 1e-9), j1 = Math.floor((fy + 4.5 - hs.origin[1]) / VOX), k0 = Math.ceil((F.z - 5.5 - hs.origin[2]) / VOX - 1e-9), k1 = Math.floor((F.z + 5.5 - hs.origin[2]) / VOX), i1 = Math.floor((D[0] + 3 - hs.origin[0]) / VOX),
+        dims = [i1 + 1, j1 - j0 + 1, k1 - k0 + 1], origin = [hs.origin[0], hs.origin[1] + j0 * VOX, hs.origin[2] + k0 * VOX], SH = { dims, origin, vox: VOX, ...cored && { core: [[hs.core[0][0], 0, 0], dims] } };
+      const mkG = (S, prims, n) => { const g = collideG(S, evalGridCPU(prims, n, S.dims, S.origin, S.vox)); let r; while (!(r = g.next()).done); return r.value; };
+      const gE = mkG(se, se.prims, se.n), gH = mkG(SH, hs.prims, hs.n);
+      nSamp += gE.length + gH.length;
+      if (order == 'END first') { collideAdd(se, gE, false); collideAdd(SH, gH, true); } else { collideAdd(SH, gH, false); collideAdd(se, gE, true); }
+      sdfPlugs([]);
+      ov = Math.min(se.origin[0] + (se.dims[0] - 1) * VOX, SH.origin[0] + (SH.dims[0] - 1) * VOX) - Math.max(se.origin[0], SH.origin[0]);
+      return { D, F, E: F.x, SH };
+    };
+    // negative control: no core on the hall grid = the first containing grid wins (END first), the END's plug is read inside the tunnel mouth
+    for (const { m, fy } of picks.slice(0, 2)) { const { E, F } = reg(m, fy, 'END first', false); const c = sdf(E + 0.7, fy + 0.9, F.z); plug = Math.min(plug || 9, c); assert.ok(c < R, `seed ${m.seed}: no-core control reads clearance ${c} at the tunnel mouth (expected the plug, < ${R})`);
+      pl.setWorld(worldBox(m), [0, -100, 0]); pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
+      let far = -1e9; for (let it = 0; it < 60 * 8; it++) { pl.step(1, 0, 0, 0, 0, 1 / 60); far = Math.max(far, pl.P[0]); }
+      assert.ok(far < E + 0.5, `seed ${m.seed}: the control walker reached x ${far - E} m past the seam (the END's tunnel ends 0.5 m past it, closed)`); }
+    for (const order of ['END first', 'hall first']) for (const { m, fy } of picks.slice(0, order == 'END first' ? 4 : 2)) {
+      const { D, F, E, SH } = reg(m, fy, order, true), at = `seed ${m.seed} (fy ${fy}, ${order})`;
+      assert.ok(ov > 3.5 && ov < 4.5, `${at}: the two grids overlap by ${ov} m`);
+      for (let x = E - 1; x <= E + 3; x += 0.25) assert.ok(sdf(x, fy + 0.9, F.z) > R, `${at}: clearance ${sdf(x, fy + 0.9, F.z)} at x ${x - E} m from the seam, door centre line, belt height`); // a 0.3 m capsule fits through the door, no plug
+      pl.setWorld(worldBox(m), [0, -100, 0]);
+      pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
+      for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
+      assert.ok(pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.1, `${at}: settled on the END floor (y ${pl.P[1]})`);
+      const out = [[-25, 0], [-21, 0], [-14, 3.8], [-4, 3.8], [0, 0]].map(([x, z]) => [D[0] + x, D[2] + z]), way = [...out, ...out.slice(0, -1).reverse(), [E - 4.5, F.z]]; // there: door, nave west end, round the rubble heap, hall centre; and back to the END court
+      let crossed = 0, back = 0;
+      for (const w of way) {
+        let best = 1e9, stall = 0, px = pl.P[0], n = 0;
+        for (; n < 60 * 30; n++) {
+          const dx = w[0] - pl.P[0], dz = w[1] - pl.P[2], dist = Math.hypot(dx, dz);
+          if (dist < 0.45) break;
+          px = pl.P[0]; pl.step(1, 0, Math.atan2(dz, dx), 0, 0, 1 / 60); steps++;
+          assert.ok(pl.P[1] > -50 && Math.abs(pl.P[0] - px) < 0.2 && Math.abs(pl.P[1] - fy) < 0.6, `${at}: respawned / fell / jumped at ${[pl.P[0], pl.P[1], pl.P[2]]}`);
+          maxDy = Math.max(maxDy, Math.abs(pl.P[1] - fy));
+          if (pl.P[0] > E + 0.7) crossed = 1;
+          if (crossed && pl.P[0] < E - 0.5) back = 1;
+          if (dist < best - 0.01) { best = dist; stall = 0; } else if (++stall > 180) assert.fail(`${at}: stuck ${dist.toFixed(2)} m from the waypoint ${w} at ${[pl.P[0], pl.P[1], pl.P[2]]}`);
+        }
+        assert.ok(n < 60 * 30, `${at}: did not reach ${w}`);
+      }
+      assert.ok(crossed && back && Math.hypot(pl.P[0] - (E - 4.5), pl.P[2] - F.z) < 0.5 && pl.P[6] == 1, `${at}: crossed ${crossed}, back ${back}, ends at ${[pl.P[0], pl.P[2]]}`);
+    }
+    assert.ok(maxDy < 0.12, `floor deviation ${maxDy}`);
+    sdfInit(new Float32Array(8), [2, 2, 2], [0, 0, 0], 1, false); sdfPlugs([]); // leave a neutral grid behind
+    HAND = `${picks.length} seeds, both orders, grids ${(nSamp / 1000).toFixed(0)}k samples in all, overlap ${ov.toFixed(2)} m, ${steps} steps there and back, max floor deviation ${maxDy.toFixed(3)} m; no-core control: clearance ${plug.toFixed(2)} m at the tunnel mouth (the plug)`;
+    stats.hand = HAND;
+  });
+  await t('hall: source purity: imports only util.js and layout.js, no DOM / Math.random, and only rooms.js imports it (the page does not reach it: stream.js and main.js stay clear)', () => {
     const src = readFileSync(new URL('../src/hall.js', import.meta.url), 'utf8');
     assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((q) => q[1]), ['./util.js', './layout.js']);
     assert.ok(!/Math\.random|document\.|window\.|navigator\./.test(src));
-    for (const f of readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js') && f != 'hall.js')) assert.ok(!/hall\.js/.test(readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')), `${f} imports hall.js`);
+    const by = readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js') && f != 'hall.js' && /hall\.js/.test(readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')));
+    assert.deepEqual(by, ['rooms.js'], `importers ${by}`);
   });
-  console.log(`     hall: ${stats.cnt}\n     hall: seam ${stats.seam}\n     hall: walk ${stats.walk}\n     hall time ms: ` + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
+  console.log(`     hall: ${stats.cnt}\n     hall: seam ${stats.seam}\n     hall: walk ${stats.walk}\n     hall: unit ${stats.unit}\n     hall: handover ${stats.hand}\n     hall time ms: ` + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('hall.test.mjs')) {

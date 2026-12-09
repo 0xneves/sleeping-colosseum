@@ -1,12 +1,12 @@
 // Room streaming logic (src/stream.js): live set, LRU cap, eviction safety, build order, cell lookup, deterministic regeneration, time slicer.
 import assert from 'node:assert/strict';
-import { gen as gen0, CELL, DX, DZ, LH } from '../src/gen.js';
+import { gen as gen0, CELL, DX, DZ, LH, HALL, hash } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the second level is ON unless a test passes lv = 0
-import { roomSector, roomsOf, worldBox } from '../src/rooms.js';
+import { roomSector, roomsOf, worldBox, hallRec } from '../src/rooms.js';
 import { views, VIEWS } from '../src/poses.js';
 import { seedArg, viewsArg } from '../tools/viewport.mjs';
 import { plugVis, plugDists } from '../src/measure.js';
-import { CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent, slot, needed, rescue } from '../src/stream.js';
+import { gate, CAP, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, job, pump, bakeOpenG, shellsOf, shellOf, plugsShell, shellTick, SHC, FADE, PRE, PARK, urgent, slot, needed, rescue } from '../src/stream.js';
 import { readFileSync } from 'node:fs';
 import { surfaceNetsG } from '../src/mesh.js';
 import { gridDens, rubbleG, decorGeo } from '../src/decor.js';
@@ -107,25 +107,109 @@ const run = async (t) => {
     for (const [x, z] of [[-0.01, 4], [4, -0.01], [m.W * CELL, 4], [4, m.H * CELL + 1]]) assert.equal(roomAt(m, x, z), -1);
     assert.ok(n > 500);
   });
-  await t('stream: a walker inside the END stub (x >= W*CELL, roomAt -1) keeps the END as current room: it stays live, built (in have) and is never evicted; a FRESH state at a stub position resolves to the spawn room', () => {
+  await t('stream: HALL GATE OFF (the page\'s value; the maze alone): east of the seam roomAt is -1 and a walker there keeps the END as current room: it stays live, built (in have) and is never evicted, the END has no hall neighbour and no id past m.rooms is ever live; a FRESH state east of the seam resolves to the spawn room', () => {
+    assert.equal(gate.hall, 0, 'the gate defaults OFF');
     let frames = 0;
     for (let s = 0; s < 20; s++) {
       const m = gen(seedOf(s)), E = m.end, F = m.fin, st = mk(), have = new Set(), X = m.W * CELL, z = F.z;
-      const frame = (x) => { const r = update(st, m, x, z, new Set(have)); r.queue.forEach((id) => have.add(id)); r.evict.forEach((id) => have.delete(id)); frames++; return r; };
+      const frame = (x) => { const r = update(st, m, x, z, new Set(have)); r.queue.forEach((id) => have.add(id)); r.evict.forEach((id) => have.delete(id)); frames++; assert.ok(r.live.every((id) => id < m.rooms.length) && r.hall == -1, `seed ${s}: x ${x}: an id past the maze is live`); return r; };
       for (const x of [X - 12, X - 8, X - 4, X - 3]) assert.equal(frame(x).cur, E, `seed ${s}: x ${x} is in the END court`); // the court a few metres west of the door; builds are instant here
       assert.ok(have.has(E), `seed ${s}: the END is built before the walker steps out`);
+      assert.ok(nbrs(m, E).every((id) => id < m.rooms.length), `seed ${s}: the END has a neighbour past the maze`);
       for (let x = X + 0.5; x <= X + 3.5; x += 0.5) for (let k = 0; k < 5; k++) {
-        assert.equal(roomAt(m, x, z), -1, 'the stub is outside the cell map');
-        const r = frame(x), at = `seed ${s} x ${(x - X).toFixed(1)} m into the stub, frame ${k}`;
+        assert.equal(roomAt(m, x, z), -1, 'east of the seam is outside the cell map');
+        const r = frame(x), at = `seed ${s} x ${(x - X).toFixed(1)} m east of the seam, frame ${k}`;
         assert.equal(r.cur, E, `${at}: current room is not the END`);
         assert.ok(r.live.includes(E), `${at}: the END left live`);
         assert.ok(!r.evict.includes(E), `${at}: the END was evicted`);
         assert.ok(have.has(E), `${at}: the END is no longer built`);
       }
-      assert.equal(update(mk(), m, X + 2, z).cur, m.spawn, `seed ${s}: a fresh state outside the maze starts at the spawn room (today's contract)`);
+      assert.equal(update(mk(), m, X + 2, z).cur, m.spawn, `seed ${s}: a fresh state east of the seam starts at the spawn room (the page's contract with the gate off)`);
     }
-    assert.equal(frames, 20 * (4 + 7 * 5), 'every seed ran 4 court frames and 7 stub positions x 5 frames');
+    assert.equal(frames, 20 * (4 + 7 * 5), 'every seed ran 4 court frames and 7 positions east of the seam x 5 frames');
   });
+  // HALL GATE ON (Node only; the page leaves it off). The hall is the unit with id m.rooms.length (rooms.js hallRec): it is not in m.rooms, so the maze records, their doors and hash() stay as they were.
+  const hallOn = (f) => { gate.hall = 1; try { return f(); } finally { gate.hall = 0; } };
+  await t('stream: HALL ON, roomAt: the hall claims x in [W*CELL, fin.D[0] + HALL.x1) and z in [fin.z + HALL.z0, fin.z + HALL.z1) (any y); east of the seam outside that footprint stays -1; inside the maze every cell reads as before; the hall is not in m.rooms (hash unchanged)', () => hallOn(() => {
+    let n = 0;
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), F = m.fin, X = m.W * CELL, N = m.rooms.length, x1 = F.D[0] + HALL.x1, z0 = F.z + HALL.z0, z1 = F.z + HALL.z1, h0 = hash(m), at = `seed ${s}`;
+      assert.equal(hallRec(m).id, N); assert.ok(hallRec(m).hall && !m.rooms.some((r) => r.hall));
+      for (const [x, z, want, w] of [[X, F.z, N, 'on the seam plane (+x side)'], [X - 0.01, F.z, m.end, 'just inside the END court'], [X + 20, F.z, N, 'mid nave'], [x1 - 0.01, F.z, N, 'inside the far wall'], [x1, F.z, -1, 'at the far wall'], [X + 5, z0, N, 'on the low z edge'], [X + 5, z0 - 0.01, -1, 'past the low z edge'], [X + 5, z1 - 0.01, N, 'inside the high z edge'], [X + 5, z1, -1, 'on the high z edge'], [X + 5, F.z + 40, -1, 'far north / south of the hall'], [X + 30, F.z, N, 'x 30 m east']]) assert.equal(roomAt(m, x, z, 0), want, `${at}: ${w}`);
+      assert.equal(roomAt(m, X + 5, F.z, 9), N, 'any y'); // the hall is tall: the level-1 rule does not apply east of the seam
+      for (let c = 0; c < m.W * m.H; c++) { const x = (c % m.W) * CELL + 4, z = ((c / m.W) | 0) * CELL + 4; assert.equal(roomAt(m, x, z), m.cell[c], `${at}: cell ${c}`); gate.hall = 0; assert.equal(roomAt(m, x, z), m.cell[c]); gate.hall = 1; n++; }
+      assert.equal(hash(m), h0); assert.equal(m.rooms.length, N, 'the maze records did not grow');
+    }
+    assert.ok(n >= 20 * 100);
+  }));
+  await t('stream: HALL ON, a walker crossing the END door: the court is the END, east of the seam the hall; the END stays live as ring 1 (built, never evicted), the hall is live and built, ring 1 of each is the other; a FRESH state inside the hall footprint resolves to the hall, outside the maze and the footprint to the spawn room', () => hallOn(() => {
+    let frames = 0;
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), E = m.end, F = m.fin, N = m.rooms.length, st = mk(), have = new Set(), X = m.W * CELL, z = F.z;
+      const frame = (x) => { const r = update(st, m, x, z, new Set(have)); r.queue.forEach((id) => have.add(id)); r.evict.forEach((id) => have.delete(id)); frames++; assert.ok(!r.evict.includes(N), 'the hall was evicted'); return r; };
+      for (const x of [X - 12, X - 8, X - 4, X - 3]) { const r = frame(x); assert.equal(r.cur, E, `seed ${s}: x ${x} is in the END court`); assert.ok(r.live.includes(N), `seed ${s}: the hall is ring 1 of the END`); }
+      assert.deepEqual(nbrs(m, N), [E]); assert.ok(nbrs(m, E).includes(N) && nbrs(m, E).slice(0, -1).every((id) => id < N));
+      assert.ok(have.has(E) && have.has(N), `seed ${s}: END and hall are built before the walker steps out`);
+      for (let x = X + 0.5; x <= X + 3.5; x += 0.5) for (let k = 0; k < 5; k++) {
+        const r = frame(x), at = `seed ${s} x ${(x - X).toFixed(1)} m east of the seam, frame ${k}`;
+        assert.equal(r.cur, N, `${at}: current room is not the hall`);
+        assert.ok(r.live.includes(E) && r.live.includes(N), `${at}: END / hall not live`);
+        assert.equal(r.live[1], E, `${at}: the END is ring 1`);
+        assert.ok(!r.evict.includes(E), `${at}: the END was evicted`);
+        assert.ok(have.has(E) && have.has(N), `${at}: built state lost`);
+      }
+      for (let x = X + 2; x >= X - 4; x -= 1) assert.equal(frame(x).cur, x >= X ? N : E, `seed ${s}: back through the door at ${x - X}`);
+      assert.equal(update(mk(), m, X + 2, z).cur, N, `seed ${s}: a fresh state inside the hall footprint is the hall`);
+      assert.equal(update(mk(), m, X + 2, z + 30).cur, m.spawn, `seed ${s}: a fresh state outside the maze and the footprint starts at the spawn room`);
+    }
+    assert.equal(frames, 20 * (4 + 7 * 5 + 7));
+  }));
+  await t('stream: HALL ON, priority: in the END court closing on the east door the hall is the first ring-1 room (live[1], queue[1] right after the END, `needed`), far from it (at the maze door) the maze neighbour is first and the hall is still ring 1; the hall is never rescued (CPU fallback), the END is', () => hallOn(() => {
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, at = `seed ${s}`, r = update(mk(), m, X - 2, F.z, new Set()); // 2 m from the east door: every other door of the END is farther (>= 4.5 m)
+      assert.equal(r.cur, E); assert.equal(r.hall, N);
+      assert.deepEqual([r.live[0], r.live[1]], [E, N], `${at}: live ${r.live}`);
+      assert.deepEqual(r.queue.slice(0, 2), [E, N], `${at}: queue ${r.queue}`);
+      assert.ok(needed(r, N) && needed(r, E) && r.dn[N] <= PRE, `${at}: needed / within PRE (${r.dn[N]} m)`);
+      const d = m.rooms[E].doors[0], [dx, dz] = doorAt(d), f = update(mk(), m, dx - DX[d.side], dz - DZ[d.side], new Set());
+      assert.equal(f.cur, E); assert.equal(f.live[1], d.to, `${at}: at the maze door the maze neighbour is first`); assert.ok(f.live.includes(N) && f.live.indexOf(N) > 1);
+      const jb = (id) => ({ id, c: { rd: 1 }, w: 0, j: { sw() {} } });
+      assert.ok(!rescue(jb(N), PARK + 1, r), `${at}: the hall was rescued onto the CPU path`);
+      const e = jb(E); assert.ok(rescue(e, PARK + 1, r) && e.c.cpu, `${at}: the END is still rescued`);
+    }
+  }));
+  await t('stream: HALL ON, the hall is RESIDENT: absent from the live set until the walker nears the END, then (first built) live in every later frame, never in `evict`, outside the CAP rooms of the LRU (CAP maze rooms + the hall); the whole main path to the END, into the hall and back, then the far side of the maze, 20 seeds; shells / plugs / shadow window ignore the hall', () => hallOn(() => {
+    let maxN = 0, withHall = 0, first = 0, frames = 0;
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, P = route(m), fwd = P.slice(0, P.length / 2), pts = [...fwd, [X - 4, F.z], [X + 10, F.z], [X - 4, F.z], ...P.slice(P.length / 2)], st = mk(), have = new Set(), q = [], built = new Set();
+      let seen = 0;
+      steps(pts).forEach(([x, z], i) => {
+        const r = update(st, m, x, z, new Set([...have, ...q])), at = `seed ${s} step ${i}`, was = seen; // was: the hall has been live in an earlier frame (pinned)
+        assert.equal(new Set(r.live).size, r.live.length);
+        assert.ok(!r.evict.includes(N), `${at}: the hall was evicted`);
+        if (i == 0) assert.ok(!r.live.includes(N), `${at}: the hall is live at the spawn`);
+        if (r.live.includes(N) && !seen) { seen = 1; first++; assert.ok(r.cur == E || r.cur == N || nbrs(m, E).includes(r.cur), `${at}: the hall became live in room ${r.cur}, far from the END`); }
+        if (seen) assert.ok(r.live.includes(N), `${at}: the hall left the live set`);
+        const nh = r.live.filter((id) => id != N).length;
+        assert.ok(nh <= Math.max(CAP, 1 + nbrs(m, r.cur).filter((id) => id != N).length), `${at}: ${nh} maze rooms live`);
+        if (r.live.includes(N)) withHall++;
+        if (was) maxN = Math.max(maxN, nh); // the pinned hall in the live set: the maze rooms must still fill the whole CAP at some point
+        const live = r.live.filter((id) => id < m.rooms.length), info = (id) => roomInfo(m, id);
+        assert.ok(shellsOf(m, r.live).every((id) => id < N), `${at}: a shell id past the maze`);
+        plugsOf(m, info, r.live, new Set()); // nothing built: every door is a plug candidate, the hall id must not throw
+        assert.deepEqual(shadowBox(m, r.live), shadowBox(m, live), `${at}: the hall changed the shadow window`);
+        for (const id of r.evict) have.delete(id);
+        for (const id of r.queue) if (!q.includes(id)) q.push(id);
+        for (let k = q.length - 1; k >= 0; k--) if (!r.live.includes(q[k])) q.splice(k, 1);
+        if (i % 3 == 0) q.splice(0, 1).forEach((id) => have.add(id));
+        frames++;
+      });
+      assert.ok(seen, `seed ${s}: the hall never became live`);
+    }
+    assert.equal(first, 20);
+    assert.equal(maxN, CAP, `with the hall live the maze rooms still fill the whole CAP (${maxN}): the hall is not counted in the LRU`);
+    assert.ok(withHall > frames * 0.4, `the hall was live in ${withHall} of ${frames} frames`);
+  }));
   await t('stream: roomSector is deterministic - same hash from a fresh maze object (what an evicted room is rebuilt from), 12 seeds', () => {
     for (let s = 0; s < 12; s++) {
       const a = gen(seedOf(s)), b = gen(seedOf(s));
