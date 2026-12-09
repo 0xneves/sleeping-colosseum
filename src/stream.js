@@ -90,11 +90,14 @@ export const coreOf = (s, o) => { const { dims, origin, vox } = s, c = (x, a) =>
 // info(id) = the rooms.js descriptor.
 export const plugsOf = (m, info, ids, built) => {
   const quads = [], boxes = [];
-  for (const id of ids) if (id < m.rooms.length) for (const d of info(id).doors) if (!built.has(d.to)) { // the hall has no plugs here (the END's door to it is not an info door either)
-    const [x, fy, z] = d.p, s = m.rooms[id].doors.find((o) => o.to == d.to).side, ox = DX[s], oz = DZ[s], hw = d.w / 2 + 0.45, hh = d.h / 2 + 0.35;
+  ids = [...ids]; // may be an iterator (Map.keys()): read twice below
+  const plug = (d, s) => {
+    const [x, fy, z] = d.p, ox = DX[s], oz = DZ[s], hw = d.w / 2 + 0.45, hh = d.h / 2 + 0.35;
     quads.push(x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, hw, +!ox, +!oz, hh, 0);
     boxes.push([x + ox * 0.45, fy + d.h / 2, z + oz * 0.45, ox ? 0.45 : hw, hh, oz ? 0.45 : hw]);
-  }
+  };
+  for (const id of ids) if (id < m.rooms.length) for (const d of info(id).doors) if (!built.has(d.to)) plug(d, m.rooms[id].doors.find((o) => o.to == d.to).side); // the hall has no plugs of its own here
+  if (gate.hall && ids.includes(m.end) && !built.has(hid(m))) plug(info(hid(m)).doors[0], hallRec(m).gate.side); // gate on: the END's east door (the hall's west door seen from the END) is a plug while the hall is not built: the hall is no info door of the END
   return { quads, boxes };
 };
 // SHELL SET: the rooms outside the live set that a doorway can see, for coarse far geometry (shellOf). Sorted ids. From every door of every live room the sightline runs straight out along the door axis, cell by cell (<= reach cells),

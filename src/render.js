@@ -10,6 +10,8 @@ import { plantGeo } from './flora.js';
 import { decorGeo } from './decor.js';
 import { norm, cross, dot } from './util.js';
 
+// Room-params block of the great hall (flat: no patch, no sigil, no flies, no guide; lighting is a later slice): floor y, flags 1 (live), the cell box, a sigil far below the world with a unit normal (the glyph test never reaches it).
+export const hallBlock = (i) => { const b = new Array(RPS).fill(0); b[8] = i.fy; b[11] = 1; b.splice(12, 3, 0, -1e3, 0); b.splice(16, 4, 0, 1, 0, 0.5); b.splice(24, 4, ...i.cell); return b.slice(0, RPS); };
 const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.08, 0.128, 0.18, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.3; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
@@ -53,16 +55,16 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '';
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
-  const rpd = new Float32Array(4 + CAP * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
+  const rpd = new Float32Array(4 + (CAP + 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
   const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
   const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main, dec, fl }) => {
-    const s = slots.shift() ?? 0;
-    placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
-    park(s, roomBlock(i, main));
+    const s = i.hall ? CAP : slots.shift() ?? 0; // the great hall has its own slot past the CAP room slots (header counts, sprite and shaft loops stay on CAP: the maze is drawn exactly as before)
+    i.hall || placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
+    park(s, i.hall ? hallBlock(i) : roomBlock(i, main));
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
@@ -72,7 +74,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     R.set(id, { slot: s, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15)), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, dgb]) });
     dirty = 1;
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), slots.push(r.slot), (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), (dirty = 1); };
   // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
   const SH = new Map(), F1 = new Float32Array(4);
   const shs = {

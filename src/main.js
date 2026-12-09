@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, CELL, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox } from './rooms.js';
-import { mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
+import { gate, mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -18,6 +18,7 @@ import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV on
 /* global DEV */
 const $ = (i) => document.getElementById(i);
 async function main() {
+  gate.hall = 1; // the great hall is a streamed unit of this page (id = maze.rooms.length): roomAt claims it, END <-> hall is ring 1, it is resident once live (stream.js); built by `build` below (sector.hall)
   const canvas = $('c');
   const g = await initGPU(canvas);
   if (!g) return;
@@ -26,7 +27,7 @@ async function main() {
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed, GRID, GRID, 1), V = views(maze);
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
-  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze); // respawn box = the maze extent + the END stub (rooms.js)
+  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox)
   setWorld(bnd, SPW);
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
@@ -38,24 +39,24 @@ async function main() {
   function* build(id, tm, ctl) {
     if (DEV) dbg.stage = [id, 'density'];
     const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]), (dbg.stage = [id, { density: 'f16', f16: 'mesh', mesh: 'project', project: 'open', open: 'grow', grow: 'glow', glow: 'collide', collide: 'sigil', sigil: 'commit', commit: 'next room' }[k] || k]); }; // [stage, frames since the job began, ms since it began]; DEV: dbg.stage = [room, the stage running next] for the worstPump report
-    const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, o = maze.rooms[id], sec = { ...sc, os: OPEN_STEP, lift: 0.2 }; // lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
+    const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, hall = sc.hall, o = maze.rooms[id] || sc, sec = { ...sc, os: OPEN_STEP, lift: 0.2 }; // hall: the great hall (id = maze.rooms.length: no maze record, o = its sector, which coreOf reads); its density comes in z slabs and never on the CPU (field.js fieldG), it has no plants, rubble or sigils, its core starts at the seam. lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
     const core = coreOf(sc, o);
     const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox, ctl); mark('density');
     if (DEV && ctl.cpu) window.__dtry(() => dbg.cp.push([id, ctl.f, fr - ctl.f, mround(performance.now() - ctl.t)])); // CPU path: [room, frame switched, frames the CPU grid took, wall ms]
     const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;
     let vb, kept = 0; // dt / vb are freed by the finally below on every exit but the commit: an evicted job, a preempted one (g.return() at any yield after the grid phase) or an error
     try {
-    for (let z = 0; z < nz; z += 24) { const e = mmin(nz, z + 24) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
+    for (let z = 0, zs = hall ? 6 : 24; z < nz; z += zs) { const e = mmin(nz, z + zs) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
-    const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, TOP); mark('open');
-    const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
+    const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2); mark('open'); // the hall's rock top is its grid top (the vault is inside the grid); one z cell per step there (116 x 48 cells of cone samples)
+    const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = hall ? { inst: new Float32Array(0), draws: [], fg: [] } : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? { inst: new Float32Array(0), draws: [] } : yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
-    placeSigil(info, dens); placeGuide(info, dens); yield; mark('sigil'); // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
+    if (hall) yield; else { placeSigil(info, dens); placeGuide(info, dens); yield; } mark('sigil'); // the hall has no sigil // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
     if (!SS.live.includes(id)) { DEV && window.__dtry(() => dbg.cx.push([id, fr, fr - f0, 'evicted', 'none', 'commit', mround(performance.now() - t0), 0, -1])); have.delete(id); return; } // evicted while it was building
-    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); kept = 1; rooms.set(id, DEV ? { grid, cpu: { collision: grid.byteLength, meshVertices: mesh.vbuf.byteLength, meshIndices: mesh.idx.byteLength, instances: dec.inst.byteLength + fl.inst.byteLength } } : { grid }); have.add(id); refresh(); mark('commit');
+    collideAdd(sec, grid, 1); draw.add(id, { sec, prims, n, mesh, vb, dt, op, dens, dec, fl, info, main: maze.path.includes(id) }); kept = 1; rooms.set(id, DEV ? { grid, cpu: { collision: grid.byteLength, meshVertices: mesh.vbuf.byteLength, meshIndices: mesh.idx.byteLength, instances: dec.inst.byteLength + fl.inst.byteLength } } : { grid }); have.add(id); refresh(); mark('commit'); hall && (window.__hall = true); // harness: the great hall is built and drawable
     if (DEV) dbg.rooms.push({ id, arch: o.arch, v: mesh.vcount, t: mesh.idx.length / 3, stages: tm, frames: fr - f0 });
     if (DEV) window.__dtry(() => { const e = dbg.rooms[dbg.rooms.length - 1]; e.cpu = !!ctl.cpu; e.ms = mround(performance.now() - t0); }); // how this build ran (CPU-path grid or GPU) and its wall ms, for the walk report's per-room line
     } finally { kept || (vb && vb.destroy(), dt.destroy()); }
@@ -204,7 +205,7 @@ async function main() {
       cur = r.cur;
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
-      { const o = jb, s = slot(SP, jb, r, now); if (o && o != s.jb) { const jb = o; DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), jb.w != null ? mround(now - jb.w) : 0, r.queue[0]])); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); } jb = s.jb; s.kill.forEach((k) => (k.j.g.return(), have.delete(k.id))); SP.pk && have.delete(SP.pk.id); jb && have.add(jb.id); } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
+      { const o = jb, w0 = o && o.w, s = slot(SP, jb, r, now), jm = (id) => ({ id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }); if (o && o != s.jb) { const jb = o; DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), w0 != null ? mround(now - w0) : 0, r.queue[0]])); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); } DEV && s.jb && s.jb != o && window.__dtry(() => (dbg.jb = jm(s.jb.id))); /* a parked job resumes: its job meta (dbg.jb) is the resumed room's, not the preempting one's */ jb = s.jb; s.kill.forEach((k) => (k.j.g.return(), have.delete(k.id))); SP.pk && have.delete(SP.pk.id); jb && have.add(jb.id); } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
       if (jb && rescue(jb, now, r)) jb.c.f = fr, jb.c.t = performance.now(); // a needed room whose density readback has not returned after PARK ms: the grid is computed on the CPU, inside the pump budget
       if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); jb = { id, c, j: job(build(id, [], c)) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
       DEV && window.__dtry(() => (dbg.pre = jb ? jb.j.done ? 'done' : jb.j.wait ? 'wait' : 'run' : 'nojob', dbg.r = r, dbg.we && !(jb && jb.j.wait) && (dbg.wl.push([dbg.we[0], dbg.we[1], fr - dbg.we[2], mround(performance.now() - dbg.we[3])]), (dbg.we = 0)))); // pre = the build slot at the start of the pump: nojob / run / wait (on a GPU promise) / done

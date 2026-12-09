@@ -17,7 +17,7 @@ import { roomInfo as rInfo, TOP, placeSigil, placeGuide } from '../src/rooms.js'
 import { evalDensityCPU } from '../src/field.js';
 import { roomInfo } from '../src/rooms.js';
 import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf.js';
-import { evalGridCPU, evalGridG, fieldG, projG } from '../src/field.js';
+import { evalGridCPU, evalGridG, fieldG, projG, zSlabs, BIG, SLAB } from '../src/field.js';
 import * as pl from '../src/player.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 import { roomBlock } from '../src/light.js';
@@ -926,7 +926,7 @@ const run = async (t) => {
   const stubDev = (sc, onMap) => {
     globalThis.GPUBufferUsage ??= { UNIFORM: 1, COPY_DST: 2, STORAGE: 4, COPY_SRC: 8, MAP_READ: 16 }; globalThis.GPUMapMode ??= { READ: 1 };
     const bufs = [], enc = { beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }), copyBufferToBuffer() {}, finish() {} }, len = sc.dims[0] * sc.dims[1] * sc.dims[2];
-    return { bufs, device: { createBuffer: () => { const b = { destroyed: 0, destroy() { b.destroyed = 1; b.rej && b.no && b.no(new Error('destroyed')); }, mapAsync: () => new Promise((ok, no) => { b.ok = ok; b.no = no; onMap(b); }), getMappedRange: () => new Float32Array(len).fill(7).buffer, unmap() {} }; bufs.push(b); return b; }, queue: { writeBuffer() {}, submit() {} }, createBindGroup() {}, createCommandEncoder: () => enc } };
+    return { bufs, device: { createBuffer: () => { const b = { destroyed: 0, destroy() { b.destroyed = 1; b.rej && b.no && b.no(new Error('destroyed')); }, mapAsync: () => new Promise((ok, no) => { b.ok = ok; b.no = no; onMap(b); }), getMappedRange: (o, n) => new Float32Array(n != null ? n / 4 : len).fill(7).buffer, unmap() {} }; bufs.push(b); return b; }, queue: { writeBuffer() {}, submit() {} }, createBindGroup() {}, createCommandEncoder: () => enc } };
   };
   const slotRun = async (sc, id, rf, { at, rej = 0, frames = 3000, stop = (R) => R.jb.j.done }) => { // rf(frame) = the update() result the page would hold; at = the frame the readback resolves (undefined: never); rej: destroy rejects the pending map (the WebGPU behaviour) or leaves it pending
     let rb = 0; const { bufs, device } = stubDev(sc, (b) => { b.rej = rej; rb = b; }), c = {}, jb = { id, c, j: job(fieldG(device, { main: { getBindGroupLayout() {} } }, sc.prims, sc.n, sc.dims, sc.origin, sc.vox, c)) };
@@ -974,6 +974,93 @@ const run = async (t) => {
       assert.ok(R.jb.j.done && !R.jb.j.err && R.sw < 0 && !R.jb.c.cpu, `readback after ${k} frames took the CPU path`);
       assert.equal(R.jb.j.out[0], 7, 'the job used the GPU readback data');
     }
+  });
+  // ---- THE GREAT HALL IN THE PAGE (engine slice 2): z slabs, never the CPU, the build job's hall id, the plug on the END's east door.
+  await t('hall wiring: zSlabs partitions every grid into z slabs exactly once; the hall (232 x 96 x 112) is cut into slabs of <= SLAB samples, every room grid stays ONE slab', () => {
+    const m = gen(1), N = m.rooms.length, hs = roomSector(m, N), [nx, ny, nz] = hs.dims, sl = zSlabs(hs.dims);
+    assert.deepEqual(hs.dims, [232, 96, 112]); assert.ok(nx * ny * nz > BIG && sl.length > 1);
+    const seen = new Array(nz).fill(0); let z = 0;
+    for (const [z0, zn] of sl) { assert.equal(z0, z, 'slabs follow each other without a gap or an overlap'); assert.ok(zn >= 1 && zn * nx * ny <= SLAB, `slab of ${zn} layers = ${zn * nx * ny} samples`); for (let k = z0; k < z0 + zn; k++) seen[k]++; z += zn; }
+    assert.equal(z, nz); assert.ok(seen.every((c) => c == 1), 'every layer lies in exactly one slab');
+    for (const d of [[232, 96, 1], [233, 97, 113], [700, 700, 3], [1000, 1000, 2], [1, 1, 5e6]]) { const s = zSlabs(d), c = new Uint8Array(d[2]); s.forEach(([a, n]) => { for (let k = a; k < a + n; k++) c[k]++; }); assert.ok(c.every((v) => v == 1), 'cover ' + d); assert.equal(s.reduce((a, [, n]) => a + n, 0), d[2], 'no slab reaches past the grid: ' + d); }
+    for (let s = 0; s < 6; s++) { const mm = gen(seedOf(s)); for (const o of mm.rooms) { const r = roomSector(mm, o.id); assert.deepEqual(zSlabs(r.dims), [[0, r.dims[2]]], `seed ${s} room ${o.id}: one slab (the room path is unchanged)`); } }
+  });
+  const slabStub = () => { // a stub device that records every submit (dispatch size, uniform bytes, copy size) and answers each readback with its slab's number
+    globalThis.GPUBufferUsage ??= { UNIFORM: 1, COPY_DST: 2, STORAGE: 4, COPY_SRC: 8, MAP_READ: 16 }; globalThis.GPUMapMode ??= { READ: 1 };
+    const R = { bufs: [], subs: [], uni: 0 }, pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups: (...g) => (R.g = g), end() {} }, enc = { beginComputePass: () => pass, copyBufferToBuffer: (a, ao, b, bo, n) => (R.n = n), finish: () => ({ g: R.g, n: R.n, uni: R.uni }) };
+    R.device = { createBuffer: ({ size }) => { const b = { size, destroyed: 0, destroy() { b.destroyed = 1; }, mapAsync: () => new Promise(() => {}), getMappedRange: (o, n) => new Float32Array(n / 4).fill(R.subs.length).buffer, unmap() {} }; R.bufs.push(b); return b; }, queue: { writeBuffer: (b, o, d) => { if (d instanceof ArrayBuffer) R.uni = d.slice(0); }, submit: ([c]) => R.subs.push(c) }, createBindGroup() {}, createCommandEncoder: () => enc };
+    return R;
+  };
+  await t('hall wiring: fieldG on the hall sector (the REAL fieldG, stub device): one dispatch + one readback per z slab, each slab its own grid at origin z + z0 * vox, every sample read exactly once, buffers sized for ONE slab and all freed', () => {
+    const m = gen(1), N = m.rooms.length, sc = roomSector(m, N), [nx, ny, nz] = sc.dims, per = nx * ny, sl = zSlabs(sc.dims), R = slabStub(), c = {}, g = fieldG(R.device, { main: { getBindGroupLayout() {} } }, sc.prims, sc.n, sc.dims, sc.origin, sc.vox, c);
+    let r, waits = 0; while (!(r = g.next()).done) waits++;
+    const out = r.value;
+    assert.equal(waits, sl.length, 'one readback wait per slab'); assert.equal(R.subs.length, sl.length, 'one submit per slab'); assert.ok(c.big && !c.rd);
+    sl.forEach(([z0, zn], k) => {
+      const s = R.subs[k], u = new Uint32Array(s.uni), f = new Float32Array(s.uni);
+      assert.deepEqual([...s.g], [Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(zn / 4)], `slab ${k} dispatch`);
+      assert.deepEqual([...u.slice(0, 4)], [nx, ny, zn, sc.n], `slab ${k} dims + record count`); assert.equal(s.n, per * zn * 4, `slab ${k} readback bytes`);
+      assert.deepEqual([...f.slice(4, 8)], [...new Float32Array([sc.origin[0], sc.origin[1], sc.origin[2] + z0 * sc.vox, sc.vox])], `slab ${k} origin z = origin + z0 * vox`);
+      for (let z = z0; z < z0 + zn; z++) assert.ok(out[z * per] == k + 1 && out[z * per + per - 1] == k + 1, `layer ${z} comes from slab ${k} only`);
+    });
+    assert.equal(out.length, per * nz); assert.ok(out.every((v) => v >= 1), 'no sample left unwritten');
+    assert.equal(R.bufs.length, 4, 'uniform, prims, density, readback'); assert.ok(Math.max(...R.bufs.map((b) => b.size)) <= SLAB * 4, 'no buffer larger than one slab (the old path held 2 x 10 MB)'); assert.ok(R.bufs.every((b) => b.destroyed), 'all buffers freed');
+  });
+  await t('hall wiring: the hall NEVER takes the CPU path: a hall job in the END court whose readback waits far past PARK (needed, r.hall) is not rescued, waits slab by slab and ends with the GPU grid; a forced ctl.cpu is ignored too (2.5 M x 254 records on the CPU would freeze the page)', async () => {
+    const m = gen(1), N = m.rooms.length, F = m.fin, sc = roomSector(m, N), X = m.W * CELL, n = zSlabs(sc.dims).length, r = hallOn(() => update(mk(), m, X - 2, F.z, new Set([m.end]))); // the END is built, the hall is the queue head
+    assert.equal(r.hall, N); assert.equal(r.queue[0], N); assert.ok(needed(r, N), 'the hall is needed (the walker closes on the door) and still never rescued');
+    for (const forced of [0, 1]) {
+      let cf = 0, first = 1, sw = -1, maps = 0; const pend = [], { bufs, device } = stubDev(sc, (b) => { b.t = cf; pend.push(b); }), c = forced ? { cpu: 1 } : {}, jb = { id: N, c, j: job(fieldG(device, { main: { getBindGroupLayout() {} } }, sc.prims, sc.n, sc.dims, sc.origin, sc.vox, c)) };
+      for (let f = 1; f <= 600 && !jb.j.done; f++) {
+        cf = f; await 0; const now = f * 1000 / 60;
+        if (!urgent(jb, now, r) && rescue(jb, now, r) && sw < 0) sw = f;
+        const b = pend[0]; if (b && f - b.t >= (first ? 70 : 1)) { pend.shift(); first = 0; maps++; b.ok(); } // the first readback waits 70 frames = 1.2 s (PARK is 350 ms); the others return at once
+        pump(jb.j, 3.5);
+      }
+      assert.ok(jb.j.done && !jb.j.err, `forced ${forced}: the job must finish on the GPU path (done ${jb.j.done}, err ${jb.j.err})`);
+      assert.equal(sw, -1, `forced ${forced}: the hall was rescued at frame ${sw}`); assert.equal(!!c.cpu, !!forced, 'nobody switched it to the CPU'); assert.equal(maps, n, 'one readback per slab');
+      assert.equal(jb.j.out.length, sc.dims[0] * sc.dims[1] * sc.dims[2]); assert.ok(jb.j.out.every((v) => v === 7), 'the grid is the GPU readback data, not a CPU grid'); assert.ok(bufs.every((b) => b.destroyed));
+    }
+  });
+  await t('hall wiring: the END east door is a plug while the hall is unbuilt (gate on) and gone once it is built; gate off: no plug; the walker cannot pass the slab (real sdf + plugs over an open field)', () => {
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), E = m.end, N = m.rooms.length, F = m.fin, X = m.W * CELL, info = (id) => roomInfo(m, id), at = `seed ${s}`, base = plugsOf(m, info, [E], new Set([E])), fy = info(N).fy;
+      const on = hallOn(() => plugsOf(m, info, [E], new Set([E]))), built = hallOn(() => plugsOf(m, info, [E], new Set([E, N])));
+      assert.equal(on.boxes.length, base.boxes.length + 1, `${at}: one more plug box`); assert.equal(on.quads.length, base.quads.length + 8, `${at}: one more plug quad`);
+      const hw = F.w / 2 + 0.45, hh = F.h / 2 + 0.35, box = on.boxes.at(-1), q = on.quads.slice(-8);
+      assert.deepEqual(box, [X + 0.45, fy + F.h / 2, F.z, 0.45, hh, hw], `${at}: the box spans 0 .. 0.9 m east of the seam over the door`); assert.deepEqual(q, [X + 0.2, fy + F.h / 2, F.z, hw, 0, 1, hh, 0], `${at}: the quad sits 0.2 m past the edge`);
+      assert.deepEqual(built, base, `${at}: the hall is built: no plug`); assert.deepEqual(hallOn(() => plugsOf(m, info, [], new Set())), { quads: [], boxes: [] }, 'no END drawable, no plug');
+      assert.deepEqual(hallOn(() => plugsOf(m, info, new Map([[E, 1]]).keys(), new Map([[E, 1]]))), on, `${at}: an iterator of ids (main.js rooms.keys()) works`);
+      assert.deepEqual(hallOn(() => plugsShell(m, info, [], new Set([E]), [E])), on, `${at}: the END as a shell gets the plug too`);
+      if (s > 2) continue;
+      sdfInit(new Float32Array(1000).fill(-5), [10, 10, 10], [X - 5, fy - 3, F.z - 5], 1, false); // an open field round the door: clearance 5 m everywhere
+      sdfPlugs([]); assert.ok(sdf(X + 0.45, fy + 1.6, F.z) > 4, 'open without the plug');
+      sdfPlugs(on.boxes);
+      for (let x = X + 0.05; x < X + 0.9; x += 0.1) for (const z of [-2, 0, 2]) for (const y of [0.1, 1.6, 3.2]) assert.ok(sdf(x, fy + y, F.z + z) < 0, `${at}: the plug slab is solid at ${(x - X).toFixed(2)} m, z ${z}, y ${y}`);
+      assert.ok(sdf(X - 1, fy + 1.6, F.z) > 0.4, 'the court in front of the plug is open'); sdfPlugs(built.boxes); assert.ok(sdf(X + 0.45, fy + 1.6, F.z) > 2, 'built: the walker passes');
+    }
+    sdfInit(new Float32Array(8), [2, 2, 2], [0, 0, 0], 1, false); sdfPlugs([]);
+  });
+  await t('hall wiring: main.js build() on the hall id (the REAL function text over fakes): the record is the sector (no maze record), core from the sector, z slabs of 6, rock plane = grid top with 1-cell bake steps, no plants / rubble / sigil, collision registered WITH the sector (core), drawn with the hall info, window.__hall; a room keeps its old path; the page switches the gate on', () => {
+    const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), a = src.indexOf('function* build('), b = src.indexOf('// Input + camera'), text = src.slice(a, b).trim().replace(/\}\s*$/, '}');
+    assert.match(src, /async function main\(\) \{\s*gate\.hall = 1;/, 'main() switches the hall gate on before anything reads it'); assert.match(src, /import \{ gate, /);
+    const run = (hall) => {
+      const id = hall ? 99 : 7, sc = { dims: [4, 3, hall ? 12 : 30], origin: [1, 2, 3], vox: 0.25, prims: new Float32Array(0), n: 0, ...(hall ? { hall: 1, core: [[2, 0, 0], [4, 3, 12]] } : {}) }, L = { core: [], bake: 0, add: [], cadd: [], grow: 0, rub: 0, sig: 0, wt: [], win: {}, sc }, ys = (v) => function* () { yield; return v; };
+      const F = { DEV: false, dbg: {}, fr: 0, mround: (x) => x, mmin: Math.min, roomSector: () => sc, maze: { rooms: { 7: { arch: 'x' } }, path: [] }, coreOf: (s, o) => (L.core.push([s, o]), [[0, 0, 0], [1, 1, 1]]),
+        dev: { createTexture: () => ({ destroy() {} }), queue: { writeTexture: (t, v, l, z) => L.wt.push(z[2]) } }, fp: {}, fieldG: function* () { yield; return new Float32Array(sc.dims[0] * sc.dims[1] * sc.dims[2]); }, GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2 }, Float16Array: Float32Array,
+        surfaceNetsG: ys({ vbuf: {}, vcount: 1, idx: [] }), projG: ys({ destroy() {} }), gridDens: () => () => 0, bakeOpenG: function* (d, o, s, st, top, sl) { L.bake = [top, sl]; yield; return new Uint8Array(1); }, OPEN_STEP: 0.5, TOP: 4.75, roomInfo: () => ({ hall: hall ? 1 : 0 }),
+        draw: { geo: { PG: { v: 1 }, DG: 1 }, add: (i, o) => L.add.push([i, o]) }, kinds: [], q: { flora: 1 }, growG: function* () { L.grow++; yield; return { fg: [], inst: [] }; }, rubbleG: function* () { L.rub++; yield; return { inst: [] }; }, evalDensityCPU: () => 0, bakeGlow() {}, collideG: ys(new Float32Array(1)),
+        placeSigil: () => L.sig++, placeGuide: () => L.sig++, SS: { live: [id] }, have: new Set(), collideAdd: (s, g, ad) => L.cadd.push([s, ad]), rooms: new Map(), refresh() {}, window: L.win };
+      const g = new Function(...Object.keys(F), 'return ' + text)(...Object.values(F))(id, [], {}); while (!g.next().done);
+      return { L, F, id };
+    };
+    const H = run(1), R = run(0);
+    assert.equal(H.L.core[0][0], H.L.sc); assert.equal(H.L.core[0][1], H.L.sc, 'coreOf reads the hall sector (no m.rooms[id])'); assert.equal(R.L.core[0][1], R.F.maze.rooms[7]);
+    assert.deepEqual(H.L.wt, [6, 6], 'hall: f16 upload in slabs of 6 layers'); assert.deepEqual(R.L.wt, [24, 6], 'room: slabs of 24 as before');
+    assert.deepEqual(H.L.bake, [2 + 3 * 0.25, 1]); assert.deepEqual(R.L.bake, [4.75, 2]);
+    assert.deepEqual([H.L.grow, H.L.rub, H.L.sig], [0, 0, 0], 'no plants, rubble or sigil in the hall'); assert.deepEqual([R.L.grow, R.L.rub, R.L.sig], [1, 1, 2]);
+    assert.equal(H.L.cadd.length, 1); assert.ok(H.L.cadd[0][1] && H.L.cadd[0][0].core && H.L.cadd[0][0].core[0][0] == 2, 'collision registered (add) with the sector core'); assert.equal(R.L.cadd[0][0].core, undefined);
+    assert.equal(H.L.add[0][0], 99); assert.ok(H.L.add[0][1].info.hall && H.F.rooms.has(99) && H.F.have.has(99)); assert.equal(H.L.win.__hall, true); assert.equal(R.L.win.__hall, undefined, 'a maze room does not set __hall');
   });
   await t('stream: LEAK (N1), main.js build: a job dropped after its grid phase (CPU path, or in the projection wait) destroys its density texture and vertex buffer; a committed room keeps them', () => {
     const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), a = src.indexOf('function* build('), b = src.indexOf('// Input + camera'), text = src.slice(a, b).trim().replace(/\}\s*$/, '}'); // the real build generator, evaluated over fakes (main() itself needs a GPU page)

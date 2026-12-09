@@ -90,4 +90,23 @@ export default async (t) => {
     draw.add(id, { sec, prims: sec.prims, n: sec.n, mesh: { idx: new Uint32Array(3), cells: [] }, vb: dev.createBuffer({ size: 64, usage: 32 }), dt: mk({ size: sec.dims, dimension: '3d', format: 'r16float', usage: 6 }), op: new Uint8Array(on[0] * on[1] * on[2] * 4), dens: new Float32Array(1), info, main: 1, dec: { inst: new Float32Array(0), draws: [] }, fl: { inst: new Float32Array(0), draws: [] } });
     assert.ok(trk.snapshot().n > n0 + 4); draw.del(id); assert.equal(trk.snapshot().n, n0); assert.deepEqual(draw.rooms(), []);
   });
+  await t('render: the great hall draws from its own params slot CAP (past the CAP room slots): header and maze slots as before, its block flat and finite, its slot is never handed to a room', async () => {
+    Object.assign(globalThis, { GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }, GPUBufferUsage: { COPY_DST: 8, STORAGE: 128, UNIFORM: 64 } });
+    const { makeRenderer } = await import('../src/render.js'), { CAP } = await import('../src/stream.js'), { roomBlock } = await import('../src/light.js'), { TOP } = await import('../src/rooms.js'), noop = () => {}, pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop }, W = [];
+    const res = (o) => ({ ...o, destroy: noop, createView: () => ({}), getBindGroupLayout: () => ({}), getCompilationInfo: async () => ({ messages: [] }) });
+    const dev = { features: new Set(), queue: { writeBuffer: (b, o, d) => W.push(d), writeTexture: noop, submit: noop }, createSampler: res, createBindGroup: res, createShaderModule: res, createRenderPipeline: res, createComputePipelineAsync: async () => res(),
+      createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }), createBuffer: (d) => res(d), createTexture: (d) => res(d) };
+    const m = gen(7), N = m.rooms.length, draw = await makeRenderer({ device: dev, ctx: {}, format: 'bgra8unorm' }, { width: 64, height: 64 }, { sm: 1024, steps: 12, nmt: 1200 }), LEN = 4 + (CAP + 1) * 36, rp = () => W.find((d) => d.length == LEN), blk = (s) => [...rp().subarray(4 + s * 36, 4 + (s + 1) * 36)];
+    assert.equal(CAP, 12, 'CAP is unchanged'); assert.ok(rp(), 'the room-params buffer holds CAP + 1 blocks');
+    const mkRoom = (id) => { const info = roomInfo(m, id), sec = { ...roomSector(m, id), os: 0.5, lift: 0.2 }, on = sec.dims.map((d) => Math.round(d * sec.vox / 0.5)); if (info.sigil) info.sigil.placed = 1; return { sec, prims: sec.prims, n: sec.n, mesh: { idx: new Uint32Array(3), cells: [] }, vb: dev.createBuffer({ size: 64, usage: 32 }), dt: dev.createTexture({ size: sec.dims, dimension: '3d', format: 'r16float', usage: 6 }), op: new Uint8Array(on[0] * on[1] * on[2] * 4), dens: new Float32Array(1), info, main: 0, dec: { inst: new Float32Array(0), draws: [] }, fl: { inst: new Float32Array(0), draws: [] } }; };
+    draw.add(N, mkRoom(N)); assert.deepEqual(draw.rooms(), [N]);
+    const h = blk(CAP), fy = roomInfo(m, N).fy;
+    assert.deepEqual([...rp().subarray(0, 2)].map(Math.round), [Math.round(TOP), CAP], 'header: rock top, CAP slots (the shader loops stay on the maze slots)'); assert.ok(h.every(Number.isFinite) && h.length == 36 && h[8] == fy && h[11] == 1, 'the hall block: finite, floor y, live flag');
+    for (let s = 0; s < CAP; s++) assert.ok(blk(s).every((v) => v === 0), `maze slot ${s} untouched`);
+    for (let k = 0; k < CAP; k++) draw.add(m.rooms[k].id, mkRoom(m.rooms[k].id));
+    for (let s = 0; s < CAP; s++) assert.ok(blk(s)[11] >= 1, `room ${s} took slot ${s}`); assert.deepEqual(blk(CAP), h, 'the hall slot is not overwritten by the rooms');
+    draw.del(N); assert.ok(blk(CAP).every((v) => v === 0), 'deleting the hall zeroes its slot');
+    draw.add(m.rooms[CAP].id, mkRoom(m.rooms[CAP].id)); assert.ok(blk(CAP).every((v) => v === 0), 'the 13th room does not get the hall slot (it takes the CAP-overflow slot 0, as before)');
+    assert.deepEqual(roomBlock(roomInfo(m, m.rooms[3].id), 0).length, 36);
+  });
 };

@@ -153,8 +153,33 @@ export async function fieldPipes(device) {
   return { main, proj };
 }
 // Generators for the streamer (src/stream.js `pump`). Each submits its GPU work, yields a Promise (readback / queue drain) and returns the result: fieldG the density grid (Float32Array),
-// projG the GPU vertex buffer. A room grid is small (42 x 30 x 42 samples, END 74 x 30 x 74: 0.2 - 0.7 MB), so the density is ONE dispatch (no slabs: buffer offsets would have to be 256-aligned); the projection is chunked per 32k vertices.
-export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU
+// projG the GPU vertex buffer. A room grid is small (42 x 30 x 42 samples, END 74 x 30 x 74: 0.2 - 0.7 MB), so the density is ONE dispatch (a grid over BIG samples, the great hall, goes by fieldSlabG: z slabs, each its own small grid, so no buffer offsets); the projection is chunked per 32k vertices.
+// BIG GRID (the great hall: 232 x 96 x 112 = 2.5 M samples x 254 records): z slabs of about SLAB samples, one dispatch + one readback each (zSlabs = [z0, depth] list, one slab for every grid up to BIG samples = every room). A big grid NEVER takes the CPU path:
+// 2.5 M samples x 254 records on the CPU would freeze the page for seconds, so fieldSlabG ignores ctl.cpu and just waits for its readbacks.
+export const BIG = 600000, SLAB = 180000;
+export const zSlabs = ([nx, ny, nz]) => { const t = nx * ny * nz <= BIG ? nz : Math.max(1, Math.floor(SLAB / (nx * ny))), r = []; for (let z = 0; z < nz; z += t) r.push([z, Math.min(t, nz - z)]); return r; };
+function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ctl, sl) { // each slab is its own grid [nx, ny, depth] at origin z + z0 * vox (the shader needs no offset); the slab buffers (density, readback) are reused: peak = one slab
+  const per = nx * ny, bytes = per * 4 * Math.max(...sl.map((s) => s[1])), mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, out = new Float32Array(per * nz);
+  const ub = mk(32, U.UNIFORM | U.COPY_DST), pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+  ctl.big = 1;
+  try {
+    for (const [z0, zn] of sl) {
+      const ud = new ArrayBuffer(32), e = device.createCommandEncoder(), p = e.beginComputePass();
+      new Uint32Array(ud, 0, 4).set([nx, ny, zn, count]); new Float32Array(ud, 16, 4).set([ox, oy, oz + z0 * vox, vox]);
+      device.queue.writeBuffer(ub, 0, ud);
+      p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(zn / 4)); p.end();
+      e.copyBufferToBuffer(db, 0, rb, 0, per * zn * 4);
+      device.queue.submit([e.finish()]);
+      ctl.rd = 1; yield rb.mapAsync(GPUMapMode.READ, 0, per * zn * 4); ctl.rd = 0; // the next slab is submitted only after this one is read: the GPU is free for the frame in between
+      out.set(new Float32Array(rb.getMappedRange(0, per * zn * 4)), z0 * per); rb.unmap();
+    }
+    return out;
+  } finally { ctl.rd = 0; [ub, pb, db, rb].forEach((b) => b.destroy()); }
+}
+export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU (never for a big grid: ctl.big)
+  const sl = zSlabs(dims);
+  if (sl.length > 1) return yield* fieldSlabG(device, pipe, P, count, dims, origin, vox, ctl, sl);
   const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
   const ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
   new Uint32Array(ud, 0, 4).set([...dims, count]);
