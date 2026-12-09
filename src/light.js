@@ -50,7 +50,13 @@ export const V1 = {
   GRADE: [0.84, 1.03, 1.1], // dark-side grade, mixed to 1 by ss(0, .5, luma): shaders.js:479 (v2: .88, 1.02, 1.07 mixed to 1.04, 1, .94)
   CONTRAST: 0.3, // shaders.js:482 (v2: .4)
   BLOOM: 0.05, // shaders.js:476 (v2: .06)
+  SPEC: [0.05, 0.14], // specular scale dry / wet: shaders.js:338 (v2: .022, .12); v1 also has no desaturation of key + bounce (shaders.js:340, v2: mix(kb, luma, .55))
+  SKY_BAND: [0.35, 0.8, 0.5], // sky milky-band axis (not normalised): shaders.js:418 (v2: the moon-relative vector (-moon.z * .7, .75, moon.x * .7), normalised)
+  SM_R: 0.0013, // moon-shadow PCF kernel radius in uv of the 4096^2 map: shaders.js:205 (v2: .0052 uv of Q.sm^2)
+  SM_BOX: [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]], // the v1 map's box = BOUNDS, light.js:10 (union of the sector boxes rounded outward to .1 m); render.js:54's first maze window is the same box
 };
+// The hall map's PCF kernel in metres, along the two map axes (x: the horizontal axis a, y: c = L x a): v1's uv radius times v1's world span along each axis (a map spans 2 / |row| m). The hall's own map takes this radius whatever its texel count, so its penumbra is v1's width in metres.
+export const HALL_PEN = (() => { const m = lightMatrix(MOON, V1.SM_BOX), p = (a, b, c) => mround(1000 * V1.SM_R * 2 / mhypot(m[a], m[b], m[c])) / 1000; return [p(0, 4, 8), p(1, 5, 9)]; })();
 export const HALL_BLEND = 1.5; // m: the camera-in-hall factor hk = 1 - ss(0, HALL_BLEND, distance outside the hall footprint); exactly 0 beyond it
 // Room-params block of the hall, i = rooms.js hallInfo (cell, fy) + hash (the END's: the hall continues the court's palette across the seam). Flags 1 live + 16 hall (the shader fades the END's stone tint into the entrance passage); no sigil (a far one: the glyph test never reaches it), flies or guide.
 export const hallBlock = (i) => {

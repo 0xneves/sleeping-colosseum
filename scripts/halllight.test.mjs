@@ -6,7 +6,7 @@ import { gen as gen0, CELL, LH, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallD, hallRec } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
-import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND } from '../src/light.js';
+import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
 import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
@@ -131,7 +131,7 @@ const run = async (t) => {
   // F1 (hall fidelity): v1's light, beam, fog, sky and grade on the hall only. WGSL float literal of a JS number: 1 -> "1.", .3 -> ".3".
   const wf = (x) => Number.isInteger(x) ? x + '.' : String(x).replace(/^0\./, '.'), v3 = (a) => `vec3(${a.map(wf)})`;
   await t('hall fidelity: light.js V1 holds v1\'s constants (the design table: key, ambient, bounce, fog, sky, shaft, grade)', () => {
-    assert.deepEqual(V1, { MC: [1.27, 1.23, 1.18], AMB: [0.11, 0.19, 0.29], AMB_K: [1.85, 0.5], AMB2: [0.4, 0.6], BOUNCE: 0.4, BOUNCE_COL: [0.82, 0.9, 1], BOUNCE_FALL: 0.004, FOG: 0.03, FOG_COL: [0.022, 0.05, 0.08], SKY_TOP: 11.4, SHAFT: [0.35, 1.3], SHAFT_DECAY: 0.03, SHAFT_K: 0.0185, EXPOSURE: 1.95, GRADE: [0.84, 1.03, 1.1], CONTRAST: 0.3, BLOOM: 0.05 });
+    assert.deepEqual(V1, { MC: [1.27, 1.23, 1.18], AMB: [0.11, 0.19, 0.29], AMB_K: [1.85, 0.5], AMB2: [0.4, 0.6], BOUNCE: 0.4, BOUNCE_COL: [0.82, 0.9, 1], BOUNCE_FALL: 0.004, FOG: 0.03, FOG_COL: [0.022, 0.05, 0.08], SKY_TOP: 11.4, SHAFT: [0.35, 1.3], SHAFT_DECAY: 0.03, SHAFT_K: 0.0185, EXPOSURE: 1.95, GRADE: [0.84, 1.03, 1.1], CONTRAST: 0.3, BLOOM: 0.05, SPEC: [0.05, 0.14], SKY_BAND: [0.35, 0.8, 0.5], SM_R: 0.0013, SM_BOX: [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]] }); // F3a added SPEC, SKY_BAND, SM_R, SM_BOX (v1 shaders.js:338, :418, :205, light.js:10)
     assert.ok(Math.abs(V1.SKY_TOP - (NAVE_H - 0.1)) < 1e-12 && HALL_BLEND === 1.5);
   });
   await t('hall fidelity: key colour, ambient and bounce switch on the hall flag (bit 16); the maze branch is byte-identical to 4f79252; the hall branch carries V1', () => {
@@ -142,6 +142,27 @@ const run = async (t) => {
     const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a /* a selected sum is a parenthesised coefficient */).replace('let hl=(fg&16u)>0u;let kc=u.mc.rgb;', '').replace(/\bkc\b/g, 'u.mc.rgb');
     for (const x of ['let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w);', 'let amb=ab*((1.4+.9*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);',
       'let bo=u.mc.rgb*vec3(1.,.96,.88)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.6)*oc.x;', 'sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;']) assert.ok(maze.includes(x), 'maze expression changed: ' + x);
+  });
+  await t('hall fidelity F3a: specular scale, no key+bounce desaturation and the pool\'s ambient follow the hall flag; the maze text is the pinned reference; the shadow kernel and the shaft tap are the hall\'s only', () => {
+    const W = SOLID_WGSL, P = POST_WGSL, sel = (a, b) => `select(${a},${b},hl)`;
+    for (const x of [`mix(${sel('.022', wf(V1.SPEC[0]))},${sel('.12', wf(V1.SPEC[1]))},ws)`, `.2))),${sel('.55', '0.')})+`, `let ha=${sel('u.amb.rgb', v3(V1.AMB))};`]) assert.ok(W.includes(x), x);
+    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a).replace('let hl=(fg&16u)>0u;let kc=u.mc.rgb;', '').replace('let ha=u.amb.rgb;', '').replace(/\bha\b/g, 'u.amb.rgb').replace(/\bkc\b/g, 'u.mc.rgb');
+    for (const x of ['*mix(.022,.12,ws)*(.4+1.2*sC.g)', 'var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),.55)+', 'let rs=(sky(rf,u.F.w)+u.amb.rgb*.5)*vis+(u.amb.rgb*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis);']) assert.ok(maze.includes(x), 'maze expression changed: ' + x);
+    assert.equal(W.split('select(.55,0.,hl)').length, 2); assert.equal(W.split('.14,hl)').length, 2);
+    // the shadow kernel: the maze multiplies by vec2(1.) (its .0052 uv, the pinned text in light.test.mjs), the hall by v1's world radius over its own map scale
+    assert.ok(W.includes('var kr=vec2(1.);if h{kr=vec2(' + HALL_PEN[0] + ',' + HALL_PEN[1] + ')*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);}') && W.includes('*sqrt((f32(k)+.5)/6.)*.0052*kr,'), 'hall-only kernel');
+    const pen = (b) => { const m = lightMatrix(MOON, b); return [[0, 4, 8], [1, 5, 9]].map(([i, j, k]) => V1.SM_R * 2 / Math.hypot(m[i], m[j], m[k])); }, v1 = pen(V1.SM_BOX);
+    assert.ok(HALL_PEN.every((p, i) => Math.abs(p - v1[i]) < 6e-4) && v1[0] > 0.1 && v1[0] < 0.3 && v1[1] > 0.1 && v1[1] < 0.4, `HALL_PEN ${HALL_PEN} = v1's ${v1} m`);
+    for (const hb of [hallBox(gen(1)), [[-27, 0, -11.6], [29, 24, 11.6]]]) { // the kernel in metres on the hall's actual map = v1's, for any hall box: uv radius .0052 x (PEN x |row| x .5 / .0052) x span (2 / |row|)
+      const m = lightMatrix(MOON, hb.map((c, i) => c)), uvr = [[0, 4, 8], [1, 5, 9]].map(([i, j, k]) => HALL_PEN[i ? 1 : 0] * Math.hypot(m[i], m[j], m[k]) * 0.5);
+      assert.ok(uvr.every((r, i) => Math.abs(r * 2 / Math.hypot(m[i], m[i + 4], m[i + 8]) - HALL_PEN[i]) < 1e-9), 'world radius = HALL_PEN'); }
+    const r = src('render.js'); assert.ok(/const smh = device\.createTexture\(\{ size: \[SMS, SMS\], format: 'depth16unorm'/.test(r), 'the hall map keeps Q.sm: v1\'s world penumbra is reproduced by the kernel, not by a bigger map (no extra GPU memory)');
+    const tap3 = '(sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002))';
+    assert.ok(P.includes(`let l=select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.);`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');
+    const m = src('main.js'); assert.ok(m.includes('hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2);'), 'F3a: the openness bake is untouched (v1\'s has no top plane but only differs above grid top - 11.6 m, where v2 is lighter, never darker)');
+  });
+  await t('hall fidelity F3a: the sky\'s milky band axis blends to v1\'s by the camera factor (hkf is in the shared block, so the sky pass and the post pass read the same)', () => {
+    assert.ok(SOLID_WGSL.includes(`mix(normalize(vec3(-u.moon.z*.7,.75,u.moon.x*.7)),${v3(V1.SKY_BAND)},hkf())`), 'sky band axis'); assert.ok(SOLID_WGSL.includes('fn hkf()->f32{') && POST_WGSL.includes('fn hkf()->f32{') && SOLID_WGSL.split('fn hkf()').length == 2 && POST_WGSL.split('fn hkf()').length == 2);
   });
   await t('hall fidelity: the camera-in-hall factor hk is exactly 0 outside the hall footprint by more than the blend distance (so a maze frame is today\'s); fog, sky clamp and grade blend by it', () => {
     const P = POST_WGSL, m = P.match(/fn hkf\(\)->f32\{let c=u\.cam\.xz;return step\(u\.hf\.x,u\.hf\.z\)\*\(1\.-ss\(0\.,([\d.]+),length\(max\(max\(u\.hf\.xy-c,c-u\.hf\.zw\),vec2\(0\.\)\)\)\)\);\}/);
