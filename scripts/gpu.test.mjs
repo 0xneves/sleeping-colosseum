@@ -49,7 +49,7 @@ export default async (t) => {
     const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
     const S = (...a) => a.flat().sort((x, y) => x - y);
     const solid = [
-      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 15, 16]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13, 16]], ['vs', 'fh', [0, 4, 5, 6]],
+      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 13, 15, 16]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13, 16]], ['vs', 'fh', [0, 4, 5, 6]],
       ['vs', null, [0, 4, 5]], ['vi', null, [0, 6, 7]],
     ];
     for (const [v, f, want] of solid) {
