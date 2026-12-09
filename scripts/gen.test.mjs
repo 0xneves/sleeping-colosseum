@@ -112,7 +112,7 @@ const run = async (t) => {
     assert.deepEqual([...ends], ['1/2/true'], 'the END room has exactly one door: the wide socket (type 2) onto the main path');
     console.log(`     gen nave: ${SEEDS - cnt[0]}/${SEEDS} mazes contain one (${cnt[1]} one, ${cnt[2]} two, ${cnt[0]} cannot fit), orientations ${JSON.stringify(ori)}, door sides ${sides}; END door: 1 door, type 2 (wide)`);
   });
-  // S1 (finale): END on the east edge, one wide east door (descriptor m.fin, not in END.doors), the stub vestibule box, the hall footprint box
+  // S1 (finale): END on the east edge, one wide east door (descriptor m.fin, not in END.doors), the hall offset and footprint box (the seam plane = the grid's east edge, no stub)
   const boxes = (m) => m.rooms.map((o) => [o.x * CELL, (o.x + o.w) * CELL, o.z * CELL, (o.z + o.d) * CELL]), hit = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
   const finBad = (m) => {
     const e = [], R = m.rooms, E = R[m.end], f = m.fin, W = m.W, { HALL, STUB } = G;
@@ -124,17 +124,14 @@ const run = async (t) => {
     if (R.some((o) => o.x + o.w > W)) e.push('a room beyond the east edge');
     if (f.x != W * CELL || f.z != (f.row + 0.5) * CELL || f.w != 4 || f.h != 3.25) e.push(`fin plane ${f.x},${f.z},${f.w},${f.h}`);
     if (!(f.z - f.w / 2 > E.z * CELL && f.z + f.w / 2 < (E.z + E.d) * CELL)) e.push('door touches a corner of the END east wall');
+    // contract: the seam plane is the grid's east edge; D = [Dx, Dz] (no y: the hall's y is the END court's floor, rooms.js hallD); Dx = W*CELL - HALL.x0 (= W*CELL + 27: the 4 m passage + the v1 arch plane at local -23); no stub
     const D = f.D;
-    if (!D || D[0] != W * CELL + STUB.d - HALL.x0 || D[1] != 0 || D[2] != f.z || D.some((v) => v * 4 != Math.round(v * 4))) e.push(`D ${D}`);
-    const s = f.stub, sb = s && [s.x0, s.x1, s.z0, s.z1];
-    if (!s || s.x0 != f.x || s.x1 - s.x0 != STUB.d || s.z0 != f.z - 2 || s.z1 != f.z + 2 || s.y0 != 0 || s.y1 != 3.25) e.push('stub box');
-    else {
-      if (boxes(m).some((b) => hit(b, sb))) e.push('stub overlaps a room');
-      for (const o of R) for (const d of o.doors) { const c = [(d.cx + 0.5 + DX[d.side] / 2) * CELL, (d.cz + 0.5 + DZ[d.side] / 2) * CELL]; if (c[0] >= s.x0 && c[0] <= s.x1 && c[1] >= s.z0 && c[1] <= s.z1) e.push('stub crosses a door'); }
-    }
-    const hb = [D[0] + HALL.x0, D[0] + HALL.x1, D[2] + HALL.z0, D[2] + HALL.z1];
+    if (STUB.d != 0 || f.stub) e.push('stub retired (STUB.d 0, no fin.stub)');
+    if (HALL.x0 != -27) e.push(`HALL.x0 ${HALL.x0}`);
+    if (!D || D.length != 2 || D[0] != W * CELL - HALL.x0 || D[0] != W * CELL + 27 || D[1] != f.z || D.some((v) => v * 4 != Math.round(v * 4))) e.push(`D ${D}`);
+    const hb = [D[0] + HALL.x0, D[0] + HALL.x1, D[1] + HALL.z0, D[1] + HALL.z1];
+    if (hb[0] != Math.max(...boxes(m).map((b) => b[1])) || hb[0] != W * CELL) e.push(`hall footprint x0 ${hb[0]} != the grid's east edge ${W * CELL}`);
     if (boxes(m).some((b) => hit(b, hb))) e.push('hall footprint overlaps a room');
-    if (sb && hit(sb, hb)) e.push('hall footprint overlaps the stub');
     const seen = new Set([m.spawn]), q = [m.spawn];
     while (q.length) for (const d of R[q.pop()].doors) if (!seen.has(d.to)) { seen.add(d.to); q.push(d.to); }
     if (seen.size != R.length || !seen.has(m.end)) e.push('not solvable / not all reachable');
@@ -142,7 +139,7 @@ const run = async (t) => {
     if (m.path.length < G.PATH_MIN || c.metres < 90) e.push('path floors');
     return e;
   };
-  for (const lv of [0, 1]) await t(`gen S1 (lv ${lv}): ${SEEDS} seeds: END on the east edge (ex = W-2), one wide east door with a valid row, fin + stub + hall footprint disjoint from every room, solvable, path floors, deterministic`, () => {
+  for (const lv of [0, 1]) await t(`gen S1 (lv ${lv}): ${SEEDS} seeds: END on the east edge (ex = W-2), one wide east door with a valid row, fin (D = [Dx, Dz], no stub) + hall footprint starting at the grid's east edge, disjoint from every room, solvable, path floors, deterministic`, () => {
     const bad = [];
     for (let i = 0; i < SEEDS; i++) {
       const sd = seedOf(i), m = gen(sd, 10, 10, lv), x = finBad(m);

@@ -7,7 +7,7 @@
 //                             info: [descriptor per room] }   (cached per maze object; build cost ~7 ms per maze)
 //   roomRecs(maze, id)   -> the room's OWN records (12 f32 each, <= ~40 in practice, asserted <= 60)
 //   roomSector(maze, id) -> { origin:[x,y,z], dims:[nx,ny,nz], vox:.25, prims: Float32Array, n, own }: the room as a mini-sector. Box = room cells
-//                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 90x30x74 (END: its east box edge is 1 m past the end of the great-hall stub, fin.stub.x1);
+//                           + 1 m sideways, y -1.13 .. 6.12 (rock below the floor, air above TOP): dims = 42x30x42 (1x1 rooms) or 74x30x74 (END; the great-hall door is an ordinary socket on its east cell edge, hallD(m) = the hall's offset);
 //                           origin = ORG + k*VOX per axis, so every lattice sample of two overlapping sectors is the same sample; box =
 //                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2.6 m touches the box (raw rock distances up to there agree between sectors), in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
@@ -31,7 +31,7 @@
 // MOON: fixed; the light well is a staircase of 4 carve boxes along the ray (MX, MZ metres of travel per metre of rise: 1.252 and .2661 = light.js
 //   MOON), starting .75 m above the floor patch, padded .25 m, ending in a collapse hole / oculus / blade mouth; below y 3.8 it stays within .75 m
 //   of the room's own cell (neighbour walls are >= 1.25 m of rock there), above it may cross the neighbour's roof rock.
-import { CELL, DX, DZ, LH } from './gen.js';
+import { CELL, DX, DZ, LH, HALL } from './gen.js';
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) => () => { s = (s + 0x6d2b79f5) >>> 0; let t = M(s ^ (s >>> 15), 1 | s); t = (t + M(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; },
   ct = (v) => Math.ceil(v * 4) / 4, fl = (v) => Math.floor(v * 4) / 4,
@@ -110,7 +110,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     const [ex, ez] = dp(d0), q = rp(ex, ez, d0.side, -2.6, 0.5, -aw0, aw0);
     bx(A, 1, q[0], q[1], fy, ch, q[2], q[3]);
     BL.push(rp(ex, ez, d0.side, -5, 0.5, -aw0 - 0.5, aw0 + 0.5));
-    bx(A, 1, E - 2.5, fn.stub.x1, fy, fn.h, fn.stub.z0, fn.stub.z1); // the great-hall door (maze.fin): a tunnel through the east wall (overlaps the court .5 m) and on to the closed far end of the 4 m stub, floor = the court's fy, top fin.h (3.25; the maze's own type-2 doors stay 3 m: DT)
+    bx(A, 1, E - 2.5, fn.x + 0.5, fy, fn.h, fn.z - fn.w / 2, fn.z + fn.w / 2); // the great-hall door (maze.fin): an ordinary socket on the seam plane x = E: a tunnel through the east wall (overlaps the court .5 m) to .5 m past the plane, closed beyond (the hall owns the east), floor = the court's fy, top fin.h (3.25; the maze's own type-2 doors stay 3 m: DT)
     FR.push([X + 2, X + 4.1, Z + 2, S - 2]);
   } else {
     if (hub) {
@@ -282,12 +282,16 @@ export const roomsOf = (m) => {
   return c;
 };
 export const roomRecs = (m, id) => roomsOf(m).own[id];
-export const worldBox = (m) => [[-2, -3, -2], [m.fin.stub.x1 + 2, 9 + LH, m.H * CELL + 2]]; // the walker's respawn box: the maze extent plus the END's east stub (fin.stub.x1), 2 m margin
+export const hallD = (m) => [m.fin.D[0], roomsOf(m).info[m.end].fy, m.fin.D[1]]; // the hall's world offset [Dx, Dy, Dz]: Dy = the END court's floor height (its look), so the floor is flat through the door; all three are .25 m lattice multiples
+export const worldBox = (m) => { // the walker's respawn box: the union of the maze extent and the hall footprint (hallD + HALL), 2 m margin; y range fixed
+  const D = hallD(m);
+  return [[-2, -3, mn(-2, D[2] + HALL.z0 - 2)], [mx(m.W * CELL + 2, D[0] + HALL.x1 + 2), 9 + LH, mx(m.H * CELL + 2, D[2] + HALL.z1 + 2)]];
+};
 export const roomInfo = (m, id) => roomsOf(m).info[id];
 export const roomSector = (m, id) => {
   const c = roomsOf(m);
   if (c.sec[id]) return c.sec[id];
-  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [o.end ? m.fin.stub.x1 + 1 : (o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
+  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
     k = lo.map((v, a) => Math.floor((v - ORG[a]) / VOX + 1e-9)), dims = hi.map((v, a) => Math.ceil((v - ORG[a]) / VOX - 1e-9) - k[a] + 1), origin = k.map((v, a) => ORG[a] + v * VOX),
     box = [origin, origin.map((v, a) => v + dims[a] * VOX)], L = [];
   for (let i = 0; i < c.n; i++) {

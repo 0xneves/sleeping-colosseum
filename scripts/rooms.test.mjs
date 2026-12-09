@@ -2,9 +2,9 @@
 // capsule walkability spawn -> END (density BFS + the real sdf/player pipeline), negative controls. SWEEP=1000 runs the long version.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gen as gen0 } from '../src/gen.js';
+import { gen as gen0, HALL, LH } from '../src/gen.js';
 const gen = (s, W, H, lv = 1) => gen0(s, W, H, lv); // the shipped configuration (src/main.js: gen(seed, GRID, GRID, 1)): the sweeps run on level-ON mazes; the golden pins below pass lv = 0 explicitly
-import { roomsOf, roomRecs, roomInfo, roomSector, worldBox, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
+import { roomsOf, roomRecs, roomInfo, roomSector, worldBox, hallD, TOP, VOX, ORG, MX, MZ, NY } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { STRIDE } from '../src/layout.js';
 // Independent oracle for roomSector's record filter. The records of G = {prims, count} whose box (ZONE: its ellipsoid's), grown by 1 m, meets sector s's box: ORDER KEPT (carves keep working), 12 f32 each, at most MAXP. 1 m covers the smooth-blend radius (k <= 0.1 m) and the field's surface-projection reach; a record that misses the box by more cannot change any sample of it. CYL / ARCH extrude along their axis; a STAIR is boxed conservatively (base - rise .. base + rise).
@@ -28,7 +28,7 @@ const pv = (m) => Object.fromEntries(Object.entries(extras(m.seed).out).filter((
 
 const SW = +process.env.SWEEP || 0, N_CHEAP = SW || 500, N_RAY = SW || 100, N_WALK = SW || 12, N_SEAM = 30, N_SIGHT = SW || 60, DXS = [0, 1, 0, -1], DZS = [-1, 0, 1, 0];
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, CELL = 8;
-const GOLD = [[1, 3068670996], [12345, 2460122973], [0xdeadbeef, 417547480]]; // re-pinned (S1 finale geometry half: the END east door tunnel + stub record, the heaps keep 4 m off the door; before: [1, 2602742026], [12345, 1935417495], [0xdeadbeef, 296393806]); earlier (S1 finale: END always on the east edge, spawn west; before: [1, 3500162891], [12345, 1015896094], [0xdeadbeef, 2489050865]); earlier (B2: the 2x1 colonnade hall changes every maze's layout); before: (B1: the flooded cistern): sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
+const GOLD = [[1, 1588048916], [12345, 729743197], [0xdeadbeef, 2624308440]]; // re-pinned (S2a join contract: END's east tunnel now ends .5 m past the cell edge, the 4 m stub record is gone; before: [1, 3068670996], [12345, 2460122973], [0xdeadbeef, 417547480]); earlier (S1 finale geometry half: the END east door tunnel + stub record, the heaps keep 4 m off the door; before: [1, 2602742026], [12345, 1935417495], [0xdeadbeef, 296393806]); earlier (S1 finale: END always on the east edge, spawn west; before: [1, 3500162891], [12345, 1015896094], [0xdeadbeef, 2489050865]); earlier (B2: the 2x1 colonnade hall changes every maze's layout); before: (B1: the flooded cistern): sightline patch (G1), beam ceilings, sunk paving, urns (G2), the spawn room's authored pool, pose and vault (spawn event)
 const MZ_ = new Map(), mz = (i) => MZ_.get(i) || (MZ_.set(i, gen(seedOf(i))), MZ_.get(i));
 const mhash = (m) => roomsOf(m).info.reduce((h, f) => Math.imul(h ^ f.hash, 16777619), 2166136261) >>> 0;
 const areaOf = (f) => (f.litBox[2] - f.litBox[0]) * (f.litBox[3] - f.litBox[1]), ptsOf = (f) => { const [x0, z0, x1, z1] = f.litBox; return [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [f.lit[0] + a * (x1 - x0) * 0.25, f.lit[1], f.lit[2] + b * (z1 - z0) * 0.25]); };
@@ -617,50 +617,71 @@ const run = async (t) => {
     }
     stats.real = `${done} seeds through 3 rooms / 2 doorways`;
   });
-  // FINALE S1 (geometry half): the END's east wall has the maze.fin door (4 m wide, 3.25 m top, floor = END fy) and a closed 4 m stub behind it, in the END's own sector (box east edge fin.stub.x1 + 1)
-  const N_RW = SW ? Math.min(SW, 40) : 4;
-  await t(`rooms: FINALE east door + stub, ${N_CHEAP} seeds: a capsule (R .3, spheres .3 .9 1.5) walks from inside the END through the door on the floor at END fy, the stub is walkable to its end and closed (far end, sides, roof, floor: a flood fill of the stub never leaves its box), sector box / core / records agree; the real walker does it on ${N_RW} seeds`, () => {
-    let nrw = 0, fl = 0; const fys = new Set(); // the END floor height is r(2) * 0.25 per seed (src/rooms.js: end -> fy): the sweep must have seen both
+  // FINALE S2a (the join contract): the END's east door is an ordinary socket on the seam plane x = fin.x = the END's east cell edge: a 4 m (fin.w) wide tunnel, floor = the court's fy, top fin.h, ending TUN (.5 m, the ordinary door overshoot) past the plane and closed beyond; the END sector / core are those of an ordinary 2x2 room;
+  // hallD(m) = [W*CELL - HALL.x0, END floor, fin.z] is the hall's world offset; worldBox = maze box + hall footprint box, 2 m margin
+  const N_RW = SW ? Math.min(SW, 40) : 4, TUN = 0.5, MARG = 2, TOL = 0.02; // TOL: the carve boxes are exact; the zero level of the smooth-blended density lies within the bisection / blend error of the box face
+  const bis = (g, a, b) => { for (let k = 0; k < 30; k++) { const c = (a + b) / 2; if (g(c) === g(a)) a = c; else b = c; } return (a + b) / 2; }; // the plane where g (true = air) flips between a and b
+  await t(`rooms: FINALE east door on the seam plane, ${N_CHEAP} seeds: opening 4 m x (END fy .. fin.h) at the cell edge, tunnel closed ${TUN} m past it (flood fill), END sector box / core ordinary, hallD = [W*CELL - HALL.x0, measured floor, fin.z] on the .25 lattice, worldBox = maze + hall + ${MARG} m; a capsule walks from the court into the tunnel; the real walker does it on ${N_RW} seeds`, () => {
+    let nrw = 0, fl = 0, rows = [1e9, -1]; const fys = new Set(); // the END floor height is r(2) * 0.25 per seed (src/rooms.js: end -> fy): the sweep must have seen both
     T('fin', () => {
       for (let i = 0; i < N_CHEAP; i++) {
-        const m = mz(i), c = roomsOf(m), o = m.rooms[m.end], f = c.info[o.id], F = m.fin, S = F.stub, fy = f.fy, E = o.x * CELL + o.w * CELL, s = roomSector(m, o.id), d = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), at = `seed ${i}`; fys.add(fy);
-        assert.ok(E == F.x && S.x0 == E && S.x1 - S.x0 == 4 && S.z1 - S.z0 == 4 && S.z0 == F.z - 2 && F.z > o.z * CELL + 3 && F.z < (o.z + o.d) * CELL - 3 && F.h == 3.25, `${at}: fin geometry`);
-        // the sector box holds the stub with a metre of rock; the core (what is meshed) reaches its end; the global record list agrees with the sector's inside the stub
-        assert.ok(s.origin[0] + (s.dims[0] - 1) * VOX >= S.x1 + 1 - VOX && s.origin[2] <= S.z0 - 1 + 1e-6 && s.origin[2] + (s.dims[2] - 1) * VOX >= S.z1 + 1 - VOX, `${at}: sector box`);
-        assert.ok(coreOf(s, o)[1][0] * VOX + s.origin[0] >= S.x1 - 1e-6 && coreOf(s, o)[1][0] <= s.dims[0], `${at}: core clamps the stub away`);
-        for (const [x, y, z] of [[E + 1, fy + 1, F.z], [E + 3.5, fy + 2, F.z + 1.5], [E + 2, fy + 1, F.z - 3], [E + 4.5, fy + 1, F.z], [E - 1, 3.4, F.z]]) assert.ok(Math.abs(d(x, y, z) - evalDensityCPU(c.recs, c.n, x, y, z)) < 1e-4, `${at}: sector and global density differ at ${[x, y, z]}`);
-        { const B = worldBox(m); assert.ok(B[1][0] == S.x1 + 2 && B[0][0] <= -2 && B[1][2] == m.H * CELL + 2 && B[1][0] >= S.x1, `${at}: respawn box x ${B[1][0]} must reach the stub end ${S.x1}`); }
-        // door + stub: the capsule on the floor at END fy, from 4.5 m inside the court to 0.4 m short of the closed end, centre line and +-1.5 m off it (the door is 4 m wide)
-        for (const lat of [0, 1.5, -1.5]) for (let x = E - 4.5; x <= S.x1 - 0.4; x += 0.25) assert.ok(stand(d, x, fy, F.z + lat), `${at}: capsule blocked at x ${x} (${lat} off the door axis) [fy ${fy}]`);
-        // settled height: free to 3.15 in the doorway and in the stub, rock from 3.4; the wall beside the door (2.5 m off the axis) is solid
-        for (const x of [E - 1, E + 1, E + 3]) assert.ok(d(x, 3.15, F.z) < 0 && d(x, 3.4, F.z) > 0 && d(x, fy + 1, F.z + 2.5) > 0 && d(x, fy + 1, F.z - 2.5) > 0, `${at}: door / stub height or width at x ${x}`);
-        // closed: rock past the end, beyond both sides, over the roof and under the floor
-        for (const [x, y, z] of [[S.x1 + 0.3, fy + 0.3, F.z], [S.x1 + 0.3, fy + 1.5, F.z + 1.5], [E + 2, fy + 1.5, S.z0 - 0.3], [E + 2, fy + 1.5, S.z1 + 0.3], [E + 3.5, fy + 0.3, S.z1 + 0.3], [E + 2, 3.45, F.z], [E + 3.8, 3.45, F.z + 1.8], [E + 2, fy - 0.3, F.z], [E + 3.8, fy - 0.3, F.z - 1.8]]) assert.ok(d(x, y, z) > 0, `${at}: stub open at ${[x, y, z]}`);
-        const seen = new Set(), q = [[E + 0.5, fy + 1, F.z]], key = (p) => p.join();
-        seen.add(key(q[0]));
-        for (let k = 0; k < q.length; k++) {
-          const [x, y, z] = q[k];
-          assert.ok(x <= S.x1 + 0.1 && z >= S.z0 - 0.1 && z <= S.z1 + 0.1 && y <= S.y1 + 0.1 && y >= fy - 0.1 && q.length < 4000, `${at}: the stub leaks at ${[x, y, z]}`);
-          for (const [a, b, e] of [[0.5, 0, 0], [-0.5, 0, 0], [0, 0.5, 0], [0, -0.5, 0], [0, 0, 0.5], [0, 0, -0.5]]) { const p = [x + a, y + b, z + e]; if (p[0] > E + 0.2 && d(...p) < 0 && !seen.has(key(p))) { seen.add(key(p)); q.push(p); } }
-        }
-        assert.ok(q.length > 100, `${at}: flood saw only ${q.length} cells`); fl += q.length;
-        if (i < N_RW) { // the real pipeline: END sector grid -> collideG / collideAdd -> player.step from the court through the door to the stub end, then against the far end and both sides
+        const m = mz(i), c = roomsOf(m), o = m.rooms[m.end], f = c.info[o.id], F = m.fin, fy = f.fy, E = o.x * CELL + o.w * CELL, X = F.x + TUN, s = roomSector(m, o.id), d = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), at = `seed ${i}`; fys.add(fy);
+        assert.ok(E == F.x && E == m.W * CELL && F.w == 4 && F.z > o.z * CELL + 3 && F.z < (o.z + o.d) * CELL - 3 && F.h == 3.25 && !F.stub && F.D.length == 2, `${at}: fin geometry`);
+        // (1) the socket at the seam plane, measured on the END sector's field: width, floor, top (finer than the .25 voxel: bisection)
+        { const air = (z) => d(E, fy + 1, z) < 0, zr = bis(air, F.z, F.z + 3), zl = bis(air, F.z, F.z - 3), fl0 = bis((y) => d(E, y, F.z) < 0, fy - 1, fy + 1), tp = bis((y) => d(E, y, F.z) < 0, fy + 1, F.h + 1);
+          assert.ok(d(E, fy + 1, F.z) < 0 && Math.abs(zr - zl - F.w) < TOL && Math.abs((zr + zl) / 2 - F.z) < TOL, `${at}: socket width ${zr - zl} (fin.w ${F.w}) centred ${(zr + zl) / 2} (z ${F.z})`);
+          assert.ok(Math.abs(fl0 - fy) < TOL && Math.abs(tp - F.h) < TOL, `${at}: socket floor ${fl0} (END fy ${fy}) top ${tp} (fin.h ${F.h})`); }
+        // (2) the tunnel ends TUN past the plane and is closed: measured end, then a flood fill over x > E - 1.5 (air cells only inside the section, never past the end)
+        { const xe = bis((x) => d(x, fy + 1, F.z) < 0, E, E + 1.5); assert.ok(Math.abs(xe - X) < TOL, `${at}: the tunnel ends at x ${xe}, expected ${X} (plane + ${TUN})`); }
+        for (const [x, y, z] of [[X + 0.3, fy + 0.3, F.z], [X + 0.3, fy + 1.5, F.z + 1.5], [X + 0.3, fy + 1.5, F.z - 1.5], [X + 0.3, F.h - 0.2, F.z], [E + 0.25, fy + 1.5, F.z + F.w / 2 + 0.3], [E + 0.25, fy + 1.5, F.z - F.w / 2 - 0.3], [E + 0.25, F.h + 0.3, F.z], [E + 0.25, fy - 0.3, F.z], [E + 2, fy + 1.5, F.z]]) assert.ok(d(x, y, z) > 0, `${at}: tunnel open at ${[x, y, z]}`);
+        { const seen = new Set(), q = [[E, fy + 1, F.z]], key = (p) => p.join();
+          seen.add(key(q[0]));
+          for (let k = 0; k < q.length; k++) {
+            const [x, y, z] = q[k];
+            assert.ok(x <= X + 0.1 && z >= F.z - F.w / 2 - 0.1 && z <= F.z + F.w / 2 + 0.1 && y <= F.h + 0.1 && y >= fy - 0.1 && q.length < 4000, `${at}: the tunnel leaks at ${[x, y, z]}`);
+            for (const [a, b, e] of [[VOX, 0, 0], [-VOX, 0, 0], [0, VOX, 0], [0, -VOX, 0], [0, 0, VOX], [0, 0, -VOX]]) { const p = [x + a, y + b, z + e]; if (p[0] > E - 1.5 && d(...p) < 0 && !seen.has(key(p))) { seen.add(key(p)); q.push(p); } }
+          }
+          assert.ok(q.length > 100, `${at}: flood saw only ${q.length} cells`); fl += q.length; }
+        // (3) the END's sector box and core are an ordinary room's: the box ends 1 m past the cell edge (+ the lattice rounding, one or two samples), square for the 2x2 court, the core's east edge is the cell edge on the lattice
+        { const hi = s.origin[0] + s.dims[0] * VOX - (E + 1), core = coreOf(s, o), cw = core[1][0] * VOX + s.origin[0];
+          assert.ok(hi >= VOX - 1e-6 && hi < 2 * VOX + 1e-6 && s.dims[0] == s.dims[2], `${at}: sector box east edge ${hi} m past (cell edge + 1 m), dims ${s.dims}`);
+          assert.ok(cw >= E - 1e-6 && cw < E + VOX && core[1][0] - core[0][0] == core[1][2] - core[0][2], `${at}: core east edge ${cw} (cell edge ${E}), core ${JSON.stringify(core)}`); }
+        for (const [x, y, z] of [[E + 0.3, fy + 1, F.z], [E + 2, fy + 1, F.z], [E - 1, 3.4, F.z], [E - 1, fy + 1, F.z + 1.8]]) assert.ok(Math.abs(d(x, y, z) - evalDensityCPU(c.recs, c.n, x, y, z)) < 1e-4, `${at}: sector and global density differ at ${[x, y, z]}`);
+        // (4) the hall offset: x = W*CELL - HALL.x0, z = fin.z, y = the END floor measured on the field in the tunnel and in the court; the lattice ORG + n * VOX is shared, so every component is a multiple of VOX
+        { const D = hallD(m), cf = bis((y) => d(E - 4.5, y, F.z) < 0, fy - 1, fy + 1);
+          assert.ok(D.length == 3 && D[0] == m.W * CELL - HALL.x0 && D[0] == m.W * CELL + 27 && D[2] == F.z, `${at}: hallD ${D}`);
+          assert.ok(Math.abs(D[1] - bis((y) => d(E, y, F.z) < 0, fy - 1, fy + 1)) < TOL && Math.abs(D[1] - cf) < TOL, `${at}: hallD y ${D[1]} vs the measured floor ${cf} (court) / seam`);
+          assert.ok(D.every((v) => v / VOX == Math.round(v / VOX)), `${at}: hallD off the lattice ${D}`); }
+        // (5) the respawn box: the maze box plus the hall footprint (D + HALL), margin MARG; y range fixed; the hall's far x edge and its z extent (beyond the maze for the top / bottom rows) are inside, 2.5 m beyond an edge is out where the hull ends there
+        { const B = worldBox(m), D = hallD(m), hb = [D[0] + HALL.x0, D[0] + HALL.x1, D[2] + HALL.z0, D[2] + HALL.z1], inB = (p) => p.every((v, a) => v >= B[0][a] - 1e-9 && v <= B[1][a] + 1e-9); rows = [Math.min(rows[0], F.row), Math.max(rows[1], F.row)];
+          assert.ok(B[0][1] == -3 && B[1][1] == 9 + LH, `${at}: respawn box y ${B[0][1]}..${B[1][1]}`);
+          for (const x of [-MARG, m.W * CELL + MARG]) for (const z of [-MARG, m.H * CELL + MARG]) assert.ok(inB([x, -3, z]) && inB([x, 9 + LH, z]), `${at}: the maze corner ${x},${z} is outside the respawn box`);
+          for (const x of [hb[0] - MARG, hb[1] + MARG]) for (const z of [hb[2] - MARG, hb[3] + MARG]) assert.ok(inB([x, 0, z]) && inB([x, 9 + LH, z]), `${at}: the hall corner ${x},${z} (+ ${MARG} m margin) is outside the respawn box ${JSON.stringify(B)}`);
+          assert.ok(!inB([hb[1] + MARG + 0.5, 0, D[2]]), `${at}: a point 2.5 m beyond the hall's far edge is inside the respawn box`);
+          if (hb[2] - MARG - 0.5 < -MARG) assert.ok(!inB([hb[0], 0, hb[2] - MARG - 0.5]), `${at}: a point 2.5 m beyond the hall's north edge is inside the respawn box`);
+          if (hb[3] + MARG + 0.5 > m.H * CELL + MARG) assert.ok(!inB([hb[0], 0, hb[3] + MARG + 0.5]), `${at}: a point 2.5 m beyond the hall's south edge is inside the respawn box`); }
+        // the capsule on the floor at END fy, from 4.5 m inside the court to 0.4 m short of the closed end of the socket tunnel, centre line and +-1.5 m off it (the door is 4 m wide)
+        for (const lat of [0, 1.5, -1.5]) for (let x = E - 4.5; x <= X - 0.4; x += 0.25) assert.ok(stand(d, x, fy, F.z + lat), `${at}: capsule blocked at x ${x} (${lat} off the door axis) [fy ${fy}]`);
+        // settled height: free to 3.15 in the doorway, rock from 3.4; the wall beside the door (2.5 m off the axis) is solid
+        for (const x of [E - 1, E, E + 0.3]) assert.ok(d(x, 3.15, F.z) < 0 && d(x, 3.4, F.z) > 0 && d(x, fy + 1, F.z + 2.5) > 0 && d(x, fy + 1, F.z - 2.5) > 0, `${at}: door height or width at x ${x}`);
+        if (i < N_RW) { // the real pipeline: END sector grid -> collideG / collideAdd -> player.step from the court into the tunnel up to the socket end, then against the end and both sides
           const g = collideG(s, evalGridCPU(s.prims, s.n, s.dims, s.origin, s.vox)); let r; while (!(r = g.next()).done); collideAdd(s, r.value, false); sdfPlugs([]);
           pl.setWorld(worldBox(m), [0, 0, 0]); // the page's own respawn box (src/main.js: worldBox(maze)); the walk below must never be respawned
           pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [E - 4.5, fy + 0.02, F.z]; pl.P[11] = pl.P[1] + 1.7;
           for (let it = 0; it < 30; it++) pl.step(0, 0, 0, 0, 0, 1 / 60);
           assert.ok(pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.1, `${at}: settled on the END floor (y ${pl.P[1]}, fy ${fy})`);
-          let st = 0; for (; st < 60 * 12 && pl.P[0] < S.x1 - 0.55; st++) { pl.step(1, 0, 0, 0, 0, 1 / 60); assert.ok(Math.abs(pl.P[1] - fy) < 0.12, `${at}: left the floor at x ${pl.P[0]} (y ${pl.P[1]})`); }
-          assert.ok(pl.P[0] >= S.x1 - 0.55 && Math.abs(pl.P[2] - F.z) < 0.5, `${at}: the walker did not get through the door to the stub end (x ${pl.P[0]} z ${pl.P[2]}; door x ${E} z ${F.z} fy ${fy}, ${st} steps)`);
+          let st = 0; for (; st < 60 * 12 && pl.P[0] < X - 0.55; st++) { pl.step(1, 0, 0, 0, 0, 1 / 60); assert.ok(Math.abs(pl.P[1] - fy) < 0.12, `${at}: left the floor at x ${pl.P[0]} (y ${pl.P[1]})`); }
+          assert.ok(pl.P[0] >= X - 0.55 && Math.abs(pl.P[2] - F.z) < 0.5, `${at}: the walker did not get through the door to the socket end (x ${pl.P[0]} z ${pl.P[2]}; door x ${E} z ${F.z} fy ${fy}, ${st} steps)`);
           for (let it = 0; it < 120; it++) pl.step(1, 0, 0, 0, 0, 1 / 60);
-          assert.ok(pl.P[0] < S.x1 && pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.12, `${at}: the walker pushed through the stub end (x ${pl.P[0]})`);
-          for (const [yaw, lim] of [[Math.PI / 2, S.z1], [-Math.PI / 2, S.z0]]) { for (let it = 0; it < 240; it++) pl.step(1, 0, yaw, 0, 0, 1 / 60); assert.ok(Math.abs(pl.P[2] - lim) < 0.5 && pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.12, `${at}: stub side at z ${lim}: the walker ended at z ${pl.P[2]} y ${pl.P[1]}`); }
+          assert.ok(pl.P[0] < X && pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.12, `${at}: the walker pushed through the socket end (x ${pl.P[0]})`);
+          for (const [yaw, lim] of [[Math.PI / 2, F.z + F.w / 2], [-Math.PI / 2, F.z - F.w / 2]]) { for (let it = 0; it < 240; it++) pl.step(1, 0, yaw, 0, 0, 1 / 60); assert.ok(Math.abs(pl.P[2] - lim) < 0.5 && pl.P[6] == 1 && Math.abs(pl.P[1] - fy) < 0.12, `${at}: tunnel side at z ${lim}: the walker ended at z ${pl.P[2]} y ${pl.P[1]}`); }
           nrw++;
         }
       }
     });
     assert.deepEqual([...fys].sort(), [0, 0.25], `the finale sweep must see END floors at both heights, saw ${[...fys]}`);
-    stats.fin = `${N_CHEAP} seeds capsule-walked through the east door and the stub (flood ${(fl / N_CHEAP).toFixed(0)} cells on average, closed), ${nrw} seeds with the real walker`;
+    assert.ok(rows[0] == 0 && rows[1] == 9, `the sweep must see the lowest and highest door rows (0 and H-1), saw ${rows}`);
+    stats.fin = `${N_CHEAP} seeds: socket at the seam plane, tunnel closed ${TUN} m past it (flood ${(fl / N_CHEAP).toFixed(0)} cells on average), hallD + worldBox (door rows ${rows}), ${nrw} seeds with the real walker`;
   });
   console.log(`     rooms: finale ${stats.fin}`);
   console.log(`     rooms: ${stats.rooms.toFixed(1)} per seed (min ${stats.mnr}); own records min/avg/max ${stats.mno}/${stats.avg.toFixed(1)}/${stats.mxo}; sector list max ${stats.mxs}`);
