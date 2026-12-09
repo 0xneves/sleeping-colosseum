@@ -34,7 +34,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, settleDecision, settleText, overloadTag, SETTLE_POLL_MS } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
@@ -45,7 +45,7 @@ if (!bm.ok) { console.error(bm.message); process.exit(EXIT_REFUSED); }
 if (bm.banner) console.log(bm.banner);
 // The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
 // --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
-const { budget, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
+const { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
 let [W, H] = vps[0];
 const viewNames = vn || VIEWS, seedTxt = seedLabel(seedList);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -69,8 +69,8 @@ if (flag('--server')) {
 }
 const out = resolve(root, 'shots', label);
 mkdirSync(out, { recursive: true });
-const nLoads = plan.length * vps.length, HARD_MS = runLimitMs(nLoads, process.env.SHOTS_TIMEOUT_MS); // whole-run limit: floor 300 s, grows with the pose count (tools/args.mjs runLimitMs)
-console.log(runLimitLine(HARD_MS, nLoads, process.env.SHOTS_TIMEOUT_MS !== undefined && HARD_MS === Number(process.env.SHOTS_TIMEOUT_MS)));
+const nLoads = plan.length * vps.length, nViewShots = (wantViews ? seedList.length * vps.length * ((vn || VIEWS).length + tps.length) : 0) + nLoads, HARD_MS = runLimitMs(nLoads, process.env.SHOTS_TIMEOUT_MS, nViewShots, settle); // whole-run limit: READY_MS + settle per view + margin, grows with the page count (tools/args.mjs runLimitMs)
+console.log(runLimitLine(HARD_MS, nLoads, process.env.SHOTS_TIMEOUT_MS !== undefined && HARD_MS === Number(process.env.SHOTS_TIMEOUT_MS), nViewShots, settle));
 const profile = mkdtempSync(join(tmpdir(), `97kb-${process.env.SHOTS_MARK || ''}`));
 const marker = `--user-data-dir=${profile}`;
 const win = { width: W, height: H };
@@ -193,10 +193,20 @@ try {
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
       await waitReady(`seed ${seed} view ${n}`, 50, () => '', false); // any failure here ends as a ready timeout (as before: no detached retry)
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
+      const readyMs = Math.round(performance.now() - (i ? t1 : tl)); // ready ms stays the time to __ready (plus the few frames), taken before the settle wait
       if (!adapter) adapter = await page.evaluate(() => window.__gpu);
+      // Internal resolution: read the canvas (read-only), and wait (--settle ms, polled every SETTLE_POLL_MS) until its backing store is back at full size; the wake capture runs during the wait and is stopped before the shot. Not part of the ready ms.
+      const readCanvas = () => page.evaluate(() => { const c = document.querySelector('canvas'); return c && { w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight, dpr: devicePixelRatio }; }).catch(() => null);
+      let cv = await readCanvas(); const firstScale = canvasScale(cv), ts = performance.now(), rd = [{ t: 0, scale: firstScale }];
+      let sd = settleDecision(rd, settle);
+      if (!sd.done) {
+        const stopSettle = keepAwake();
+        try { while (!sd.done) { await sleep(SETTLE_POLL_MS); cv = await readCanvas(); rd.push({ t: performance.now() - ts, scale: canvasScale(cv) }); sd = settleDecision(rd, settle); } } finally { await stopSettle(); }
+      }
       const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
       writeFileSync(file, png);
-      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${Math.round(performance.now() - (i ? t1 : tl))} ms | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${await page.evaluate(() => window.__ms.toFixed(1))} ms/frame -> ${file}`);
+      const msf = await page.evaluate(() => window.__ms), st2 = settleText(sd), ov = overloadTag(msf);
+      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${ov ? ' ' + ov : ''} -> ${file}`);
     }
     const d = await page.evaluate(() => { const b = window.__dbg; return b && { ttfw: b.ttfw, frames: b.frames, pumpAvg: b.pump / b.pumpN, pumpMax: b.pumpMax, rooms: b.rooms.map((r) => ({ id: r.id, arch: r.arch, v: r.v, t: r.t, frames: r.frames, st: r.stages.map((x) => x.join(':')).join(' ') })) }; });
     if (d) { console.log(`seed ${seed} DEV: first walkable ${d.ttfw?.[0]} ms after navigation (${d.ttfw?.[1]} ms after the renderer was ready) | pump per frame avg ${d.pumpAvg.toFixed(2)} max ${d.pumpMax.toFixed(2)} ms over ${d.frames} frames | ${d.rooms.length} rooms built`); for (const r of d.rooms) console.log(`   room ${r.id} ${r.arch}: ${r.v} v ${r.t} t, ${r.frames} frames | stage:frames:ms ${r.st}`); }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, settleDecision, settleText, overloadTag } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -139,11 +139,34 @@ const run = async (t) => {
       const r = benchMeasureGate(A); assert.equal(r.ok, false, A.join(' ')); assert.ok(r.message.includes('--starved') && r.message.includes('both --bench and --measure'), r.message);
     }
   });
-  await t('args: run limit = max(300 s, 120 s + 60 s per page load); SHOTS_TIMEOUT_MS (a positive number) overrides; junk falls back to the formula', () => {
-    assert.equal(runLimitMs(0), 300000); assert.equal(runLimitMs(1), 300000); assert.equal(runLimitMs(3), 300000); assert.equal(runLimitMs(4), 360000); assert.equal(runLimitMs(10), 720000);
-    assert.equal(runLimitMs(undefined), 300000); assert.equal(runLimitMs(NaN), 300000); assert.equal(runLimitMs(-5), 300000);
+  await t('args: run limit = max(READY_MS + SETTLE_MS x views + margin, 120 s + 60 s per page load); SHOTS_TIMEOUT_MS (a positive number) overrides; junk falls back to the formula', () => {
+    assert.equal(RUN_FLOOR_MS, READY_MS + SETTLE_MS + RUN_MARGIN_MS); assert.equal(RUN_FLOOR_MS, 405000); assert.ok(RUN_FLOOR_MS > READY_MS, 'one slow ready wait must report before the run limit');
+    assert.equal(runLimitMs(0), 405000); assert.equal(runLimitMs(1), 405000); assert.equal(runLimitMs(4), 405000); assert.equal(runLimitMs(5), 420000); assert.equal(runLimitMs(10), 720000);
+    assert.equal(runLimitMs(undefined), 405000); assert.equal(runLimitMs(NaN), 405000); assert.equal(runLimitMs(-5), 405000);
+    assert.equal(runLimitMs(0, undefined, 3), READY_MS + 3 * SETTLE_MS + RUN_MARGIN_MS); assert.equal(runLimitMs(0, undefined, 3, 0), READY_MS + RUN_MARGIN_MS); assert.equal(runLimitMs(0, undefined, 3, 1000), READY_MS + 3000 + RUN_MARGIN_MS);
     assert.equal(runLimitMs(10, '900000'), 900000); assert.equal(runLimitMs(0, '1000'), 1000); assert.equal(runLimitMs(10, 'abc'), 720000); assert.equal(runLimitMs(10, ''), 720000); assert.equal(runLimitMs(10, '0'), 720000);
-    assert.equal(runLimitLine(720000, 10, false), 'run limit 720 s (max(300 s, 120 s + 60 s x 10 page loads))'); assert.equal(runLimitLine(900000, 10, true), 'run limit 900 s (SHOTS_TIMEOUT_MS override)');
+    assert.equal(runLimitLine(720000, 10, false), 'run limit 720 s (max(405 s = 300 s ready + 45 s settle x 1 views + 60 s, 120 s + 60 s x 10 page loads))'); assert.equal(runLimitLine(900000, 10, true), 'run limit 900 s (SHOTS_TIMEOUT_MS override)');
+  });
+  await t('args: --settle=<ms> parses (default SETTLE_MS 45000 next to READY_MS, a value, 0 disables, junk throws)', () => {
+    assert.equal(SETTLE_MS, 45000); assert.equal(parseArgs([]).settle, 45000); assert.equal(parseArgs(['--settle=1500']).settle, 1500); assert.equal(parseArgs(['--settle', '2000']).settle, 2000); assert.equal(parseArgs(['--settle=0']).settle, 0);
+    for (const bad of ['--settle=abc', '--settle=-1', '--settle=1.5', '--settle=', '--settle=99999999']) assert.throws(() => parseArgs([bad]), /bad --settle/, bad);
+  });
+  await t('args: canvas reading text and scale (canvas.width / (clientWidth x devicePixelRatio)); unreadable prints n/a', () => {
+    assert.equal(canvasScale({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 1 }), 1); assert.equal(canvasScale({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 2 }), 0.5);
+    assert.equal(canvasText({ w: 800, h: 450, cw: 1600, ch: 900, dpr: 1 }), 'canvas 800x450 (scale 0.50)'); assert.equal(canvasText({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 1 }), 'canvas 1600x900 (scale 1.00)');
+    assert.equal(canvasText(null), 'canvas n/a'); assert.equal(canvasText({ w: 10, h: 10, cw: 0, ch: 0, dpr: 1 }), 'canvas n/a'); assert.ok(Number.isNaN(canvasScale(undefined)));
+  });
+  await t('args: settle decision from a sequence of readings: settled at full size, not settled at the limit, keep polling in between, 0 disables', () => {
+    const full = settleDecision([{ t: 0, scale: 1 }], 45000); assert.deepEqual(full, { done: true, settled: true, ms: 0, scale: 1 }); assert.equal(settleText(full), 'settled in 0 ms');
+    const rd = [{ t: 0, scale: 0.5 }, { t: 250, scale: 0.75 }]; assert.equal(settleDecision(rd, 45000).done, false);
+    rd.push({ t: 1250.4, scale: 0.9995 }); const ok = settleDecision(rd, 45000); assert.equal(ok.settled, true); assert.equal(ok.ms, 1250); assert.equal(settleText(ok), 'settled in 1250 ms');
+    assert.equal(settleDecision([{ t: 0, scale: 0.998 }], 45000).done, false, '0.998 is not full size');
+    const no = settleDecision([{ t: 0, scale: 0.5 }, { t: 45010, scale: 0.55 }], 45000); assert.equal(no.done, true); assert.equal(no.settled, false); assert.equal(settleText(no), 'NOT SETTLED (scale 0.55 after 45010 ms)');
+    const off = settleDecision([{ t: 0, scale: 0.5 }], 0); assert.deepEqual([off.done, off.settled], [true, null]); assert.equal(settleText(off), '');
+    assert.equal(settleDecision([{ t: 0, scale: NaN }], 1000).done, false); assert.equal(settleText(settleDecision([{ t: 1000, scale: NaN }], 1000)), 'NOT SETTLED (scale n/a after 1000 ms)');
+  });
+  await t('args: overload tag above 50 ms/frame only', () => {
+    assert.equal(overloadTag(50), ''); assert.equal(overloadTag(50.1), 'OVERLOADED'); assert.equal(overloadTag(1000), 'OVERLOADED'); assert.equal(overloadTag(16.7), ''); assert.equal(overloadTag(NaN), ''); assert.equal(overloadTag(undefined), '');
   });
   await t('args: ready time formatting: whole ms, n/a for a missing or non-finite value, never undefined', () => {
     assert.equal(readyText(1234.6), '1235 ms'); assert.equal(readyText(0), '0 ms');

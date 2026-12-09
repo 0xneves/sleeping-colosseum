@@ -1,7 +1,24 @@
 // Pure argument handling and report formatting for tools/shots.mjs (no browser, no fs, nothing launched): importable by a test.
-import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg, budgetArg } from './viewport.mjs';
+import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg, budgetArg, optArg } from './viewport.mjs';
 // Hidden windows run about 1 frame per second and the great hall's sliced build plus its growth needs more than 120 of them.
 export const READY_MS = 300000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
+export const SETTLE_MS = 45000; // default --settle: longest wait per view for the canvas to be back at full internal resolution (the page's dynamic-resolution governor shrinks it while frames are slow); 0 disables the wait
+export const SETTLE_POLL_MS = 250, SETTLE_FULL = 0.999, OVERLOAD_MS = 50; // poll period, scale counted as full size, ms/frame above which a view is flagged OVERLOADED
+export function settleArg(A) { const v = optArg(A, '--settle'); if (v === undefined) return SETTLE_MS; if (!/^\d+$/.test(v) || +v > 3600000) throw new Error(`bad --settle "${v}" (want 0..3600000 ms; 0 = no wait)`); return +v; }
+// Canvas reading { w, h, cw, ch, dpr } (canvas.width/height, clientWidth/clientHeight, devicePixelRatio) -> scale = backing store / (css size x dpr); NaN when unreadable.
+export const canvasScale = (r) => (r && r.cw > 0 && r.dpr > 0 && Number.isFinite(r.w) ? r.w / (r.cw * r.dpr) : NaN);
+export const canvasText = (r) => { const s = canvasScale(r); return r && Number.isFinite(s) ? `canvas ${r.w}x${r.h} (scale ${s.toFixed(2)})` : 'canvas n/a'; };
+// Settle decision, pure. readings = [{ t (ms since the wait began), scale }] in order; limitMs = the --settle value. { done, settled, ms, scale }: done when full size was seen (settled), the wait is disabled (limit 0: done, settled null),
+// or the last reading is at/after the limit (not settled). Not done = keep polling.
+export function settleDecision(readings, limitMs) {
+  const last = readings.length ? readings[readings.length - 1] : { t: 0, scale: NaN };
+  if (!(limitMs > 0)) return { done: true, settled: null, ms: 0, scale: last.scale };
+  if (last.scale >= SETTLE_FULL) return { done: true, settled: true, ms: Math.round(last.t), scale: last.scale };
+  if (last.t >= limitMs) return { done: true, settled: false, ms: Math.round(last.t), scale: last.scale };
+  return { done: false, settled: false, ms: Math.round(last.t), scale: last.scale };
+}
+export const settleText = (d) => (d.settled === null ? '' : d.settled ? `settled in ${d.ms} ms` : `NOT SETTLED (scale ${Number.isFinite(d.scale) ? d.scale.toFixed(2) : 'n/a'} after ${d.ms} ms)`);
+export const overloadTag = (ms) => (Number.isFinite(ms) && ms > OVERLOAD_MS ? 'OVERLOADED' : '');
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
 // The options shots.mjs reads from argv (A = process.argv.slice(2)). Moved as-is from shots.mjs; the one change: --poses without --seed loads seed DEFAULT_SEED instead of a random maze per page.
 export function parseArgs(A) {
@@ -15,8 +32,8 @@ export function parseArgs(A) {
   const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses });
   const wantViews = vn !== undefined || tps.length > 0 || (!menu && !cams.length && !poses.length);
   const seedList = seeds || [DEFAULT_SEED]; // no --seed: the room views, the poses, --cam and --menu all use the one fixed maze (never a random one)
-  const budget = budgetArg(A);
-  return { budget, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
+  const budget = budgetArg(A), settle = settleArg(A);
+  return { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
 }
 // The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL; no longer reachable from parseArgs).
 export const seedLabel = (seedList) => (seedList.length ? String(seedList[0]) : 'random');
@@ -29,15 +46,18 @@ export function benchMeasureGate(A) {
   if (starved && !(bench && measure)) return { ok: false, message: 'REFUSED: --starved is only valid together with both --bench and --measure (it allows exactly that combination, for a deliberate regression proof). Remove --starved, or give both flags. Nothing was launched.' };
   return starved ? { ok: true, banner: STARVED_BANNER } : { ok: true };
 }
-// Whole-run limit in ms: floor 300 s, grown with the number of page loads (poses x viewports): 120 s + 60 s each. SHOTS_TIMEOUT_MS (a positive number) overrides everything.
-export const RUN_FLOOR_MS = 300000, RUN_BASE_MS = 120000, RUN_PER_POSE_MS = 60000;
-export function runLimitMs(nPoses, envMs) {
+// Whole-run limit in ms: floor = one slow ready wait + the settle wait of every view + a margin (so a page that exhausts READY_MS still reports before the run limit fires), grown with the number of page loads (poses x viewports): 120 s + 60 s each.
+// SHOTS_TIMEOUT_MS (a positive number) overrides everything.
+export const RUN_MARGIN_MS = 60000, RUN_BASE_MS = 120000, RUN_PER_POSE_MS = 60000;
+export const runFloorMs = (nViews = 1, settleMs = SETTLE_MS) => READY_MS + settleMs * Math.max(1, Number.isFinite(nViews) ? Math.floor(nViews) : 1) + RUN_MARGIN_MS;
+export const RUN_FLOOR_MS = runFloorMs(); // one view, default settle: 405 s
+export function runLimitMs(nPoses, envMs, nViews = 1, settleMs = SETTLE_MS) {
   const e = Number(envMs);
   if (envMs !== undefined && envMs !== '' && Number.isFinite(e) && e > 0) return e;
   const n = Number.isFinite(nPoses) && nPoses > 0 ? Math.floor(nPoses) : 0;
-  return Math.max(RUN_FLOOR_MS, RUN_BASE_MS + RUN_PER_POSE_MS * n);
+  return Math.max(runFloorMs(nViews, settleMs), RUN_BASE_MS + RUN_PER_POSE_MS * n);
 }
-export const runLimitLine = (ms, nPoses, envSet) => `run limit ${Math.round(ms / 1000)} s (${envSet ? 'SHOTS_TIMEOUT_MS override' : `max(${RUN_FLOOR_MS / 1000} s, ${RUN_BASE_MS / 1000} s + ${RUN_PER_POSE_MS / 1000} s x ${nPoses} page loads)`})`;
+export const runLimitLine = (ms, nPoses, envSet, nViews = 1, settleMs = SETTLE_MS) => `run limit ${Math.round(ms / 1000)} s (${envSet ? 'SHOTS_TIMEOUT_MS override' : `max(${runFloorMs(nViews, settleMs) / 1000} s = ${READY_MS / 1000} s ready + ${settleMs / 1000} s settle x ${Math.max(1, nViews)} views + ${RUN_MARGIN_MS / 1000} s, ${RUN_BASE_MS / 1000} s + ${RUN_PER_POSE_MS / 1000} s x ${nPoses} page loads)`})`;
 // Ready time (navigation -> window.__ready) as printed on a pose row, a bench row and the measure walk.
 export const readyText = (ms) => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms)} ms` : 'n/a');
 export const readyLine = (what, ms) => `READY ${what}: ${readyText(ms)} (navigation -> window.__ready)`;
