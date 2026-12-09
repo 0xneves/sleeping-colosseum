@@ -16,8 +16,10 @@ import { hallPrims, hallSector, hallHash, entrance, ENTRANCE_X, S1_ORIGIN, S1_DI
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const tm = {}, T = (k, f) => { const t0 = performance.now(), r = f(); tm[k] = (tm[k] || 0) + performance.now() - t0; return r; };
 // pinned content hash (FNV-1a over the record bits) of hallPrims for (entrance top in the hall frame: 3.25 = END floor 0, 3.0 = END floor .25) x (apse depth: 0.9 = the finale's deepened apse, 0 = the closed v1 apse)
-const PIN = { '3.25/0.9': 2819042106, '3.25/0': 2097255500, '3/0.9': 3725011770, '3/0': 1996592204 };
-const FY_TOP = { 0: 3.25, 0.25: 3 }; // fin.h (3.25) - the hall's y offset (the END court floor: 0 or .25)
+const PIN = { '3.25/0.9': 1642878911, '3.25/0': 2403005801, '3/0.9': 1475106751, '3/0': 3376084329 };
+// the list without its last record, the WEST SKIN (scripts/hallskin.test.mjs): the seam checks below compare the hall's ENTRANCE against the END's tunnel on layers west of the core plane, where the skin (air west of SKIN_X, by design) cannot agree with the END's rock
+const noSkin = (L) => ({ prims: L.prims.subarray(0, (L.count - 1) * 12), count: L.count - 1 });
+const FY_TOP ={ 0: 3.25, 0.25: 3 }; // fin.h (3.25) - the hall's y offset (the END court floor: 0 or .25)
 // the tunnel carve box of the END's east door in a field's prim list (world frame for the END sector, hall frame for the hall): the BOX carve whose z extent is the door's, nearest to the seam
 const tunnelRec = (P, n, zc, w, x0, x1) => { for (let i = 0; i < n; i++) { const r = P.subarray(i * 12, i * 12 + 12); if (r[0] == 0 && r[1] == 1 && Math.abs(r[6] - zc) < 1e-3 && Math.abs(r[10] - w / 2) < 1e-3 && r[4] > x0 && r[4] < x1) return r; } throw Error('tunnel record not found'); };
 // the seeds of the sweep: the first four, then until both END floor heights occur at the north edge door row (0), the south edge row (H-1) and an inner row, twice each
@@ -40,22 +42,23 @@ const run = async (t) => {
   // F5c: the masonry seed (shaders.js pk) of a hall fragment is v1's prim index. v1's list (97kb-giant/src/layout.js testHall, world(1)) has the two vestibule prims (box, cylinder) at 44, 45 where v2 has the one entrance prim at 44: aligned by (type, op, axis, centre, half sizes), v2 prims 0..43 have v1's index, 45..248 have v1's + 1 (measured with a scratch script importing both lists), and the last five v2 prims are ZONEs (no surface, never a fragment's prim)
   await t('hall: v1 prim-index parity: the entrance is prim 44, the shader adds 1 to the seed of every later hall prim, the tail is ZONEs', () => {
     const L = hallPrims({ top: 3.25, apse: 0.9 }), rec = (i) => Array.from(L.prims.slice(i * 12, i * 12 + 12)), ent = entrance(3.25);
-    assert.equal(L.count, 254);
+    assert.equal(L.count, 255);
     const at = []; for (let i = 0; i < L.count; i++) if (rec(i).every((v, k) => Math.abs(v - ent[k]) < 1e-6)) at.push(i);
     assert.deepEqual(at, [44], 'the entrance prim index');
     assert.deepEqual([249, 250, 251, 252, 253].map((i) => rec(i)[0]), [5, 5, 5, 5, 5], 'the last five prims are ZONEs');
     assert.deepEqual(rec(43).slice(0, 2), [1, 1], 'prim 43, the last wall niche arch (a CYL carve), is v1\'s 43'); assert.deepEqual(rec(45).slice(0, 2), [0, 1], 'prim 45, the apse recess box, is v1\'s 46');
     assert.ok(SOLID_WGSL.includes('let pk=f32(bi)+select(0.,select(0.,1.,bi>44u),hl);'), 'one index up for every hall prim after the entrance (ZONEs never shade)');
   });
-  await t('hall: prim count 254 (cap 255), pinned content hash for each of the 4 combinations (entrance top 3.25 / 3.0) x (apse 0.9 / 0), the four differ, sector list within the cap', () => {
+  await t('hall: prim count 255 (= cap 255, the last is the west skin), pinned content hash for each of the 4 combinations (entrance top 3.25 / 3.0) x (apse 0.9 / 0), the four differ, sector list within the cap', () => {
     const hs = [], got = {};
     for (const [top, ap] of [[3.25, 0.9], [3.25, 0], [3, 0.9], [3, 0]]) {
       const L = hallPrims({ top, apse: ap }), key = `${top}/${ap}`, h = hallHash(L);
-      assert.equal(L.count, 254, `${key}: prim count`);
+      assert.equal(L.count, 255, `${key}: prim count`);
       assert.ok(L.count <= MAXP && L.prims.length == L.count * 12, `${key}: cap ${MAXP}`);
       got[key] = h;
       hs.push(h);
       const S = hallSector(L); assert.ok(S.n <= MAXP && S.n > 200, `${key}: sector list ${S.n}`);
+      assert.equal(S.n, L.count, `${key}: the sector list keeps every record`); assert.deepEqual(S.prims, L.prims, `${key}: ... in order (a dropped record before 44 would shift every masonry seed)`);
     }
     assert.ok(JSON.stringify(got) == JSON.stringify(PIN), `pinned content hashes: got ${JSON.stringify(got)}`);
     assert.equal(new Set(hs).size, 4, 'the four combinations are four different lists');
@@ -68,7 +71,7 @@ const run = async (t) => {
     const c = hallPrims({ top: 3.25, apse: 0.9 }), dd = [];
     for (let i = 0; i < a.count; i++) if (a.prims.subarray(i * 12, i * 12 + 12).some((v, q) => v != c.prims[i * 12 + q])) dd.push(i);
     assert.equal(dd.length, 2, `the apse depth changes the apse recess and the dais platform only, changed ${dd}`);
-    stats.cnt = `254 prims, sector list ${hallSector(a).n}, hashes ${hs.join(' ')}`;
+    stats.cnt = `255 prims, sector list ${hallSector(a).n}, hashes ${hs.join(' ')}`;
   });
   await t(`hall: the lattice, ${SEL.length} seeds (END floor 0 and .25): (hall sector origin + D - ORG) / VOX is an integer vector`, () => {
     assert.equal(HVOX, VOX);
@@ -86,7 +89,7 @@ const run = async (t) => {
     let nS = 0, nV = 0, worst = 0, tolS = 0;
     for (const { m, fy, kind } of SEL) T('seam', () => {
       const D = hallD(m), F = m.fin, E = F.x, o = m.rooms[m.end], s = roomSector(m, o.id), dE = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), at = `seed ${m.seed} (row ${F.row}, ${kind}, fy ${fy})`;
-      const top = F.h - D[1], L = hallPrims({ top, apse: 0 }), H = hallSector(L), dH = (x, y, z) => evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
+      const top = F.h - D[1], L = hallPrims({ top, apse: 0 }), H = hallSector(noSkin(L)), dH =(x, y, z) => evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
       assert.equal(top, FY_TOP[fy], `${at}: the entrance top`);
       // the same record kind and parameters (world frame): kind, op, blend k, axis, corner round, floor, top, width, centre line; x runs further west in the hall (it starts inside the END socket)
       const rE = tunnelRec(s.prims, s.n, F.z, F.w, E - 2, E), rH = tunnelRec(L.prims, L.count, 0, F.w, -27, -24);
@@ -176,7 +179,7 @@ const run = async (t) => {
       const rE = tunnelRec(se.prims, se.n, F.z, F.w, F.x - 2, F.x), TOL = rE[2] / 4, kx = Math.floor((F.x - ORG[0]) / VOX + 1e-9), xl = ORG[0] + kx * VOX;
       const j0 = Math.ceil((fy - 1 - ORG[1]) / VOX - 1e-9), j1 = Math.floor((F.h + 1 - ORG[1]) / VOX + 1e-9), k0 = Math.ceil((F.z - F.w / 2 - 1 - ORG[2]) / VOX - 1e-9), k1 = Math.floor((F.z + F.w / 2 + 1 - ORG[2]) / VOX + 1e-9);
       for (const x of [xl - VOX, xl, xl + VOX]) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
-        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n, x, y, z, false, D), c = evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
+        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n - 1, x, y, z, false, D), c = evalDensityCPU(H.prims, H.n - 1, x - D[0], y - D[1], z - D[2]); // n - 1: without the skin (the last record of the sector list; checked above to be the last of the list)
         assert.ok((a < 0) == (b < 0), `${at}: sign differs at ${[x, y, z]}: END ${a}, hall ${b}`);
         if (Math.abs(a) <= VOX || Math.abs(b) <= VOX) { nV++; worst = Math.max(worst, Math.abs(a - b)); assert.ok(Math.abs(a - b) <= TOL, `${at}: value differs by ${Math.abs(a - b)} (> ${TOL}) at ${[x, y, z]}`); }
         if (Math.abs(b) <= VOX) { worstF = Math.max(worstF, Math.abs(b - c)); assert.ok(Math.abs(b - c) <= TOL, `${at}: translated records at world p vs the hall frame at p - D differ by ${Math.abs(b - c)} at ${[x, y, z]}`); }

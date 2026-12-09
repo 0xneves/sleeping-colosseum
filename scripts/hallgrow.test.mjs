@@ -131,7 +131,8 @@ export default async (t) => {
   await t('hallgrow: the hall\'s ZONE records reach the stage that tints stone (sg range -> damp), the hall takes v1\'s lift 0', () => {
     const h = hall(1), { sc, D } = h, { prims, n } = sc;
     let z0 = 0; while (z0 < n && prims[z0 * 12] !== 5) z0++; // render.js `add`: ZONE records trail the geometry
-    assert.equal(n - z0, 5, 'the five ZONE records are in the sector'); for (let i = z0; i < n; i++) assert.equal(prims[i * 12], 5);
+    // the five ZONE records, then the WEST SKIN (hall.js: the last record, a BOX carve; the sg range z0..n includes it and damp() skips every record of type <= 4.5)
+    assert.equal(n - z0, 6, 'the five ZONE records and the west skin are in the sector'); for (let i = z0; i < n - 1; i++) assert.equal(prims[i * 12], 5); assert.equal(prims[(n - 1) * 12], 0, 'the last record is the skin (a BOX)');
     assert.ok(/prims\[z0 \* STRIDE\] !== 5/.test(rd('render.js')) && /sgData\(sec, z0, n\)/.test(rd('render.js')), 'render.js hands the range to the sg uniform');
     const sg = sgData({ ...sc, lift: 0 }, z0, n), sh = rd('shaders.js'); assert.ok(sg[3] == z0 && sg[7] == n);
     assert.ok(/for\(var i=u32\(sg\.o\.w\);i<u32\(sg\.s\.w\);i=i\+1u\)\{let b=i\*12u;if P\[b\]>4\.5\{/.test(sh), 'damp() loops the sg range over type > 4.5 records');

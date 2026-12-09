@@ -2,7 +2,7 @@
 // x along the nave, y up from the nave floor (0), z across, the nave centre line at z 0. The world position of a local point q is q + D, D = rooms.js hallD(maze) = [Dx, END floor y, Dz]; the field of the hall at world p is evaluated at p - D.
 // HALL.x0 = -27 (gen.js) is the seam plane in this frame: the END's east door is an ordinary socket there (END tunnel box to local -26.5), the hall owns everything east of it.
 // Differences from v1: no entry corridor and no area lists; the two v1 vestibule prims are replaced by ONE entrance prim (`entrance`, below), whose section follows the END's socket; the apse depth is a parameter (APSE 0.9 = the finale's deepened apse, 0 = the closed v1 apse).
-// Exports: hallPrims({ top, apse, seed }) -> { prims: Float32Array (12 f32 each), count } (254, the cap is 255), entrance(top, w), sectorPrims, hallSector(list), hallHash(list), HALL_SECTOR constants.
+// Exports: hallPrims({ top, apse, seed }) -> { prims: Float32Array (12 f32 each), count } (255 = the cap: 254 + the west skin, the last record), entrance(top, w), sectorPrims, hallSector(list), hallHash(list), HALL_SECTOR constants.
 import { rng } from './util.js';
 import { BOX, CYL, ARCH, ELL, STAIR, ZONE, ADD, CARVE, STRIDE } from './layout.js';
 const RND = 0.4, FIL = 0.05, BREACH = [16, 0.5], RUBBLE = [-6, -1]; // edge rounds scaled to RND, the 0.14 joint fillet to FIL (as v1); the roof breach centre (x, z) and where the collapse landed (v1 light.js)
@@ -10,6 +10,8 @@ const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k === 0.14 ? FI
 
 // the sector of the hall grid: v1's S1 grid (232 x 96 x 112 samples of .25 m, origin off the .25 lattice by the maze's own offset ORG), meshed from sample column 13 on: x = -30.13 + 13 * .25 = -26.88 is the first sample plane at or past the seam (-27), the END's core ends on the same plane
 export const VOX = 0.25, S1_DIMS = [232, 96, 112], S1_ORIGIN = [-30.13, -2.13, -14.13], CORE_X0 = 13;
+// the west skin plane (hall-local x): strictly between sample columns 13 (-26.88) and 14 (-26.63); everything west of it is air, so the first meshed cells see a rock/air step = a west-facing face
+export const SKIN_X = -26.75;
 
 // ENTRANCE (the one block to change when the entrance changes): a carve box through the doorway wall from local x -28 (inside the END socket, which ends at -26.5) to the nave face -23.3. Same record kind and parameters as the END's tunnel record
 // (rooms.js: BOX carve, blend 0.1, corner round 0.05), so both fields agree at the seam: width w (= fin.w, 4 m), floor at local 0 (= the END court floor), top = fin.h - Dy (3.25 or 3.0 at the END floor .25).
@@ -85,6 +87,7 @@ export function hallPrims({ top, apse = 0, seed = 1, w = 4 }) {
   P(ZONE, 0, 0, 0, [-5.5, 18, -0.4], 0, [4, 3, 4]); // ragged rims on the two cracks
   P(ZONE, 0, 0, 0, [3, 15, 11.3], 0, [6, 5, 3.5]);
   P(ZONE, 0, 0, 0, [rx, 0.8, rz], 0, [5.5, 2.5, 4.5]);
+  P(BOX, CARVE, 0.05, 0, [SKIN_X - 28.25, 20, 0], 0, [28.25, 20, 30]); // WEST SKIN (the LAST record, index 254): air west of SKIN_X from the nave floor (y 0) up, so the hall's west boundary is a real stone face (seen from the END court it reads solid, not cut open from behind). Its floor is y 0: below the floor the rock stays (no trench under the doorway floor)
   return { prims: new Float32Array(L.flat()), count: L.length };
 }
 
