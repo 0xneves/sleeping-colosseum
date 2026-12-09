@@ -165,7 +165,7 @@ const run = async (t) => {
       const rE = tunnelRec(se.prims, se.n, F.z, F.w, F.x - 2, F.x), TOL = rE[2] / 4, kx = Math.floor((F.x - ORG[0]) / VOX + 1e-9), xl = ORG[0] + kx * VOX;
       const j0 = Math.ceil((fy - 1 - ORG[1]) / VOX - 1e-9), j1 = Math.floor((F.h + 1 - ORG[1]) / VOX + 1e-9), k0 = Math.ceil((F.z - F.w / 2 - 1 - ORG[2]) / VOX - 1e-9), k1 = Math.floor((F.z + F.w / 2 + 1 - ORG[2]) / VOX + 1e-9);
       for (const x of [xl - VOX, xl, xl + VOX]) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
-        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n, x, y, z), c = evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
+        const y = ORG[1] + j * VOX, z = ORG[2] + k * VOX, a = evalDensityCPU(se.prims, se.n, x, y, z), b = evalDensityCPU(s.prims, s.n, x, y, z, false, D), c = evalDensityCPU(H.prims, H.n, x - D[0], y - D[1], z - D[2]);
         assert.ok((a < 0) == (b < 0), `${at}: sign differs at ${[x, y, z]}: END ${a}, hall ${b}`);
         if (Math.abs(a) <= VOX || Math.abs(b) <= VOX) { nV++; worst = Math.max(worst, Math.abs(a - b)); assert.ok(Math.abs(a - b) <= TOL, `${at}: value differs by ${Math.abs(a - b)} (> ${TOL}) at ${[x, y, z]}`); }
         if (Math.abs(b) <= VOX) { worstF = Math.max(worstF, Math.abs(b - c)); assert.ok(Math.abs(b - c) <= TOL, `${at}: translated records at world p vs the hall frame at p - D differ by ${Math.abs(b - c)} at ${[x, y, z]}`); }
@@ -173,6 +173,17 @@ const run = async (t) => {
     }
     assert.ok(nV > 500, `value comparisons ${nV}`);
     stats.unit = `${SEL.length} seeds, END vs translated hall at world p: ${nV} values, worst ${worst.toExponential(2)} m; world p vs p - D: worst ${worstF.toExponential(2)} m (k/4 = 0.025)`;
+  });
+  // P2 (fidelity F4): the hall's weathering noise is evaluated in the hall's LOCAL frame (field.js `off` = D): the same field in every maze. Local points away from the entrance (x > -18, where the entrance prim lives), near the surface, compared across mazes with different door rows and both END floor heights.
+  await t('hall: the field at local points is the same in every maze (noise frame = the hall\'s, off = D), and differs from the world-frame noise', () => {
+    let s = 777; const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296, pts = Array.from({ length: 3000 }, () => [-18 + 40 * rnd(), 12 * rnd(), -11 + 22 * rnd()]);
+    const run = SEL.map(({ m }) => { const D = hallD(m), sc = roomSector(m, hallId(m)); return { row: m.fin.row, fy: D[1], v: pts.map(([x, y, z]) => evalDensityCPU(sc.prims, sc.n, x + D[0], y + D[1], z + D[2], false, D)), w: pts.map(([x, y, z]) => evalDensityCPU(sc.prims, sc.n, x + D[0], y + D[1], z + D[2])) }; });
+    assert.ok(new Set(run.map((r) => r.row)).size >= 2 && new Set(run.map((r) => r.fy)).size >= 2, 'the seeds differ in door row and END floor height');
+    let worst = 0, n = 0, wd = 0;
+    for (const r of run.slice(1)) pts.forEach((p, i) => { const a = run[0].v[i], b = r.v[i]; if (Math.abs(a) > 3 && Math.abs(b) > 3) return; n++; worst = Math.max(worst, Math.abs(a - b)); wd = Math.max(wd, Math.abs(r.w[i] - run[0].w[i])); });
+    assert.ok(n > 1000 && worst < 2e-3, `hall field across ${run.length} mazes: ${n} values, worst ${worst}`);
+    assert.ok(wd > 0.01, `the world-frame noise would differ between mazes (worst ${wd}): the check can fail`);
+    stats.same = `${run.length} mazes, ${n} local values, worst ${worst.toExponential(2)} m (world-frame noise: ${wd.toExponential(2)} m)`;
   });
   let HAND = '';
   await t('hall: TWO-GRID COLLISION HANDOVER: the END grid and the hall grid (real collideG / collideAdd, both registered, in both orders, overlapping about 4 m round the seam) - the hall grid owns x past its core plane, so the END grid\'s closed plug (tunnel ends .5 m past the seam) is never read: clearance at the door, and the real player.step walks END court -> door -> hall centre and back; a grid registered WITHOUT a core is the negative control (plug read, walker blocked); the clearance at the ownership plane (x = seam + CORE_OFF) is >= 2 walker radii - k/4 at 0.05 / 0.10 / 0.12 / 0.14 / 0.25 m past the seam, and the walker hugs each side wall of the passage both ways', () => {

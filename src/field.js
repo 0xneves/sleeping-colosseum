@@ -64,8 +64,9 @@ const bounds = (P, count) => {
   return B;
 };
 // Density with weathering: strongest in ZONEs (broken edges), faint everywhere. brute=true disables the AABB skip.
-export function evalDensityCPU(P, count, x, y, z, brute = false) {
+export function evalDensityCPU(P, count, x, y, z, brute = false, off = null) { // off: the noise frame's origin (the great hall: D, so its weathering is the hall's own, the same in every maze); null = world frame (every room), x - 0 is x exactly
   x = f(x); y = f(y); z = f(z);
+  const [nx, ny, nz] = off ? [f(x - off[0]), f(y - off[1]), f(z - off[2])] : [x, y, z];
   const B = brute ? null : bounds(P, count);
   let d = 64, zn = 0;
   for (let i = 0; i < count; i++) {
@@ -79,7 +80,7 @@ export function evalDensityCPU(P, count, x, y, z, brute = false) {
     const v = f(sd(P, o, x, y, z));
     d = f(P[o + 1] < 0.5 ? -sm(-d, v, k) : sm(d, v, k));
   }
-  if (Math.abs(d) < 1.5) { const n = fb(x, y, z); let q = Math.min(Math.max(zn, 0), 1); q = q * q * (3 - 2 * q); d = f(d + n * (0.012 + 1.2 * q) + q * 1.4 * (vn(x * 0.6 + 7, y * 0.6 + 7, z * 0.6 + 7) - 0.5)); }
+  if (Math.abs(d) < 1.5) { const n = fb(nx, ny, nz); let q = Math.min(Math.max(zn, 0), 1); q = q * q * (3 - 2 * q); d = f(d + n * (0.012 + 1.2 * q) + q * 1.4 * (vn(nx * 0.6 + 7, ny * 0.6 + 7, nz * 0.6 + 7) - 0.5)); }
   return d;
 }
 // Material tag: HIGHEST index among the geometry records whose surface lies within 2 mm of the nearest one (ties = coincident faces, where the latest record owns the surface; a wider band let a carve box or an arch slab whose face crosses the inside of a column steal its tag). Twin of the id the GPU `proj` entry writes into the vertex's 4th normal byte.
@@ -116,8 +117,8 @@ const featureCPU = (ev, gr, p) => {
   return [p[0] + dd[0] * k, p[1] + dd[1] * k, p[2] + dd[2] * k];
 };
 // CPU twin of the GPU `proj` entry: 3 Newton steps onto the zero set, then the unit normal toward air.
-export function projectCPU(P, count, [x0, y0, z0], feat = true, vox = 99) {
-  const ev = (x, y, z) => evalDensityCPU(P, count, x, y, z);
+export function projectCPU(P, count, [x0, y0, z0], feat = true, vox = 99, off = null) {
+  const ev = (x, y, z) => evalDensityCPU(P, count, x, y, z, false, off);
   const gr = (x, y, z, e) => {
     const a = ev(x + e, y + e, z + e), b = ev(x + e, y - e, z - e), c = ev(x - e, y - e, z + e), d = ev(x - e, y + e, z - e);
     const gx = a + b - c - d, gy = a - b - c + d, gz = a - b + c - d, l = Math.hypot(gx, gy, gz) || 1;
@@ -137,10 +138,10 @@ export function projectCPU(P, count, [x0, y0, z0], feat = true, vox = 99) {
   return { p, n: [-g[0], -g[1], -g[2]], id: primAt(P, count, ...p) };
 }
 // Whole grid: index = i + nx * (j + ny * k), sample at origin + (i,j,k) * vox.
-export function* evalGridG(P, count, [nx, ny, nz], [ox, oy, oz], vox) { // sliced: one row (nx samples, about 1 ms at most) per step; the streamer's CPU fallback for a density readback that does not return (stream.js `rescue`)
+export function* evalGridG(P, count, [nx, ny, nz], [ox, oy, oz], vox, off = null) { // sliced: one row (nx samples, about 1 ms at most) per step; the streamer's CPU fallback for a density readback that does not return (stream.js `rescue`)
   const D = new Float32Array(nx * ny * nz);
   let n = 0;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) { for (let i = 0; i < nx; i++) D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox); yield; }
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) { for (let i = 0; i < nx; i++) D[n++] = evalDensityCPU(P, count, ox + i * vox, oy + j * vox, oz + k * vox, false, off); yield; }
   return D;
 }
 export const evalGridCPU = (...a) => { const g = evalGridG(...a); let r; while (!(r = g.next()).done); return r.value; };
@@ -158,14 +159,14 @@ export async function fieldPipes(device) {
 // 2.5 M samples x 254 records on the CPU would freeze the page for seconds, so fieldSlabG ignores ctl.cpu and just waits for its readbacks.
 export const BIG = 600000, SLAB = 180000;
 export const zSlabs = ([nx, ny, nz]) => { const t = nx * ny * nz <= BIG ? nz : Math.max(1, Math.floor(SLAB / (nx * ny))), r = []; for (let z = 0; z < nz; z += t) r.push([z, Math.min(t, nz - z)]); return r; };
-function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ctl, sl) { // each slab is its own grid [nx, ny, depth] at origin z + z0 * vox (the shader needs no offset); the slab buffers (density, readback) are reused: peak = one slab
+function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ctl, sl, off = [0, 0, 0]) { // each slab is its own grid [nx, ny, depth] at origin z + z0 * vox (the shader needs no offset); the slab buffers (density, readback) are reused: peak = one slab
   const per = nx * ny, bytes = per * 4 * Math.max(...sl.map((s) => s[1])), mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, out = new Float32Array(per * nz);
-  const ub = mk(32, U.UNIFORM | U.COPY_DST), pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
+  const ub = mk(48, U.UNIFORM | U.COPY_DST), pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   try {
     for (const [z0, zn] of sl) {
-      const ud = new ArrayBuffer(32), e = device.createCommandEncoder(), p = e.beginComputePass();
-      new Uint32Array(ud, 0, 4).set([nx, ny, zn, count]); new Float32Array(ud, 16, 4).set([ox, oy, oz + z0 * vox, vox]);
+      const ud = new ArrayBuffer(48), e = device.createCommandEncoder(), p = e.beginComputePass();
+      new Uint32Array(ud, 0, 4).set([nx, ny, zn, count]); new Float32Array(ud, 16, 4).set([ox, oy, oz + z0 * vox, vox]); new Float32Array(ud, 32, 4).set([...off, 0]);
       device.queue.writeBuffer(ub, 0, ud);
       p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(zn / 4)); p.end();
       e.copyBufferToBuffer(db, 0, rb, 0, per * zn * 4);
@@ -176,13 +177,14 @@ function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ct
     return out;
   } finally { ctl.rd = 0; [ub, pb, db, rb].forEach((b) => b.destroy()); }
 }
-export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU (never for a big grid: fieldSlabG ignores it)
+export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}, off) { // off: the noise frame origin (hall: D), undefined for a room. ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU (never for a big grid: fieldSlabG ignores it)
   const sl = zSlabs(dims);
-  if (sl.length > 1) return yield* fieldSlabG(device, pipe, P, count, dims, origin, vox, ctl, sl);
+  if (sl.length > 1) return yield* fieldSlabG(device, pipe, P, count, dims, origin, vox, ctl, sl, off);
   const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;
-  const ub = mk(32, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(32);
+  const ub = mk(48, U.UNIFORM | U.COPY_DST), ud = new ArrayBuffer(48);
   new Uint32Array(ud, 0, 4).set([...dims, count]);
   new Float32Array(ud, 16, 4).set([...origin, vox]);
+  new Float32Array(ud, 32, 4).set([...(off || [0, 0, 0]), 0]);
   device.queue.writeBuffer(ub, 0, ud);
   const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
@@ -194,15 +196,15 @@ export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl
     ctl.rd = 1; yield rb.mapAsync(GPUMapMode.READ); ctl.rd = 0;
     if (!ctl.cpu) { const out = new Float32Array(rb.getMappedRange().slice(0)); rb.unmap(); return out; }
   } finally { ctl.rd = 0; [ub, pb, db, rb].forEach((b) => b.destroy()); }
-  return yield* evalGridG(P, count, dims, origin, vox); // abandoned readback: the destroy above rejects the pending map, pump ignores it
+  return yield* evalGridG(P, count, dims, origin, vox, off); // abandoned readback: the destroy above rejects the pending map, pump ignores it
 }
-export function* projG(device, { proj: pipe }, P, count, vbuf, nv) {
+export function* projG(device, { proj: pipe }, P, count, vbuf, nv, off = [0, 0, 0]) {
   const mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, tmp = [], CH = 32768; // 32768 vertices x 16 B = a 256-aligned offset step
   const pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), vb = mk(vbuf.byteLength, U.VERTEX | U.STORAGE | U.COPY_DST | U.COPY_SRC, vbuf);
   let ok = 0;
   try { // finally also runs when the streamer drops the job at any yield (generator.return): main.js binds vb only when projG returns, so vb is destroyed here unless it is returned
     for (let v = 0; v < nv; v += CH) {
-      const n = Math.min(CH, nv - v), ub = mk(32, U.UNIFORM | U.COPY_DST, new Uint32Array([n, 0, 0, count, 0, 0, 0, 0]));
+      const n = Math.min(CH, nv - v), ub = mk(48, U.UNIFORM | U.COPY_DST, ((a) => (new Uint32Array(a, 0, 4).set([n, 0, 0, count]), new Float32Array(a, 32, 4).set([...off, 0]), a))(new ArrayBuffer(48)));
       tmp.push(ub);
       const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: pb } }, { binding: 3, resource: { buffer: vb, offset: v * 16, size: n * 16 } }] });
       const e = device.createCommandEncoder(), p = e.beginComputePass();

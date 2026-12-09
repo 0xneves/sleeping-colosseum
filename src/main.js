@@ -42,7 +42,8 @@ async function main() {
     const t0 = performance.now(), f0 = fr, mark = (k) => { if (DEV) tm.push([k, fr - f0, mround(performance.now() - t0)]), (dbg.stage = [id, { density: 'f16', f16: 'mesh', mesh: 'project', project: 'open', open: 'grow', grow: 'glow', glow: 'collide', collide: 'sigil', sigil: 'commit', commit: 'next room' }[k] || k]); }; // [stage, frames since the job began, ms since it began]; DEV: dbg.stage = [room, the stage running next] for the worstPump report
     const sc = roomSector(maze, id), { dims, origin, vox, prims, n } = sc, [nx, ny, nz] = dims, hall = sc.hall, o = maze.rooms[id] || sc, sec = { ...sc, os: OPEN_STEP, lift: hall ? 0 : 0.2 }; // hall: the great hall (id = maze.rooms.length: no maze record, o = its sector, which coreOf reads); its density comes in z slabs and never on the CPU (field.js fieldG), it has no sigils, its core starts at the seam; v1's hall has lift 0 (no ambient floor: moss threshold, ambient, wet floor as v1). lift: the `sg` ambient floor (shaders.js): rooms are closed boxes, a little cool ambient keeps them readable
     const core = coreOf(sc, o);
-    const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox, ctl); mark('density');
+    const nf = hall ? hallD(maze) : undefined; // the noise frame: the hall's weathering is evaluated in its own frame (D), the same in every maze; rooms: world
+    const D = yield* fieldG(dev, fp, prims, n, dims, origin, vox, ctl, nf); mark('density');
     if (DEV && ctl.cpu) window.__dtry(() => dbg.cp.push([id, ctl.f, fr - ctl.f, mround(performance.now() - ctl.t)])); // CPU path: [room, frame switched, frames the CPU grid took, wall ms]
     const dt = dev.createTexture({ size: dims, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), h = new Float16Array(D.length), sl = nx * ny;
     let vb, kept = 0; // dt / vb are freed by the finally below on every exit but the commit: an evicted job, a preempted one (g.return() at any yield after the grid phase) or an error
@@ -50,10 +51,10 @@ async function main() {
     for (let z = 0, zs = hall ? 6 : 24; z < nz; z += zs) { const e = mmin(nz, z + zs) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
     mark('f16');
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
-    vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
+    vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount, nf); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2); mark('open'); // the hall's rock top is its grid top (the vault is inside the grid); one z cell per step there (116 x 48 cells of cone samples)
     const info = hall ? { ...roomInfo(maze, id), hash: roomInfo(maze, maze.end).hash } : roomInfo(maze, id), { PG, DG } = draw.geo, // the hall's palette seed is the END court's (one stone across the seam)
- ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z), hg = hall && (yield* growHall(hallD(maze), dens, ex, op, sec, DG, PG.v, q.flora)), fl = hall ? hg.fl : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? hg.dec : yield* rubbleG(info, dens, DG, q.flora, ex); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now); the great hall's are v1's, fixed seed (flora.js growHall)
+ ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z, false, nf), hg = hall && (yield* growHall(hallD(maze), dens, ex, op, sec, DG, PG.v, q.flora)), fl = hall ? hg.fl : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? hg.dec : yield* rubbleG(info, dens, DG, q.flora, ex); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now); the great hall's are v1's, fixed seed (flora.js growHall)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c], hall ? V1.GLOW_R : undefined); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
     if (hall) yield; else { placeSigil(info, dens); placeGuide(info, dens); yield; } mark('sigil'); // the hall has no sigil // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search

@@ -36,7 +36,7 @@ return d;}
 // Density compute (+ `proj`: Newton-projects mesh vertices onto the zero set, writes gradient normals). Sign: negative = air, positive = rock, ~metres near the surface.
 // u.d=(nx,ny,nz,primCount) u.o=(origin xyz, voxel). Mirrored by field.js evalDensityCPU.
 export const DENS_WGSL = SDF + `
-struct U{d:vec4<u32>,o:V4}
+struct U{d:vec4<u32>,o:V4,n:V4} // n.xyz = the noise frame's origin: D for the great hall (its weathering is its own, the same in every maze), 0 for every room
 @group(0)@binding(0) var<uniform> u:U;
 @group(0)@binding(2) var<storage,read_write> D:array<f32>;
 fn vn(p:V3)->f32{
@@ -56,7 +56,7 @@ let b=i*12u;
 if P[b]==5.{zn=max(zn,1.-length((p-vec3(P[b+4u],P[b+5u],P[b+6u]))/vec3(P[b+8u],P[b+9u],P[b+10u])));continue;}
 let v=sd(b,p);let k=P[b+2u];
 if P[b+1u]<.5{d=-sm(-d,v,k);}else{d=sm(d,v,k);}}
-if abs(d)<1.5{let n=fb(p);var z=clamp(zn,0.,1.);z=z*z*(3.-2.*z);d=d+n*(.012+1.2*z)+z*1.4*(vn(p*.6+vec3(7.))-.5);}
+if abs(d)<1.5{let pn=p-u.n.xyz;let n=fb(pn);var z=clamp(zn,0.,1.);z=z*z*(3.-2.*z);d=d+n*(.012+1.2*z)+z*1.4*(vn(pn*.6+vec3(7.))-.5);}
 return d;}
 fn gr(p:V3,e:f32)->V3{
 let k=vec2(1.,-1.);
@@ -250,6 +250,7 @@ if E&&abs(p.y-a.y)<.9{for(var i=1;i<8;i=i+1){let t=f32(i)*.7854;let od=(i&1)==1;
 d=min(d,sgg(p,m));d=d*select(1.,.7,E);return d;}
 @fragment fn fs(i:V)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;let pL=p-select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),hl); // pL: the position the procedural stone is keyed on (masonry bond, rubble cells): the hall's LOCAL frame (world - D, D from its params block: the pool anchor minus light.js POOL), so the hall is the same stone in every maze; = p for every room
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
 // per-pixel prim: of the triangle's 3 vertex prims, the highest index (latest record wins) within 2 mm of the nearest surface (stable on coincident faces)
 var sc=vec3(0.);var bi=0u;
@@ -272,8 +273,8 @@ let ln=p-cc;let an=abs(n);
 var q=vec2(0.);var L=vec2(1e4);var sk=pk;var fr=0.;var ee=1e4;var rub=0.;
 if t==0u||t==4u||t==6u{
 var fa=0u;if an.y>an.x&&an.y>an.z{fa=1u;}else if an.z>an.x{fa=2u;}
-var ext=vec2(2.*sz.z,2.*sz.y);q=vec2(p.z,p.y);L=select(vec2(2.7,1.),vec2(1.4,.55),sg.h.w>.4);
-if fa==1u{q=p.xz;ext=2.*sz.xz;L=vec2(3.4,2.6);}else if fa==2u{q=p.xy;ext=2.*sz.xy;}
+var ext=vec2(2.*sz.z,2.*sz.y);q=vec2(pL.z,pL.y);L=select(vec2(2.7,1.),vec2(1.4,.55),sg.h.w>.4);
+if fa==1u{q=pL.xz;ext=2.*sz.xz;L=vec2(3.4,2.6);}else if fa==2u{q=pL.xy;ext=2.*sz.xy;}
 if ext.x<1.5{L.x=1e4;}if ext.y<1.2{L.y=1e4;}
 sk=f32(fa*2u)+step(0.,n[fa]);}
 else if t==1u||t==2u{
@@ -283,7 +284,7 @@ if t==2u{q=vec2(ang*rm,m.z);L=select(vec2(1.1,1e4),vec2(.5,.6),sg.h.w>.4);}
 else if an2>.7{q=m.xy;}
 else if sz.x<1.5{q=vec2(ang*sz.x,m.z);ee=sz.z-abs(m.z);}
 else{q=vec2(ang*sz.x,m.z);L=select(vec2(2.4,1.5),vec2(.7,.8),abs(sg.h.w-.45)<.1);}}
-else if t==3u{let v=vor(p/.7);ee=v.x*.7+.012;sk=v.y*97.;rub=1.;n=normalize(n+(vec3(hr(sk,1.,1.),hr(sk,2.,1.),hr(sk,3.,1.))-.5)*.6*ss(0.,.1,ee));}
+else if t==3u{let v=vor(pL/.7);ee=v.x*.7+.012;sk=v.y*97.;rub=1.;n=normalize(n+(vec3(hr(sk,1.,1.),hr(sk,2.,1.),hr(sk,3.,1.))-.5)*.6*ss(0.,.1,ee));}
 let seam=fwidth(pk*64.+sk+fr)>0.; // masonry frame (prim, box face, cylinder cap/side, rubble cell) changes inside this 2x2 quad
 var bd=vec4(1e4,hr(sk,1.,2.),0.,0.);
 if rub>.5{bd=vec4(ee,hr(sk,5.,9.),0.,0.);}
@@ -297,14 +298,15 @@ return vec4(c.rgb+u.mc.rgb*vec3(.3,.45,.6)*(gs*.15+gs*(1.-gs)*1.6)*sw*.4,c.a);}
 // Shared stone shading: the hall and every instanced block call this, so rubble matches the masonry. bd=(joint distance, block hash, local u, local v), ao scales albedo (contact grounding).
 fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V4{
 var n=n0;let dist=length(d);
+let hD=select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),(u32(RP[rb()+2u].w)&16u)>0u);let pq=p-hD; // pq: the procedural position (detail volume, heights): the hall's local frame (world - D), p itself for every room
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
-let sA=tx(p,.09);let pw=p+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
+let sA=tx(pq,.09);let pw=pq+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
 let sB=tx(pw,.7+.5*hr(RP[rb()+2u].z,8.,5.));let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-ss(.6,1.,mr);
 let aC=1.-ss(.003,.013,fw);
 let aD=1.-ss(.0007,.0035,fw);// finest grain fades out once it nears the pixel size: its slope comes from 2x2-quad derivatives and stairs the speckle
-let flr=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y));
+let flr=ss(.86,.96,n.y)*(1.-ss(.15,.35,pq.y));
 let e2=max(bd.x+(sB.g-.5)*.09+(sC.g-.5)*.06+(sD.g-.5)*.03*aD,0.);
 let gd=1.-ss(.006+.02*flr,.03+.03*flr+fw,e2);
 let ch=(1.-ss(.02,.12,e2))*ss(.35,.7,sB.a)*select(1.,0.,seam);
@@ -320,8 +322,8 @@ hc=hc-crack*.025*amp;
 let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width comes from fwidth(), which would stamp 2x2 quads onto the moss edge
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
-var mo=mossM(p,n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p,n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35&&abs(mr-.9)>.01);
+var mo=mossM(p-vec3(0.,hD.y,0.),n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
+let ng=n0;let oc=occ(p,ng);let wt=wetM(p-vec3(0.,hD.y,0.),n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(0.,1.,mr>.35&&abs(mr-.9)>.01);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
@@ -336,7 +338,7 @@ n=bump(n,p,vec2(dpdx(hc*wk)+select(dpdx(hf*wk),0.,seam),dpdy(hc*wk)+select(dpdy(
 let hh=hr(bd.y,7.,1.)*.7+sA.b*.3;
 let vv=(.72+.56*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.9)*mix(vec3(1.),vec3(1.07,1.,.9)+(vec3(.9,1.,1.15)-vec3(1.07,1.,.9))*hr(bd.y,11.,1.),flr*.8);
 var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
-al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
+al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,pq.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
@@ -381,7 +383,7 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-let hl=(u32(RP[rb()+2u].w)&16u)>0u;n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*select(1.,0.,hl));let v=vor(p*2.2);return shade(p+vec3(0.,select(.2,0.,hl),0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*select(.5,1.,hl),mix(select(.5,.3,hl),1.,ss(0.,select(.3,.9,hl),p.y-i.m.y)),select(.9,.3,hl))+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*select(1.,0.,hl),0.);} // hl: the great hall's rubble is v1's call (shaders.js:362 there: no lift, no normal noise, mr .3 = v1's darkening, damp and ao) // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*select(1.,0.,hl));let v=vor((p-select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),hl))*2.2);return shade(p+vec3(0.,select(.2,0.,hl),0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*select(.5,1.,hl),mix(select(.5,.3,hl),1.,ss(0.,select(.3,.9,hl),p.y-i.m.y)),select(.9,.3,hl))+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*select(1.,0.,hl),0.);} // hl: the great hall's rubble is v1's call (shaders.js:362 there: no lift, no normal noise, mr .3 = v1's darkening, damp and ao) // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2) c:V2,@location(3) @interpolate(flat) m:V2}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{

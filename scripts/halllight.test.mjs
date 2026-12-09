@@ -9,7 +9,7 @@ import { ELL, CARVE, STRIDE } from '../src/layout.js';
 import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
 import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
-import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { SOLID_WGSL, POST_WGSL, DENS_WGSL } from '../src/shaders.js';
 
 const gen = (s) => gen0(s, 10, 10, 1); // the shipped configuration (src/main.js)
 const src = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
@@ -246,7 +246,9 @@ const run = async (t) => {
     for (const x of ['let gc=glc(GL)*GLOWK*oc.x;', 'return vec3(max(1.-1.2*a,.06),max(o.x,o.y),o.y);}', '*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),1.);','var al=mix(vec3(.03,.075,.038),vec3(.1,.12,.04),fract(tn*3.1+hh*.5)*(.4+.5*h));', 'if false{al=mix(', 'let em=select(select(.05,(.07+.06*h),mt>.5),.15,mt>1.5)*','*ao*al*2.6;', 'al*(glc(og)*GLOWK+sg.h.w','mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh)', '(.1+.5*h1)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*1.+fl*.12*ss(.54,.68,nz.x)*(.3+.7*h2);', 'let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);',
       '(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5))-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo)+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*0.,-1.,k8)', 'n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*1.);', 'return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*1.,0.);'])
       assert.ok(maze.includes(x), 'maze expression changed: ' + x);
-    assert.equal(W.split('let hl=(u32(RP[rb()+2u].w)&16u)>0u;').length, 6, 'mossM, wetM, occ, the decor fragment and the foliage fragment read the flag the way shade does'); // the five functions
+    assert.equal(W.split('let hl=(u32(RP[rb()+2u].w)&16u)>0u;').length, 7, 'mossM, wetM, occ, the decor fragment, the foliage fragment and the solid fragment read the flag the way shade does'); // the six functions
+    for (const x of ['let pL=p-select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),hl);', 'q=vec2(pL.z,pL.y);', 'q=pL.xz;', 'q=pL.xy;', 'vor(pL/.7)', 'let pq=p-hD;', 'let sA=tx(pq,.09);let pw=pq+(sA.rgb-.5)*.9;', 'ss(.15,.35,pq.y)', 'ss(0.,2.5,pq.y)', 'mossM(p-vec3(0.,hD.y,0.)', 'wetM(p-vec3(0.,hD.y,0.)', 'vor((p-select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),hl))*2.2)']) assert.ok(W.includes(x), 'hall local frame: ' + x); // P2: the procedural stone position is world - D for the hall flag, p for rooms (the maze text under the strip above only gains `p - vec3(0.)`)
+    assert.ok(DENS_WGSL.includes('let pn=p-u.n.xyz;let n=fb(pn);') && DENS_WGSL.includes('vn(pn*.6+vec3(7.))') && DENS_WGSL.includes('struct U{d:vec4<u32>,o:V4,n:V4}'), 'density noise sampled at p - u.n (the hall job: D, rooms: 0)');
   });
   // F3b: v1's fungus glow light, fireflies and motes in the hall (v1 97kb-giant/src: shaders.js:176 GLOWK 3.3, 339 gc = glc(GL) * GLOWK * oc.x, 394-409 vq; light.js:55 GLOW_R 5; flora.js:192-198 anchors)
   await t('hall fidelity F3b: the glow term is keyed on the hall flag with v1\'s constants (GLOWK 3.3, splat radius 5 baked for the hall only); the fireflies and motes use v1\'s rules after every room instance', async () => {
