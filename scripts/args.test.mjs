@@ -46,7 +46,7 @@ const run = async (t) => {
     assert.throws(() => parseArgs(['--tier=Ultra']), /bad --tier/);
     assert.throws(() => parseArgs(['--dsf=4']), /bad --dsf/);
   });
-  await t('args: the ready limit is one shared 120 s constant', () => { assert.equal(READY_MS, 120000); });
+  await t('args: the ready limit is one shared 300 s constant', () => { assert.equal(READY_MS, 300000); });
   await t('args: genText prints only the fields the page reports and never "undefined"', () => {
     assert.equal(genText(undefined), ''); assert.equal(genText(null), ''); assert.equal(genText({}), '');
     assert.equal(genText({ ms: 12, v: 300, tris: 100, cc: 8 }), 'gen 12 ms, 300 v, 100 t, 8 cull cells');

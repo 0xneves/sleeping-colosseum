@@ -1,6 +1,7 @@
 // Pure argument handling and report formatting for tools/shots.mjs (no browser, no fs, nothing launched): importable by a test.
 import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg } from './viewport.mjs';
-export const READY_MS = 120000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
+// Hidden windows run about 1 frame per second and the great hall's sliced build plus its growth needs more than 120 of them.
+export const READY_MS = 300000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
 // The options shots.mjs reads from argv (A = process.argv.slice(2)). Moved as-is from shots.mjs; the one change: --poses without --seed loads seed DEFAULT_SEED instead of a random maze per page.
 export function parseArgs(A) {
