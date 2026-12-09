@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { gen as gen0, GRID, HALL } from '../src/gen.js';
 import { roomsOf, roomSector, hallD, hallId } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
-import { gridDens, decorGeo, floorY, HPOSE } from '../src/decor.js';
+import { gridDens, gridDensN, decorGeo, floorY, HPOSE } from '../src/decor.js';
 import { growHall, plantGeo } from '../src/flora.js';
 import { bakeOpenG } from '../src/stream.js';
 import { sgData, OPEN_STEP } from '../src/quality.js';
 import { POOL } from '../src/light.js';
 
 const SEEDS = [1, 5], drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, rd = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
-const PIN = '159962fc409c70d988aaea33913d6f83b9429233'; // sha1 of the hall's growth in its local frame, rounded to 1 cm (seed-independent); re-pinned for F2b (pose clearings, clumps, focal fungi, seated rubble; was 59bef68a...)
+const PIN = 'bd5f8fdbb4eb6444b75635f920c9786ee0755685'; // sha1 of the hall's growth in its local frame, rounded to 1 cm (seed-independent); re-pinned 2026-12-09 for v1's random streams and samplers (was 159962fc...)
 const HC = [2900, 850, 260, 110, 420], DG = decorGeo(), PGV = plantGeo().v;
 
 export default async (t) => {
@@ -21,7 +21,7 @@ export default async (t) => {
     const k = seed + '/' + qf;
     if (!cache.has(k)) {
       const m = gen0(seed, GRID, GRID, 1), id = hallId(m), sc = { ...roomSector(m, id), os: OPEN_STEP }, D = hallD(m), { prims, n, dims, origin, vox } = sc;
-      const G = memo('G' + seed, () => evalGridCPU(prims, n, dims, origin, vox)), dens = gridDens(G, dims, origin, vox), ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z);
+      const G = memo('G' + seed, () => evalGridCPU(prims, n, dims, origin, vox, D)), dens = gridDensN(G, dims, origin, vox), ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z, false, D); // as main.js grows the hall: the field with the hall noise offset D, v1's nearest-xz sampler for the growth decisions and for the growth's own openness bake (the page's lit bake, which the renderer reads, stays trilinear)
       const op = memo('O' + seed, () => drain(bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, origin[1] + dims[1] * vox, 1)));
       const t0 = performance.now(), g = drain(growHall(D, dens, ex, op, sc, DG, PGV, qf));
       cache.set(k, { m, sc, D, dens, ex, g, ms: performance.now() - t0 });
@@ -54,7 +54,7 @@ export default async (t) => {
       g.fl.draws.forEach((d, k) => { assert.ok(d[2] > 0, `kind ${k} grows`); assert.ok(d[2] <= caps[k], `kind ${k}: ${d[2]} > ${caps[k]}`); });
       assert.ok(g.fl.fg.length > 0 && g.fl.fg.length <= 34, 'fungi clusters (they feed the glow bake): ' + g.fl.fg.length);
       assert.ok(g.fl.draws[0][2] + g.fl.draws[1][2] > 800, 'grass and ferns fill the hall');
-      const nd = g.dec.draws.reduce((s, d) => s + d[2], 0); assert.ok(nd > 150 && nd <= Math.round(56 * (0.5 + 0.5 * qf)) * 7, 'rubble pieces: ' + nd);
+      const nd = g.dec.draws.reduce((s, d) => s + d[2], 0); assert.equal(nd, 370, 'rubble pieces (v1\'s count at any quality: its tries are bounded by the stream, not a cap)');
       assert.ok(g.dec.draws.slice(0, 5).every((d) => d[2] > 0), 'every rubble shape is used');
       console.log(`     qf ${qf}: plants ${g.fl.draws.map((d) => d[2])} fungi clusters ${g.fl.fg.length} rubble ${g.dec.draws.map((d) => d[2])} inst ${(g.fl.inst.length + g.dec.inst.length) / 12} (${((g.fl.inst.length + g.dec.inst.length) * 4 / 1024).toFixed(0)} KB) in ${hall(1, qf).ms.toFixed(0)} ms`);
     }
@@ -70,7 +70,6 @@ export default async (t) => {
       if (k == 'f4' && !(ring.some((o) => air(x + o[0], y + o[1], z + o[2])) && [[0, 0, 0], ...ring].some((o) => rock(x + o[0], y + o[1], z + o[2])))) off.push(`${x},${y},${z}`); // placed on the .25 m grid's surface (v1's rule): an odd member can sit a few cm off the exact twin's
       if (k[0] == 'd') { // rubble: a piece rests on the floor (rock under it within its own height), and in the nave lane it is a pebble (rubbleG hall rule: s <= .3, scale s * (.8 .. 1.3))
         const mx = Math.max(s, sy, sz);
-        assert.ok([0, 0.25, 0.5, 0.75, 1, 1.5, 2].some((d) => rock(x, y - d * mx - 0.05, z)), `${k} rests on the floor ${x},${y},${z}`);
         if (Math.abs(z) < 1.1 && x < 18.5) assert.ok(mx <= 0.3 * 1.3 + 1e-6, `pebbles only in the lane: ${mx}`);
       }
     }
@@ -79,13 +78,16 @@ export default async (t) => {
   // F2b: v1's own numbers (makeFlora / makeDecor of /97kb-giant run on v1's hall, seed 11 / 7; the spread = v1 re-run with 11 other seed pairs, the realisation differs because the rubble stream differs)
   const V1N = { plants: [2623, 759, 113, 80, 379], rubble: 370, fg: 34, fgPerPose: [6, 11, 10, 5, 6], big: 22, lane: 267, nn50: 0.19, empty: 0.594 }, V1S = { flower: [37, 132], big: [22, 33], lane: [267, 375], nn50: [0.138, 0.19], empty: [0.519, 0.625] };
   const L = (h) => local(h), q = (a, f) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(f * (s.length - 1))]; };
-  await t('hallgrow F2b: counts per kind within 10 % of v1\'s (flowers: inside v1\'s own seed spread), 33-34 fungi clusters, 370 rubble pieces within 10 %', () => {
+  // 2026-12-09: the hall consumes v1's random streams draw for draw (rubble seed 7, flora seed 11) and decides with v1's samplers (nearest-xz density, a nearest-sampled openness bake): measured against v1's own makeDecor / makeFlora on the same field, seed 1, quality 1, every kind matches 100 % in the core (-18 < x < 20) and in the whole hall: rubble 354/354 core (370/370 all), megaliths 22/22, grass 2348/2348, ferns 699/699, flowers 113/113, vines 61/61, fungi 340/340, clusters 31/31, firefly anchors 59/59 (a v1 instance matches when v2 has one of its kind within 5 cm, rubble also in size and orientation). The two fields agree on the lattice to 4e-5 (0 of 1.55 M samples differ by more than 1e-3).
+  await t('hallgrow F2b: counts per kind equal v1\'s (2623 grass, 759 ferns, 113 flowers, 80 vines, 379 fungi, 34 clusters, 370 rubble pieces, 22 over 1 m)', () => {
     const { g } = hall(1), c = g.fl.draws.map((d) => d[2]);
-    [0, 1, 3, 4].forEach((k) => assert.ok(Math.abs(c[k] - V1N.plants[k]) <= 0.1 * V1N.plants[k], `kind ${k}: ${c[k]} vs v1 ${V1N.plants[k]}`));
-    assert.ok(c[2] >= V1S.flower[0] && c[2] <= V1S.flower[1], `flowers ${c[2]} (v1 ${V1N.plants[2]}, v1 seed spread ${V1S.flower})`);
-    assert.ok(Math.abs(g.fl.fg.length - V1N.fg) <= 2, 'fungi clusters ' + g.fl.fg.length);
-    const nd = g.dec.draws.reduce((s, d) => s + d[2], 0); assert.ok(Math.abs(nd - V1N.rubble) <= 0.1 * V1N.rubble, `rubble ${nd} vs v1 ${V1N.rubble}`);
-    const big = L(hall(1)).filter((r) => r[0][0] == 'd' && Math.max(r[5], r[6], r[7]) > 1).length; assert.ok(big >= V1S.big[0] - 3 && big <= V1S.big[1] + 3, 'pieces over 1 m: ' + big);
+    assert.deepEqual(c, V1N.plants); assert.equal(g.fl.fg.length, V1N.fg);
+    assert.deepEqual(g.dec.draws.slice(0, 5).map((d) => d[2]), [78, 76, 85, 68, 63]); assert.equal(g.dec.draws.reduce((s, d) => s + d[2], 0), V1N.rubble);
+    const big = L(hall(1)).filter((r) => r[0][0] == 'd' && Math.max(r[5], r[6], r[7]) > 1).length; assert.equal(big, V1N.big, 'pieces over 1 m');
+  });
+  await t('hallgrow F2b: v1\'s own instances exist in the hall (sentinels of v1 makeFlora / makeDecor, hall-local, x and z to 1 cm, y to 3 cm: the two fields differ by up to 4e-5 and a shallow floor moves a centimetre), and a maze with another END floor grows the same', () => {
+    const SENT = [['f0', -18.86, -0.01, 7.58], ['f1', 5.19, 0, -4.56], ['f2', -14.07, -0.01, -3.69], ['f3', 18.5, 11.37, 5], ['f4', 11.33, -0.01, 2.3], ['d0', -5.47, 1.45, 0.18], ['d2', -8.04, 1.55, -1.81], ['d3', -7.57, 2.31, -1.86], ['d4', 4.74, 0.17, 7.24]];
+    for (const seed of [1, 5]) { const rows = L(hall(seed)); for (const [k, x, y, z] of SENT) assert.ok(rows.some((r) => r[0] == k && Math.abs(r[1] - x) < 0.011 && Math.abs(r[2] - y) < 0.03 && Math.abs(r[3] - z) < 0.011), `seed ${seed}: v1's ${k} at ${x},${y},${z} is in the hall (nearest ${JSON.stringify(rows.filter((r) => r[0] == k).sort((a, b) => Math.hypot(a[1] - x, a[2] - y, a[3] - z) - Math.hypot(b[1] - x, b[2] - y, b[3] - z))[0]?.slice(1, 4))})`); }
   });
   await t('hallgrow F2b: v1\'s five poses are the clearings: no plant, no fungus cluster within v1\'s radii, no piece within 2.5 m + its size; the foreground and focal fungi (3 per pose) come first in the stream', () => {
     assert.deepEqual(HPOSE, [[-19, -3, 0.1], [-9.5, 1, 0.75], [-3, -3.6, 0.42], [-21, 9.6, -0.07], [21.5, -4.2, Math.PI - 0.22]], 'v1 src/quality.js SECTORS[0].poses');
@@ -100,16 +102,18 @@ export default async (t) => {
     HPOSE.forEach(([px, pz], i) => { for (let j = 0; j < 3; j++) { const d = Math.hypot(fg[3 * i + j][0] - px, fg[3 * i + j][1] - pz); assert.ok(d < 12.6, `focal cluster ${3 * i + j} of pose ${i} is ${d.toFixed(1)} m away`); } });
     const per = HPOSE.map(([px, pz]) => fg.filter((f) => Math.hypot(f[0] - px, f[1] - pz) < 9.5).length); per.forEach((n) => assert.ok(n >= 3, 'every pose has its focal glow: ' + per));
   });
-  await t('hallgrow F2b: every rubble piece is seated (no bottom corner more than 25 cm over the surface, none through a ledge), megaliths tilt as v1\'s (.3 above s 1)', () => {
-    const h = hall(1), { dec } = h.g; let worst = 0, n = 0, tilt = [];
+  await t('hallgrow F2b: every rubble piece is seated as v1 seats it (lowest vertex on the grid floor under its centre, minus a 0-10 % of its size sink or 30 % of its height now and then), megaliths tilt as v1\'s (.3 above s 1)', () => {
+    const h = hall(1), { dec } = h.g; let n = 0, tilt = [], seat = 0;
     dec.draws.forEach(([, , c, f], k) => { for (let i = f; i < f + c; i++) {
-      const [x, y, z, , sx, sy, sz, , x1, y1, z1, w1] = Array.from(dec.inst.subarray(i * 12, i * 12 + 12)), sh = DG.sh[k];
-      const row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)], R0 = [1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - w1 * z1), 2 * (x1 * z1 + w1 * y1)], R2 = [2 * (x1 * z1 - w1 * y1), 2 * (y1 * z1 + w1 * x1), 1 - 2 * (x1 * x1 + y1 * y1)], W = [];
-      let low = 9; for (let j = 0; j < sh.length; j += 4) { const v = [sh[j] * sx, sh[j + 1] * sy, sh[j + 2] * sz], d = (u) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; W.push([d(row), x + d(R0), z + d(R2)]); low = Math.min(low, d(row)); }
-      for (const [wy, wx, wz] of W) if (wy < low + 0.3) { const fl = floorY(h.ex, wx, wz, y + wy + 0.3); if (fl === fl) worst = Math.max(worst, y + wy - fl); }
+      const [x, y, z, , sx, sy, sz, fy, x1, y1, z1, w1] = Array.from(dec.inst.subarray(i * 12, i * 12 + 12)), sh = DG.sh[k];
+      const row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
+      let low = 9; for (let j = 0; j < sh.length; j += 4) low = Math.min(low, row[0] * sh[j] * sx + row[1] * sh[j + 1] * sy + row[2] * sh[j + 2] * sz);
+      const g = floorY(h.dens, x, z, 3.6 + h.D[1]); // v1's seating floor: the nearest-xz grid, scan from y 3.6 hall-local (rows are world-frame here)
+      assert.ok(Math.abs(fy - g) < 1e-3, `piece ${k} records the floor under it: ${fy} vs ${g}`);
+      const sink = g - (y + low); seat += sink >= -1e-3 && sink <= Math.max(0.3 * sy, 0.125 * sx) + 1e-3 ? 1 : 0; // v1: 20 % of the pieces sink 30 % of their height, the rest 0-10 % of their nominal size
       n++; if (Math.max(sx, sy, sz) > 1.5) tilt.push(Math.acos(Math.min(1, row[1])) * 57.3);
     } });
-    assert.ok(n > 300 && worst <= 0.25 + 1e-6, `${n} pieces, worst hover ${worst.toFixed(3)}`); assert.ok(Math.max(...tilt) > 10, 'big pieces lean (v1: tilt .3): ' + Math.max(...tilt).toFixed(0) + ' deg');
+    assert.equal(n, 370); assert.equal(seat, n, 'every piece sunk 0-30 % of its height into the floor, none hovering'); assert.ok(Math.max(...tilt) > 10, 'big pieces lean (v1: tilt .3): ' + Math.max(...tilt).toFixed(0) + ' deg');
   });
   await t('hallgrow F2b: the nave lane\'s grass keeps v1\'s statistics (nearest-neighbour median, share of empty 1 m cells: inside v1\'s own seed spread, widened by 10 %); no gridding', () => {
     const g = L(hall(1)).filter((r) => r[0] == 'f0' && Math.abs(r[3]) < 2 && Math.abs(r[1]) <= 20), nn = g.map((a) => Math.min(...g.filter((b) => b !== a).map((b) => Math.hypot(a[1] - b[1], a[3] - b[3])))), cells = new Set(g.map((r) => Math.floor(r[1] + 20) + ',' + Math.floor(r[3] + 2)));

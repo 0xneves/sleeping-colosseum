@@ -6,7 +6,7 @@ import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, hallBox, coreOf, pl
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
-import { gridDens, rubbleG } from './decor.js';
+import { gridDens, gridDensN, rubbleG } from './decor.js';
 import { growG, growKinds, growHall } from './flora.js';
 import { bakeGlow, V1 } from './light.js';
 import { makeRenderer } from './render.js';
@@ -54,7 +54,7 @@ async function main() {
     vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount, nf); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2); mark('open'); // the hall's rock top is its grid top (the vault is inside the grid); one z cell per step there (116 x 48 cells of cone samples)
     const info = hall ? { ...roomInfo(maze, id), hash: roomInfo(maze, maze.end).hash } : roomInfo(maze, id), { PG, DG } = draw.geo, // the hall's palette seed is the END court's (one stone across the seam)
- ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z, false, nf), hg = hall && (yield* growHall(hallD(maze), dens, ex, op, sec, DG, PG.v, q.flora)), fl = hall ? hg.fl : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? hg.dec : yield* rubbleG(info, dens, DG, q.flora, ex); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now); the great hall's are v1's, fixed seed (flora.js growHall)
+ ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z, false, nf), hg = hall && (yield* growHall(hallD(maze), gridDensN(D, dims, origin, vox), ex, yield* bakeOpenG(gridDensN(D, dims, origin, vox), origin, dims.map((d) => d * vox), OPEN_STEP, origin[1] + ny * vox, 1), sec, DG, PG.v, q.flora)), fl = hall ? hg.fl : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? hg.dec : yield* rubbleG(info, dens, DG, q.flora, ex); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now); the great hall's are v1's, fixed seed (flora.js growHall)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c], hall ? V1.GLOW_R : undefined); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
     if (hall) yield; else { placeSigil(info, dens); placeGuide(info, dens); yield; } mark('sigil'); // the hall has no sigil // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
