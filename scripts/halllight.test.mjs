@@ -104,7 +104,7 @@ const run = async (t) => {
   await t('hall slot loops: every WGSL loop over room slots stops at CAP (the maze is drawn as before); the one hall term in plg() reads slot CAP behind a live flag; the hall motes are numbered after every other mote', () => {
     const w = SOLID_WGSL + POST_WGSL, cap = (w.match(/r<u32\(RP\[0\]\.y\)/g) || []).length;
     assert.equal(cap, 4, 'endk, plg, and the two shaft-pass loops'); assert.ok(!/r<=u32\(RP\[0\]\.y\)/.test(w));
-    assert.match(POST_WGSL, /let B=1u\+u32\(RP\[0\]\.y\)\*9u;let c=RP\[B\+6u\];return k\*\(1\.-step\(\.5,RP\[B\+2u\]\.w\)\*step\(c\.x-m,w\.x\)\*step\(w\.x,c\.z\+m\)\*step\(c\.y-m,w\.z\)\*step\(w\.z,c\.w\+m\)\);\}/, 'plg: the hall slot (flags > 0) is an interior');
+    assert.match(POST_WGSL, /let B=1u\+u32\(RP\[0\]\.y\)\*9u;let c=RP\[B\+6u\];return k\*\(1\.-step\(\.5,RP\[B\+2u\]\.w\)\*step\(c\.x-m,w\.x\)\*step\(w\.x,c\.z\+m\)\*step\(c\.y-m-1\.2,w\.z\)\*step\(w\.z,c\.w\+m\+1\.2\)\);\}/, 'plg: the hall slot (flags > 0) is an interior, its z extent 1.2 m wider each side (the aisle niches)');
     // the vertex stage's instance decode in JS (twin of vq's first line): a room instance j < T = CAP * (FPR + MPR) is exactly what it was (fireflies j < nf, slot j / FPR; motes slot (j - nf) / MPR);
     // from T on the hall owns them: 260 fireflies (hj < 260), then its motes, always slot CAP
     const FPR = 21, MPR = 300, nf = CAP * FPR, T = CAP * (FPR + MPR), HM = 3600, dec = (j) => { const ha = j >= T, hj = ha ? j - T : j, fz = j < nf || (ha && hj < 260), m = j < nf ? j : j - nf; return { fz, sl: ha ? CAP : (m / (j < nf ? FPR : MPR)) | 0, ha }; };
@@ -345,6 +345,13 @@ const run = async (t) => {
     const hf = [100, 10, 140, 30], FL = 0, tn = (w, h = hf) => h[0] < h[2] && w[0] >= h[0] - 2.7 && w[0] <= h[0] + 0.3 && Math.abs(w[2] - (h[1] + h[3]) / 2) < 2.3 && w[1] - FL < 3.6 ? 1 : 0;
     assert.equal(tn([98, 0.05, 20]), 1, 'tunnel floor'); assert.equal(tn([98, 3, 20]), 1, 'tunnel at 3 m'); assert.equal(tn([97.2, 0.05, 20]), 0, '0.5 m west of the mouth, in the court'); assert.equal(tn([98, 0.05, 22.6]), 0, 'beside the door at |z| 2.6');
     assert.equal(tn([98, 3.7, 20]), 0, 'above 3.6'); assert.equal(tn([101, 1, 20]), 0, 'inside the hall at seam + 1'); assert.equal(tn([98, 0.05, 20], [0, 0, 0, 0]), 0, 'hall absent');
+  });
+  // E2: the hall term of plg() reaches the aisle niches (|z| 12.7 against the cell box's 11.6)
+  await t('plg hall term: z extent widened by 1.2 m each side in the hall term only; JS twin: 0 at z1 + 1.1, 1 at z1 + 1.4, unchanged beyond 2 m and with the hall block off; the room term is the old text', () => {
+    assert.ok(POST_WGSL.includes('let c=RP[B+6u];return k*(1.-step(.5,RP[B+2u].w)*step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m-1.2,w.z)*step(w.z,c.w+m+1.2));}'), 'hall term text'); assert.ok(POST_WGSL.includes('let c=RP[1u+r*9u+6u];k=k*(1.-step(c.x-m,w.x)*step(w.x,c.z+m)*step(c.y-m,w.z)*step(w.z,c.w+m));}'), 'the room term is unchanged');
+    const st = (a, b) => (b >= a ? 1 : 0), hall = (w, c, on, mm = 0.1) => 1 - (on ? 1 : 0) * st(c[0] - mm, w[0]) * st(w[0], c[2] + mm) * st(c[1] - mm - 1.2, w[2]) * st(w[2], c[3] + mm + 1.2), c = [100, 10, 140, 30];
+    assert.equal(hall([120, 1, 30 + 1.1], c, 1), 0); assert.equal(hall([120, 1, 30 + 1.4], c, 1), 1); assert.equal(hall([120, 1, 10 - 1.1], c, 1), 0); assert.equal(hall([120, 1, 10 - 1.4], c, 1), 1);
+    assert.equal(hall([120, 1, 20], c, 1), 0); assert.equal(hall([120, 1, 33], c, 1), 1, 'more than 2 m beyond: as before'); assert.equal(hall([120, 1, 30 + 1.1], c, 0), 1, 'hall block off');
   });
 };
 export default run;
