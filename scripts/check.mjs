@@ -202,6 +202,7 @@ await suite('./gov.test.mjs');
 await suite('./shard.test.mjs');
 await suite('./gen.test.mjs');
 await suite('./rooms.test.mjs');
+await suite('./hall.test.mjs');
 await suite('./stream.test.mjs');
 await suite('./boot.test.mjs');
 await suite('./sector.test.mjs');
