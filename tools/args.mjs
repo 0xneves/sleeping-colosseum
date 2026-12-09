@@ -1,5 +1,5 @@
 // Pure argument handling and report formatting for tools/shots.mjs (no browser, no fs, nothing launched): importable by a test.
-import { viewportArg, parseViewports, menuArg, camsArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg } from './viewport.mjs';
+import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg } from './viewport.mjs';
 export const READY_MS = 120000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
 // The options shots.mjs reads from argv (A = process.argv.slice(2)). Moved as-is from shots.mjs; the one change: --poses without --seed loads seed DEFAULT_SEED instead of a random maze per page.
@@ -9,12 +9,12 @@ export function parseArgs(A) {
   const probe = flag('--probe'), pr = probe ? probeOpts(A) : null;
   const dsf0 = dsfArg(A), tier = tierArg(A) ?? (bench ? 'High' : undefined), govs = bench ? govArg(A) : [];
   const vps = parseViewports(viewportArg(A) ?? (bench ? '2560x1440' : '1600x900'));
-  const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), vn = viewsArg(A), measure = measureArg(A) || [], devPage = flag('--dev') || measure.length > 0;
+  const seeds = seedArg(A), menu = menuArg(A), cams = camsArg(A), tps = tpArg(A), vn = viewsArg(A), measure = measureArg(A) || [], devPage = flag('--dev') || measure.length > 0;
   const poses = arg('--poses', '') ? arg('--poses').split(',') : [];
   const plan = shotPlan({ menu, cams, out: arg('--out', 'cam'), poses });
-  const wantViews = vn !== undefined || (!menu && !cams.length && !poses.length);
+  const wantViews = vn !== undefined || tps.length > 0 || (!menu && !cams.length && !poses.length);
   const seedList = seeds || [DEFAULT_SEED]; // no --seed: the room views, the poses, --cam and --menu all use the one fixed maze (never a random one)
-  return { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, vn, measure, devPage, poses, plan, wantViews, seedList };
+  return { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
 }
 // The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL; no longer reachable from parseArgs).
 export const seedLabel = (seedList) => (seedList.length ? String(seedList[0]) : 'random');

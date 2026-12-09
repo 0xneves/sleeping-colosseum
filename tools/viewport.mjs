@@ -31,19 +31,21 @@ export function menuArg(A) {
   }
   return out;
 }
-// Every --cam occurrence (--cam=... or --cam ...), each may hold several cameras separated by ';' -> ['x,y,z,yaw,pitch[,fov]', ...]; throws on a malformed camera.
-export function camsArg(A) {
+// Every --cam occurrence (--cam=... or --cam ...), each may hold several cameras separated by ';' -> ['x,y,z,yaw,pitch[,fov]', ...]; throws on a malformed camera. --tp: the same syntax (same-page teleport poses, see shootViews).
+const camList = (A, f) => {
   const out = [];
   A.forEach((a, i) => {
-    const v = a.startsWith('--cam=') ? a.slice(6) : a == '--cam' ? A[i + 1] : undefined;
+    const v = a.startsWith(f + '=') ? a.slice(f.length + 1) : a == f ? A[i + 1] : undefined;
     if (v === undefined) return;
     for (const c of String(v).split(';').map((x) => x.trim()).filter(Boolean)) {
-      if (!/^-?\d*\.?\d+(,-?\d*\.?\d+){4,5}$/.test(c)) throw new Error(`bad --cam "${c}" (want x,y,z,yaw,pitch[,fov])`);
+      if (!/^-?\d*\.?\d+(,-?\d*\.?\d+){4,5}$/.test(c)) throw new Error(`bad ${f} "${c}" (want x,y,z,yaw,pitch[,fov])`);
       out.push(c);
     }
   });
   return out;
-}
+};
+export const camsArg = (A) => camList(A, '--cam');
+export const tpArg = (A) => camList(A, '--tp');
 // What to capture, in order. menu: list from menuArg or undefined; cams: list from camsArg; out: --out name; poses: pose names to use when neither menu nor cams are given.
 // -> [{ name, kind: 'start'|'pause'|'cam'|'pose', cam? }]; cameras are written cam-1, cam-2, ... (or <out>-1, ...), a single camera keeps <out> (default 'cam').
 export function shotPlan({ menu, cams = [], out = 'cam', poses = [] }) {

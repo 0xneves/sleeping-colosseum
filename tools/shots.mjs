@@ -1,5 +1,6 @@
-// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--out name] [--menu[=start,pause]] (PNGs land in shots/<label>/<name>.png)
+// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--tp "x,y,z,yaw,pitch[,fov];..."] [--out name] [--menu[=start,pause]] (PNGs land in shots/<label>/<name>.png)
 // --menu: start screen and pause menu, or only the states named in --menu=a,b. --cam is repeatable and ';'-separated: one camera -> <out>.png (default cam.png), several -> cam-1.png, cam-2.png ... (written after the menu shots, same invocation).
+// --tp: same-page teleport poses (room = the END), taken after the --views of each seed on the SAME page (window.__tp + __ready), as seed<N>-tp<i>.png; a --cam is a cold start of its own page (a pose beyond the maze bounds resolves to the spawn room there).
 // Room views (S3c): --seed=N[,M...] loads each maze (?seed=N; several seeds, one launch) and captures --views=spawn,lit,door,end (default all four; with neither --menu nor --cam nor --poses the default run is seed 1's four views) as seed<N>-<view>.png:
 //   one page load per seed, then window.__tp teleports to each view and the shot waits for the page's own __ready (walker room + ring 1 drawable). --dev takes the shots from the DEV page and prints per-room build stages, first-walkable time and the
 //   streaming pump cost; --walk[=N] (with --dev) also sprints the real walker through the first N (default 10) main-path rooms per seed and prints frame-gap / streaming / stall statistics.
@@ -44,7 +45,7 @@ if (!bm.ok) { console.error(bm.message); process.exit(EXIT_REFUSED); }
 if (bm.banner) console.log(bm.banner);
 // The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
 // --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
-const { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
+const { label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
 let [W, H] = vps[0];
 const viewNames = vn || VIEWS, seedTxt = seedLabel(seedList);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -183,7 +184,7 @@ try {
     return V;
   };
   const shootViews = async (seed) => {
-    const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = (vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
+    const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = [...(vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), ...tps.map((t, i) => { const c = t.split(',').map(Number); V['tp' + (i + 1)] = { name: 'tp' + (i + 1), room: m.end, position: c.slice(0, 3), yaw: c[3], pitch: c[4], fov: c[5] ?? 0.7 }; return 'tp' + (i + 1); })], r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
     logs.length = 0;
     const tl = performance.now();
     await page.goto(`${base}?seed=${seed}&cam=${encodeURIComponent(cm(V[viewNames[0]]).join(','))}`, { waitUntil: 'load' });

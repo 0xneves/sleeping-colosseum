@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, tpArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harnessHash, harnessFiles, makeStamp, checkStamp, gate, REMEDY, MAX_AGE_MS } from '../tools/stamp.mjs';
@@ -62,6 +62,8 @@ export default async (t) => {
     assert.deepEqual(camsArg(['--menu']), []);
     assert.deepEqual(camsArg(['--cam', '1,2,3,0,0;4,5,6,1,-0.5,0.7', '--cam=7,8,9,2,0']), ['1,2,3,0,0', '4,5,6,1,-0.5,0.7', '7,8,9,2,0']);
     for (const bad of ['1,2,3', '1,2,3,a,0', '1,2,3,0,0,1,1']) assert.throws(() => camsArg(['--cam=' + bad]), /bad --cam/);
+    assert.deepEqual(tpArg(['--cam=1,2,3,0,0', '--tp', '83,1.85,20,3.1416,0;81,1.85,20,0,0,0.9']), ['83,1.85,20,3.1416,0', '81,1.85,20,0,0,0.9']); assert.deepEqual(tpArg(['--cam=1,2,3,0,0']), []);
+    assert.throws(() => tpArg(['--tp=1,2,3']), /bad --tp/);
     assert.deepEqual(shotPlan({ menu: ['start', 'pause'], cams: ['1,2,3,0,0', '4,5,6,0,0'] }).map((p) => p.name + ':' + p.kind), ['start:start', 'pause:pause', 'cam-1:cam', 'cam-2:cam']);
     assert.deepEqual(shotPlan({ cams: ['1,2,3,0,0'], out: 'close' }), [{ name: 'close', kind: 'cam', cam: '1,2,3,0,0' }]);
     assert.deepEqual(shotPlan({ cams: ['a', 'b'], out: 'v' }).map((p) => p.name), ['v-1', 'v-2']);
