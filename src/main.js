@@ -50,7 +50,7 @@ async function main() {
     try {
     for (let z = 0, zs = hall ? 6 : 24; z < nz; z += zs) { const e = mmin(nz, z + zs) * sl, v = h.subarray(z * sl, e); v.set(D.subarray(z * sl, e)); dev.queue.writeTexture({ texture: dt, origin: [0, 0, z] }, v, { bytesPerRow: nx * 2, rowsPerImage: ny }, [nx, ny, (e / sl) - z]); yield; }
     mark('f16');
-    const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
+    const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, hall ? [[core[0][0] - 1, core[0][1], core[0][2]], core[1]] : core); mark('mesh'); // the hall's MESH starts one column before its core (ownership, growth and shadows keep the core): its passage overlaps the END tunnel's last cell, no crack at the joint
     vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount, nf); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2); mark('open'); // the hall's rock top is its grid top (the vault is inside the grid); one z cell per step there (116 x 48 cells of cone samples)
     const info = hall ? { ...roomInfo(maze, id), hash: roomInfo(maze, maze.end).hash } : roomInfo(maze, id), { PG, DG } = draw.geo, // the hall's palette seed is the END court's (one stone across the seam)

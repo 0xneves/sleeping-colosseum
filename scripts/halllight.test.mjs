@@ -353,6 +353,11 @@ const run = async (t) => {
     assert.equal(hall([120, 1, 30 + 1.1], c, 1), 0); assert.equal(hall([120, 1, 30 + 1.4], c, 1), 1); assert.equal(hall([120, 1, 10 - 1.1], c, 1), 0); assert.equal(hall([120, 1, 10 - 1.4], c, 1), 1);
     assert.equal(hall([120, 1, 20], c, 1), 0); assert.equal(hall([120, 1, 33], c, 1), 1, 'more than 2 m beyond: as before'); assert.equal(hall([120, 1, 30 + 1.1], c, 0), 1, 'hall block off');
   });
+  // E3: the hall's MESH starts one sample column before its core (its passage overlaps the END tunnel's last cell: no crack at the joint); coreOf, the sector core, collision, growth and the shadow maps keep CORE_X0
+  await t('hall mesh overlap: main.js hands the mesher the hall core minus one column; coreOf / hall.js keep CORE_X0 (END core hi = hall core lo)', () => {
+    const mn = src('main.js'); assert.ok(mn.includes('surfaceNetsG(D, dims, origin, vox, 8, hall ? [[core[0][0] - 1, core[0][1], core[0][2]], core[1]] : core)'), 'hall: one column earlier, rooms: their core');
+    assert.ok(mn.includes('const core = coreOf(sc, o);') && src('hall.js').includes('core: [[CORE_X0, 0, 0], S1_DIMS]') && src('hall.js').includes('CORE_X0 = 13'), 'the ownership core is unchanged');
+  });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('halllight.test.mjs')) {
