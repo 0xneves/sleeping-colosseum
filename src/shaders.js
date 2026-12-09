@@ -221,12 +221,13 @@ return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.);} // 0
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:V4; // the last occ() texel: zenith, moon, teal glow, violet glow
 fn glc(g:V4)->V3{return vec3(.22,.82,.72)*g.b+vec3(.65,.2,1.)*g.a;} // fungi light colour (x GLOWK where used)
+fn hbw(p:V3)->f32{let hx=RP[rb()+6u].x;return select(0.,ss(hx+.3,hx+3.7,p.x)*(1.-step(13.4,abs(p.z-RP[rb()].z-3.6))),(u32(RP[rb()+2u].w)&16u)>0u);} // hb: the weight of v1's LIGHTING on a stone fragment: 0 for every maze fragment (the flag), for the hall's the entrance-passage ramp (0 at the seam, 1 from the nave face) times 0 on its outer north / south skins (hall-local |z| >= 13.4; local z = world z - D.z, D = pool - (-6.3, 0, -3.6)): the skin outdoors is lit like the maze, the tunnel meets the nave without a step. The texture / detail terms stay on the flag
 // x = contact occlusion (field marched along the normal), y = sky openness, z = the moon cone alone (also gates shadow-map leaks at thin corners). The two cones are baked at load (light.js bakeOpen, rg8 3D, quality.js OPEN_STEP), one trilinear tap just off the surface.
 fn occ(p:V3,n:V3)->V3{
 var a=0.;var h=.18;
 for(var i=0;i<4;i=i+1){a=a+(1.-clamp(-dd(p+n*h)/h,0.,1.))*(.4-.1*f32(i));h=h*2.2;}
 let o=textureSampleLevel(OP,SC,gp(p+n*.6),0.);GL=o;
-let hl=(u32(RP[rb()+2u].w)&16u)>0u;return vec3(select(max(1.-1.2*a,.06),1.-.85*a,hl),max(o.x,o.y),o.y);} // hl: the great hall's contact occlusion is v1's (97kb-giant shaders.js:217), not the maze retune
+return vec3(mix(max(1.-1.2*a,.06),1.-.85*a,hbw(p)),max(o.x,o.y),o.y);} // hbw: the great hall's contact occlusion is v1's (97kb-giant shaders.js:217), not the maze retune, faded in along its entrance passage
 // ---- sigils: one per room, carved on a real surface (rooms.js placeSigil: a wall; END: a ring of 8 on the dais, radius 3 around the court centre, glyph seed = room seed + k), each a mute carved glyph from its seed. A seed hash picks one of four constructions (so the END ring differs from seed to seed): five open spiral arms with a quarter missing; a crescent (seeded radius, opening and rotation) with a dot; a stem with branches leaning outward, different on each side; a winding chain of four dots joined by lines. Seeded parameters inside each; no letters, no mirror axis, no centre mark. sgl = distance to the nearest line in glyph units (9 = off the face; the depth and facing cut-offs are smooth); c = (position, size), f = (surface normal, seed); size 0 = none.
 fn sar(v:V2,r:f32,a:f32,w:f32)->f32{let g=abs(fract((atan2(v.y,v.x)-a)/6.2832+.5)-.5)*6.2832;let k=max(g,w);return length(length(v)*vec2(cos(g),sin(g))-r*vec2(cos(k),sin(k)));}
 fn sgm(p:V2,a:V2,b:V2)->f32{let l=b-a;return length(p-a-l*clamp(dot(p-a,l)/dot(l,l),0.,1.));}
@@ -341,8 +342,8 @@ var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,pq.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
-let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
-al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),select(vec3(.46,.48,.52),vec3(.55,.57,.6),hl),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),select(1.,1.-ss(hx+.3,hx+3.7,p.x),hl)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
+let hx=RP[rb()+6u].x;let hb=hbw(p); // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
+al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),select(vec3(.46,.48,.52),vec3(.55,.57,.6),hl),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),mix(1.,0.,hb)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
 al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*select(.6+1.3*hr(RP[rb()+2u].z,6.,5.),1.,hl),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
@@ -354,14 +355,14 @@ al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
 let sh=msb(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))),.004*(1.-clamp(nl,0.,1.)))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),sg.h.w);
-let kc=select(u.mc.rgb,vec3(1.27,1.23,1.18),hl);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(select(u.amb.rgb,vec3(.11,.19,.29),hl),vec3(.19),.55*sg.h.w); // hl: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1); every maze fragment keeps the page-wide uniforms
+let kc=mix(u.mc.rgb,vec3(1.27,1.23,1.18),hb);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(mix(u.amb.rgb,vec3(.11,.19,.29),hb),vec3(.19),.55*sg.h.w); // hb: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1) by its weight (0 in the maze and on the hall's outer skin, 1 in the nave); every maze fragment keeps the page-wide uniforms
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
-let amb=ab*(select(1.4+.9*oc.y,1.85+.5*oc.y,hl)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
-let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*select(vec3(1.,.96,.88),vec3(.82,.9,1.),hl)*select(u.fog.w,.4,hl)*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*select(.6,.004,hl))*oc.x;
-let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(select(.022,.05,hl),select(.12,.14,hl),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
-let gc=glc(GL)*select(GLOWK,3.3,hl)*oc.x;
-al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),select(.55,0.,hl))+al*(amb+gc+sg.h.w*ab*select(.55+.45*oc.x,.4+.6*oc.x,hl)*(.8+.4*n.y))+kc*sp;
+let amb=ab*(mix(1.4+.9*oc.y,1.85+.5*oc.y,hb)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
+let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*mix(vec3(1.,.96,.88),vec3(.82,.9,1.),hb)*mix(u.fog.w,.4,hb)*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*mix(.6,.004,hb))*oc.x;
+let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(mix(.022,.05,hb),mix(.12,.14,hb),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
+let gc=glc(GL)*mix(GLOWK,3.3,hb)*oc.x;
+al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),mix(.55,0.,hb))+al*(amb+gc+sg.h.w*ab*mix(.55+.45*oc.x,.4+.6*oc.x,hb)*(.8+.4*n.y))+kc*sp;
 let wa=ss(.12,.9,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
@@ -369,7 +370,7 @@ let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
 var tq=.15;var cl=9.;for(var k=0;k<18;k=k+1){let dv=-dd(p+rf*tq);cl=min(cl,dv/tq);tq=tq+max(dv,.3);} // march the reflected ray through the hall: does it leave through the breach?
 let rr=rt(p);let lo=${LH}.*step(rr+.25,p.y);let vis=ss(0.,.03,cl)*ss(rr+lo-1.2,rr+lo,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
 let gz=pow(1.-clamp(dot(nw,-r0),0.,1.),3.);let fr=min(1.,(.12+.88*gz));
-let ha=select(u.amb.rgb,vec3(.11,.19,.29),hl);let rs=(sky(rf,u.F.w)+ha*.5)*vis+(ha*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis); // ha: the pool takes the hall's ambient too
+let ha=mix(u.amb.rgb,vec3(.11,.19,.29),hb);let rs=(sky(rf,u.F.w)+ha*.5)*vis+(ha*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis); // ha: the pool takes the hall's ambient too
 col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.6,wa);}
 return vec4(col,dist);}
 // Instanced blocks (rubble, later vegetation/shadow pass): IN = 3 vec4 per instance (pos,hash | scale,floorY | quat), GM = vec4 per vertex (pos); normals are flat, from derivatives. Same u.vp, so a shadow pass re-draws with another uniform.
