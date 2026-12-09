@@ -997,7 +997,7 @@ const run = async (t) => {
     const m = gen(1), N = m.rooms.length, sc = roomSector(m, N), [nx, ny, nz] = sc.dims, per = nx * ny, sl = zSlabs(sc.dims), R = slabStub(), c = {}, g = fieldG(R.device, { main: { getBindGroupLayout() {} } }, sc.prims, sc.n, sc.dims, sc.origin, sc.vox, c);
     let r, waits = 0; while (!(r = g.next()).done) waits++;
     const out = r.value;
-    assert.equal(waits, sl.length, 'one readback wait per slab'); assert.equal(R.subs.length, sl.length, 'one submit per slab'); assert.ok(c.big && !c.rd);
+    assert.equal(waits, sl.length, 'one readback wait per slab'); assert.equal(R.subs.length, sl.length, 'one submit per slab'); assert.ok(!c.rd && !('big' in c), 'no readback left in flight; the dead ctl.big flag is gone');
     sl.forEach(([z0, zn], k) => {
       const s = R.subs[k], u = new Uint32Array(s.uni), f = new Float32Array(s.uni);
       assert.deepEqual([...s.g], [Math.ceil(nx / 4), Math.ceil(ny / 4), Math.ceil(zn / 4)], `slab ${k} dispatch`);

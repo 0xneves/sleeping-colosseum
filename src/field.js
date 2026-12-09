@@ -162,7 +162,6 @@ function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ct
   const per = nx * ny, bytes = per * 4 * Math.max(...sl.map((s) => s[1])), mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage, out = new Float32Array(per * nz);
   const ub = mk(32, U.UNIFORM | U.COPY_DST), pb = mk(Math.max(P.byteLength, 16), U.STORAGE | U.COPY_DST, P), db = mk(bytes, U.STORAGE | U.COPY_SRC), rb = mk(bytes, U.MAP_READ | U.COPY_DST);
   const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ub, pb, db].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-  ctl.big = 1;
   try {
     for (const [z0, zn] of sl) {
       const ud = new ArrayBuffer(32), e = device.createCommandEncoder(), p = e.beginComputePass();
@@ -177,7 +176,7 @@ function* fieldSlabG(device, pipe, P, count, [nx, ny, nz], [ox, oy, oz], vox, ct
     return out;
   } finally { ctl.rd = 0; [ub, pb, db, rb].forEach((b) => b.destroy()); }
 }
-export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU (never for a big grid: ctl.big)
+export function* fieldG(device, { main: pipe }, P, count, dims, origin, vox, ctl = {}) { // ctl: ctl.rd = 1 while the readback is awaited; the streamer sets ctl.cpu = 1 to abandon it (stream.js `rescue`): the buffers are freed and the grid is computed on the CPU (never for a big grid: fieldSlabG ignores it)
   const sl = zSlabs(dims);
   if (sl.length > 1) return yield* fieldSlabG(device, pipe, P, count, dims, origin, vox, ctl, sl);
   const bytes = dims[0] * dims[1] * dims[2] * 4, mk = (...a) => mkBuf(device, ...a), U = GPUBufferUsage;

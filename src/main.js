@@ -1,14 +1,14 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
-import { gen, CELL, GRID, LH } from './gen.js';
+import { gen, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox } from './rooms.js';
-import { gate, mk, update, nbrs, roomAt, shadowBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
+import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
 import { gridDens, rubbleG } from './decor.js';
 import { growG, growKinds } from './flora.js';
-import { bakeGlow } from './light.js';
+import { bakeGlow, hallTop } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
@@ -33,7 +33,8 @@ async function main() {
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0, ok = 0;
-  const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); draw.win(shadowBox(maze, [...rooms.keys()])); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + moon shadow window for the drawable set; sh = far-room shells (stream.js shellTick)
+  const win = () => { const ids = [...rooms.keys()]; draw.win(shadowBox(maze, ids, cur), hallWin(maze, ids, cur) && hallTop(roomInfo(maze, maze.rooms.length).fy)); }; // the moon shadow window: the maze's for the drawable set, the great hall's (with the hall's shaft roof plane) while the walker is in the hall (stream.js shadowBox / hallWin)
+  const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); win(); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + the moon shadow window; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
   function* build(id, tm, ctl) {
@@ -51,7 +52,8 @@ async function main() {
     const mesh = yield* surfaceNetsG(D, dims, origin, vox, 8, core); mark('mesh');
     vb = yield* projG(dev, fp, prims, n, mesh.vbuf, mesh.vcount); mark('project');
     const dens = gridDens(D, dims, origin, vox), op = yield* bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2); mark('open'); // the hall's rock top is its grid top (the vault is inside the grid); one z cell per step there (116 x 48 cells of cone samples)
-    const info = roomInfo(maze, id), { PG, DG } = draw.geo, fl = hall ? { inst: new Float32Array(0), draws: [], fg: [] } : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? { inst: new Float32Array(0), draws: [] } : yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
+    const info = hall ? { ...roomInfo(maze, id), hash: roomInfo(maze, maze.end).hash } : roomInfo(maze, id), { PG, DG } = draw.geo, // the hall's palette seed is the END court's (one stone across the seam)
+ fl = hall ? { inst: new Float32Array(0), draws: [], fg: [] } : yield* growG(info, kinds[id], dens, q.flora, PG.v), dec = hall ? { inst: new Float32Array(0), draws: [] } : yield* rubbleG(info, dens, DG, q.flora, (x, y, z) => evalDensityCPU(prims, n, x, y, z)); mark('grow'); // plants + rubble: CPU only, sliced (nothing to free if the room is evicted now)
     for (const c of fl.fg) { bakeGlow(op, dens, origin, dims.map((d) => d * vox), OPEN_STEP, [c]); yield; } mark('glow');
     const grid = yield* collideG(sec, D); mark('collide');
     if (hall) yield; else { placeSigil(info, dens); placeGuide(info, dens); yield; } mark('sigil'); // the hall has no sigil // the sigil's wall search (render.js `add` finds it placed): its own step, the commit does no search
@@ -114,7 +116,7 @@ async function main() {
   // DEV: the probe never breaks the frame loop or the walk: a throw inside a probe call is counted (dbg.ne) and its first message kept (dbg.e1); both are printed in diag.probeErrors / diag.probeError.
   if (DEV) window.__dtry = (f) => { try { f(); } catch (e) { dbg.ne = (dbg.ne | 0) + 1; dbg.e1 || (dbg.e1 = String(e && e.stack || e).slice(0, 800)); } };
   if (DEV) window.__dg = ((W, why, now) => { try {
-    const r = dbg.r || { queue: [], live: [], cur: -1 }, J = dbg.jb, cu = r.cur, r1 = cu >= 0 ? nbrs(maze, cu) : [], q = r.queue, L = SS.live, R = (id) => Math.round(id >= 0 ? Math.hypot((maze.rooms[id].x + maze.rooms[id].w / 2) * CELL - P[0], (maze.rooms[id].z + maze.rooms[id].d / 2) * CELL - P[2]) * 10 : 0) / 10, role = (id) => id == cu ? 'cur' : r1.includes(id) ? 'ring1' : 'ring2+/old', ev = (id) => !(id == cu || r1.includes(id)), t = W.tg, wl = dbg.wl.slice(W.wl0), wm = wl.map((x) => x[3]), sw = shellsOf(maze, L, 6, P[0], P[2]);
+    const r = dbg.r || { queue: [], live: [], cur: -1 }, J = dbg.jb, cu = r.cur, r1 = cu >= 0 ? nbrs(maze, cu) : [], q = r.queue, L = SS.live, R = (id) => { if (id < 0) return 0; const c = roomInfo(maze, id).cell; return Math.round(Math.hypot((c[0] + c[2]) / 2 - P[0], (c[1] + c[3]) / 2 - P[2]) * 10) / 10; }, /* the descriptor's cell box exists for the hall too (maze.rooms[hall id] does not) */ role = (id) => id == cu ? 'cur' : r1.includes(id) ? 'ring1' : 'ring2+/old', ev = (id) => !(id == cu || r1.includes(id)), t = W.tg, wl = dbg.wl.slice(W.wl0), wm = wl.map((x) => x[3]), sw = shellsOf(maze, L, 6, P[0], P[2]);
     const fl = (id) => ({ id, role: role(id), liveIdx: L.indexOf(id), built: rooms.has(id), have: have.has(id), building: !!jb && jb.id == id, inQueue: q.indexOf(id), evictable: ev(id), shell: sh.has(id), dist: R(id) });
     const ex = {}, r2 = (v) => mround(v * 100) / 100; // walk-report extras (formatted by tools/args.mjs diagLines); each in its own probe call: a failure counts in probeErrors and leaves that field out
     window.__dtry(() => (ex.stands = Object.entries(W.sd).map(([id, v]) => ({ room: +id, pathIdx: maze.path.indexOf(+id), frames: v[0], ms: r2(v[1]) }))));
@@ -202,12 +204,12 @@ async function main() {
     fr++;
     {
       const fx = fly ? cam.p : P, r = update(SS, maze, fx[0], fx[2], have, undefined, DEV && qs.has('old') ? undefined : cam.yaw, fx[1]), pm = DEV && performance.now();
-      cur = r.cur;
+      const pc = cur; cur = r.cur; pc != cur && win(); // the window follows the walker's room (the hall's own while he is in the hall)
       for (const id of r.evict) drop(id), DEV && dbg.ev++;
       if (jb && jb.j.done) { if (jb.j.err) { have.delete(jb.id); console.error(jb.j.err); $('m').textContent = 'Error: ' + jb.j.err.message; $('m').style.display = 'flex'; } jb = 0; }
-      { const o = jb, w0 = o && o.w, s = slot(SP, jb, r, now), jm = (id) => ({ id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }); if (o && o != s.jb) { const jb = o; DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), w0 != null ? mround(now - w0) : 0, r.queue[0]])); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); } DEV && s.jb && s.jb != o && window.__dtry(() => (dbg.jb = jm(s.jb.id))); /* a parked job resumes: its job meta (dbg.jb) is the resumed room's, not the preempting one's */ jb = s.jb; s.kill.forEach((k) => (k.j.g.return(), have.delete(k.id))); SP.pk && have.delete(SP.pk.id); jb && have.add(jb.id); } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
+      { const o = jb, w0 = o && o.w, s = slot(SP, jb, r, now), jm = (id) => ({ id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }); if (o && o != s.jb) { const jb = o; DEV && window.__dtry(() => (dbg.cz = 0, dbg.cz = [jb.c.cpu ? 'cpu' : jb.j.wait ? (jb.c.rd ? 'gpu-readback' : 'gpu-fence') : 'other', dbg.stage[1], mround(performance.now() - dbg.jb.t0), w0 != null ? mround(now - w0) : 0, r.queue[0]])); DEV && window.__dtry(() => dbg.cx.push([jb.id, fr, fr - dbg.jb.f0, 'preempt', ...dbg.cz])); } DEV && s.jb && s.jb != o && window.__dtry(() => (dbg.jb = s.jb.m || jm(s.jb.id))); /* a parked job resumes: its job meta (dbg.jb) is the resumed room's own (kept on the job: its ORIGINAL start frame and time), not the preempting one's */ jb = s.jb; s.kill.forEach((k) => (k.j.g.return(), have.delete(k.id))); SP.pk && have.delete(SP.pk.id); jb && have.add(jb.id); } // dbg.cz = cause, stage, ms the job held the slot, ms in the wait, the room it yielded to: read BEFORE g.return() (the generator's finally clears ctl.rd) // stuck in a GPU wait while a more urgent room waits: drop it (the generator's finally releases its GPU buffers); it queues again
       if (jb && rescue(jb, now, r)) jb.c.f = fr, jb.c.t = performance.now(); // a needed room whose density readback has not returned after PARK ms: the grid is computed on the CPU, inside the pump budget
-      if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); jb = { id, c, j: job(build(id, [], c)) }; DEV && window.__dtry(() => (dbg.jb = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
+      if (!jb && r.queue.length) { const id = r.queue[0], c = {}; have.add(id); jb = { id, c, j: job(build(id, [], c)) }; DEV && window.__dtry(() => (dbg.jb = jb.m = { id, f0: fr, t0: performance.now(), q: [...r.queue], li: SS.live.indexOf(id), cur: r.cur }, dbg.js[id] = (dbg.js[id] | 0) + 1)); }
       DEV && window.__dtry(() => (dbg.pre = jb ? jb.j.done ? 'done' : jb.j.wait ? 'wait' : 'run' : 'nojob', dbg.r = r, dbg.we && !(jb && jb.j.wait) && (dbg.wl.push([dbg.we[0], dbg.we[1], fr - dbg.we[2], mround(performance.now() - dbg.we[3])]), (dbg.we = 0)))); // pre = the build slot at the start of the pump: nojob / run / wait (on a GPU promise) / done
       if (DEV) dbg.s0 = jb && dbg.stage; // stage running at the start of the pump (a new job's stage is the previous room's last)
       if (jb) pump(jb.j, (DEV && window.__bud) || (sr0 ? 3.5 : 14)); // ~3.5 ms of streaming work per frame; the title screen (nobody walking yet) gets 14

@@ -76,9 +76,13 @@ export const slot = (S, jb, r, now) => {
   return { jb, kill };
 };
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
-export const shadowBox = (m, ids) => {
+// THE HALL WINDOW: while the walker is IN the great hall (cur = its id) and the hall is drawable (ids has it), the window is the hall's own sector box (the nave is 11.5 m high, the roof and the breach reach y 19.5: SHADOW_Y would cut them off), rounded outward to 0.1 m (v1 light.js BOUNDS), fixed (never moves);
+// in every other case (the walker in the maze, the END court included, or the hall not built) the window is the maze's below, byte for byte as before the hall existed: the hall is no part of it and the renderer does not draw the hall mesh into the shadow map.
+export const hallWin = (m, ids, cur) => !!gate.hall && cur == m.rooms.length && ids.includes(cur);
+export const shadowBox = (m, ids, cur) => {
+  if (hallWin(m, ids, cur)) { const { origin: o, dims: d, vox: v } = roomSector(m, cur); return [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)]; }
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-  ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window (its own window is a later slice)
+  ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
   for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
   return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
 };

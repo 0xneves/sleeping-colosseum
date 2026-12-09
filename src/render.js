@@ -2,7 +2,7 @@ import { SOLID_WGSL, POST_WGSL } from './shaders.js';
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
-import { MOON, lightMatrix, roomBlock } from './light.js';
+import { MOON, lightMatrix, roomBlock, hallBlock } from './light.js';
 import { sgData, NFF } from './quality.js';
 import { CAP } from './stream.js';
 import { TOP, placeSigil } from './rooms.js';
@@ -10,8 +10,6 @@ import { plantGeo } from './flora.js';
 import { decorGeo } from './decor.js';
 import { norm, cross, dot } from './util.js';
 
-// Room-params block of the great hall (flat: no patch, no sigil, no flies, no guide; lighting is a later slice): floor y, flags 1 (live), the cell box, a sigil far below the world with a unit normal (the glyph test never reaches it).
-export const hallBlock = (i) => { const b = new Array(RPS).fill(0); b[8] = i.fy; b[11] = 1; b.splice(12, 3, 0, -1e3, 0); b.splice(16, 4, 0, 1, 0, 0.5); b.splice(24, 4, ...i.cell); return b.slice(0, RPS); };
 const MC = [2.2, 2.13, 2.05]; // moon key colour (linear HDR, neutral silver; the shafts tint it cold in post)
 const AMB = [0.08, 0.128, 0.18, 0]; // night-sky ambient (linear), scaled by openness in the shader
 const BOUNCE = 0.3; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
@@ -52,7 +50,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const U = new Float32Array(64), R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
-  let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '';
+  let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hw = 0, hp = 0; // hw: the shadow window is the great hall's (its mesh is drawn into the map only then; the header's roof plane is the hall's); hp: the hall is drawable (its beam motes are drawn)
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
   const rpd = new Float32Array(4 + (CAP + 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
@@ -71,10 +69,11 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
     const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg]]; // bindings shared by every scene pipeline
     const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
-    R.set(id, { slot: s, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15)), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, dgb]) });
+    hp ||= +!!i.hall;
+    R.set(id, { slot: s, hall: i.hall, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 15)), sm: bg1(ps, [0, ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, ub2], [6, ibuf], [7, dgb]) });
     dirty = 1;
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.hall && (hp = 0), (dirty = 1); };
   // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
   const SH = new Map(), F1 = new Float32Array(4);
   const shs = {
@@ -117,7 +116,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       device.queue.writeBuffer(ub2, 0, new Float32Array([...lm, ...U.subarray(16, 64)]));
       const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: smv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       sp.setPipeline(ps);
-      for (const r of R.values()) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws);
+      for (const r of R.values()) if (!r.hall || hw) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws); // the hall mesh (about 139k vertices) only when the window is the hall's: a maze window would clip it away anyway, partly, and a clipped slab of it casts false shadows
       sp.end();
     }
     const pass = enc.beginRenderPass({
@@ -139,7 +138,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     pass.setPipeline(psh); for (const { bg, n } of SH.values()) pass.setBindGroup(0, bg), pass.draw(n); // far-room shells (no culling: a few hundred triangles each)
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
-    pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR)); // sprites last, depth-tested against the rooms
+    pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR) + hp * MPR); // sprites last, depth-tested against the rooms; the hall's own slot (CAP) adds one slot's motes, numbered after every other mote (the instances before it keep their ids)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);
@@ -157,7 +156,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   // Streaming interface. plugs: flat list of 8 floats each (centre xyz, half width | tangent x, z, half height, 0), at most 64.
   draw.sh = shs; draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
   draw.plugs = (l) => { np = Math.min(64, l.length >> 3); np && device.queue.writeBuffer(pbuf, 0, new Float32Array(l.slice(0, np * 8))); };
-  draw.win = (box) => { const k = box.join(); if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (dirty = 1); }; // the window moves in whole 8 m steps (stream.js shadowBox)
+  draw.win = (box, top = 0) => { const k = box.join() + top; if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (hw = +!!top), (rpd[0] = top || TOP), device.queue.writeBuffer(rpb, 0, rpd), (dirty = 1); }; // the maze window moves in whole 8 m steps (stream.js shadowBox); top = the hall's shaft roof plane (light.js hallTop) while the window is the hall's, else the header keeps the maze's rock top
   draw.geo = { PG, DG }; // shared geometry (vertex ranges for growG / rubbleG)
   draw.light = { shadow: smt, view: smv, sampler: cmp, uniform: ub, hdr: () => hdr };
   return draw;

@@ -1,6 +1,7 @@
 // Pure light set-up shared by the renderer and the tests: the fixed raking moon, the orthographic shadow view of a box and the per-room params block.
 import { cross, norm, dot } from './util.js';
 import { mceil, mfloor, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
+import { HALL } from './gen.js';
 export const EL = 38 * Math.PI / 180, AZ = 12 * Math.PI / 180; // moon elevation / azimuth (from +x toward +z)
 export const MOON = [mcos(AZ) * mcos(EL), msin(EL), msin(AZ) * mcos(EL)]; // unit vector toward the moon
 // Orthographic moon view of a box. m: column-major 4x4, world -> (x,y in [-1,1], z in [0,1] with 0 nearest the moon).
@@ -24,6 +25,23 @@ export const roomBlock = (i, main) => {
   return [...i.lit, (lb[2] - lb[0]) / 2, ...i.open, (lb[3] - lb[1]) / 2, i.fy, i.ch, h(i.hash), 1 + 2 * e + 4 * !!main + 8 * (i.arch == 'cistern'), ...i.sigil.pos, h(i.sigil.seed), ...i.sigil.n, e ? 0.5 : i.sigil.size ?? 0.5, ...fm,
     fl.length ? 1.3 + mmax(0, ...fl.map((f) => mhypot(f[0] - fm[0], f[2] - fm[2]))) : 0, ...i.cell, h(i.growth.seed), i.growth.kind, i.growth.density, 0, ...gp];
 };
+// THE GREAT HALL's light descriptor (the v1 hall was the one sector of the giant tree, 97kb-giant/src; its numbers, all in the hall's local frame, y 0 = nave floor, placed at D = [Dx, END floor, Dz]):
+// BREACH [16, .5] roof breach centre = light.js:6 (and layout.js:66, inlined in the hall's prim list); POOL [-6.3, 0, -3.6] the moon pool (the beam's landing patch) = light.js:9 (v1's u.fog anchor: render.js:51);
+// the dust-mote beam = shaders.js:402: cross-section 14 m (x) by 8 m (z) at the breach centre x 16, z .5, y 17, carried down the moon ray (v2 `vq`: patch half x 7 at POOL, opening half z 4 at (16, 17, .5)); the shaft roof plane 14.5 = shaders.js:449;
+// the nave ceiling YN 11.5 = layout.js:24. The moon DIRECTION is the one MOON above (v1 light.js:4-5, same EL / AZ). v1's key colour [1.27, 1.23, 1.18], ambient [.11, .19, .29] and bounce .4 (render.js:11-13) are NOT ported: they are page-wide uniforms
+// retuned for v2's shade() (MC [2.2, 2.13, 2.05], AMB [.08, .128, .18], .3, render.js), and the END court shares the seam with the hall.
+export const BREACH = [16, 0.5], POOL = [-6.3, 0, -3.6], OPEN_Y = 17, NAVE_H = 11.5, HALL_ROOF = 14.5, HALL_HALF = [7, 4];
+// Room-params block of the hall, i = rooms.js hallInfo (cell, fy) + hash (the END's: the hall continues the court's palette across the seam). Flags 1 live + 16 hall (the shader fades the END's stone tint into the entrance passage); no sigil (a far one: the glyph test never reaches it), flies or guide.
+export const hallBlock = (i) => {
+  const D = [i.cell[0] - HALL.x0, i.fy, (i.cell[1] + i.cell[3]) / 2], b = new Array(36).fill(0);
+  b.splice(0, 8, D[0] + POOL[0], D[1] + POOL[1], D[2] + POOL[2], HALL_HALF[0], D[0] + BREACH[0], D[1] + OPEN_Y, D[2] + BREACH[1], HALL_HALF[1]);
+  b.splice(8, 4, i.fy, D[1] + NAVE_H, ((i.hash || 0) >>> 0) % 65521, 17);
+  b.splice(12, 8, 0, -1e3, 0, 0, 0, 1, 0, 0.5);
+  b.splice(24, 4, ...i.cell);
+  return b;
+};
+// The header's rock-top value while the walker is in the hall: the shaft pass reads RP[0].x + .25 as its roof plane (v1: 14.5 above the nave floor).
+export const hallTop = (fy) => fy + HALL_ROOF - 0.25;
 // CPU twin of the shader's occ() (tests and tools only; tree-shaken from the page): [contact occlusion factor, sky openness], from a density sampler dens(x,y,z) (negative = air).
 export function occ(dens, p, n) {
   const at = (v, t) => -dens(p[0] + v[0] * t, p[1] + v[1] * t, p[2] + v[2] * t), cl = (x) => mmin(1, mmax(0, x));
