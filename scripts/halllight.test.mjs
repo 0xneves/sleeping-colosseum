@@ -117,7 +117,7 @@ const run = async (t) => {
     assert.match(SOLID_WGSL, /let nf=u32\(H\.y\*H\.z\)/);
   });
   await t('hall light: the moon lookup is 0 outside its window (msb), the END court tint fades into the entrance passage (flag 16), the fog tail is the maze\'s', () => {
-    assert.match(SOLID_WGSL, /return s\/6\.\*step\(abs\(c\.x\),1\.\)\*step\(abs\(c\.y\),1\.\)\*step\(0\.,c\.z\)\*step\(c\.z,1\.\);\}/);
+    assert.match(SOLID_WGSL, /return select\(s\/6\.\*step\(abs\(c\.x\),1\.\)\*step\(abs\(c\.y\),1\.\)\*step\(0\.,c\.z\)\*step\(c\.z,1\.\),0\.,tnl\(q\)\);\}/);
     assert.match(SOLID_WGSL, /al=al\*mix\(vec3\(1\.\),vec3\(\.6,\.7,\.88\),max\(select\(0\.,1\.,\(fg&2u\)>0u\),select\(0\.,1\.-ss\(hx\+\.3,hx\+3\.7,p\.x\),\(fg&16u\)>0u\)\)\)/);
     assert.ok(SOLID_WGSL.includes('let hx=RP[rb()+6u].x;'), 'the ramp starts at the hall cell box x0 = the seam plane');
     assert.ok(!/\bhq\b/.test(POST_WGSL + SOLID_WGSL), 'the frame-wide hq switch is gone');
@@ -175,7 +175,7 @@ const run = async (t) => {
       assert.ok(uvr.every((r, i) => Math.abs(r * 2 / Math.hypot(m[i], m[i + 4], m[i + 8]) - HALL_PEN[i]) < 1e-9), 'world radius = HALL_PEN'); }
     const r = src('render.js'); assert.ok(/const smh = device\.createTexture\(\{ size: \[SMS, SMS\], format: 'depth16unorm'/.test(r), 'the hall map keeps Q.sm: v1\'s world penumbra is reproduced by the kernel, not by a bigger map (no extra GPU memory)');
     const tap3 = '(sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002))';
-    assert.ok(P.includes(`let l=select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.);`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');
+    assert.ok(P.includes(`let l=select(select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.),0.,tnl(w));`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');
     const m = src('main.js'); assert.ok(m.includes('hall ? origin[1] + ny * vox : TOP, hall ? 1 : 2);'), 'F3a: the openness bake is untouched (v1\'s has no top plane but only differs above grid top - 11.6 m, where v2 is lighter, never darker)');
   });
   await t('hall fidelity F3a: the sky\'s milky band axis blends to v1\'s by the camera factor (hkf is in the shared block, so the sky pass and the post pass read the same)', () => {
@@ -337,6 +337,14 @@ const run = async (t) => {
     assert.equal(hbw(false, 100, 120, 0, 0), 0); assert.equal(hbw(true, 100, 100.3, 0, 0), 0); assert.equal(hbw(true, 100, 103.7, 0, 0), 1); assert.equal(hbw(true, 100, 130, 5, 0), 1, 'the nave: v1 unchanged');
     assert.equal(hbw(true, 100, 130, 13.5, 0), 0, 'north skin: lit like the maze'); assert.equal(hbw(true, 100, 130, -13.5, 0), 0, 'south skin'); assert.equal(hbw(true, 100, 100.25, 0, 0), 0, 'the west skin at hx + .25');
     for (const x of [100.5, 101, 102, 103]) assert.equal(mx(1, 0, hbw(true, 100, x, 0, 0)), 1 - ss(100.3, 103.7, x), 'the palette factor is the old 1 - ramp inside the passage');
+  });
+  // E1: no direct moonlight in the END's door tunnel while the hall stands behind it (the maze shadow map has no hall mesh: the tunnel's east end is open in it)
+  await t('door tunnel: tnl() is in both modules and both maze-map moon readers (surface msb, shaft march) take it; the JS twin: the tunnel box only, hall present only', () => {
+    const f = 'fn tnl(w:V3)->bool{return u.hf.x<u.hf.z&&w.x>=u.hf.x-2.7&&w.x<=u.hf.x+.3&&abs(w.z-(u.hf.y+u.hf.w)*.5)<2.3&&w.y-RP[1u+u32(RP[0].y)*9u+2u].x<3.6;}';
+    assert.ok(SOLID_WGSL.includes(f) && POST_WGSL.includes(f), 'the box test, in both modules'); assert.ok(SOLID_WGSL.includes(',0.,tnl(q));}') && POST_WGSL.includes(',0.,tnl(w)); //'), 'msb and the shaft tap read it');
+    const hf = [100, 10, 140, 30], FL = 0, tn = (w, h = hf) => h[0] < h[2] && w[0] >= h[0] - 2.7 && w[0] <= h[0] + 0.3 && Math.abs(w[2] - (h[1] + h[3]) / 2) < 2.3 && w[1] - FL < 3.6 ? 1 : 0;
+    assert.equal(tn([98, 0.05, 20]), 1, 'tunnel floor'); assert.equal(tn([98, 3, 20]), 1, 'tunnel at 3 m'); assert.equal(tn([97.2, 0.05, 20]), 0, '0.5 m west of the mouth, in the court'); assert.equal(tn([98, 0.05, 22.6]), 0, 'beside the door at |z| 2.6');
+    assert.equal(tn([98, 3.7, 20]), 0, 'above 3.6'); assert.equal(tn([101, 1, 20]), 0, 'inside the hall at seam + 1'); assert.equal(tn([98, 0.05, 20], [0, 0, 0, 0]), 0, 'hall absent');
   });
 };
 export default run;

@@ -212,11 +212,12 @@ var<private> PX:V2;
 fn msh(q:V3)->f32{return msb(q,0.);}
 fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;} // inside the drawn great hall's cell box (the rt() test): its own shadow map, else the maze's
 fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
+fn tnl(w:V3)->bool{return u.hf.x<u.hf.z&&w.x>=u.hf.x-2.7&&w.x<=u.hf.x+.3&&abs(w.z-(u.hf.y+u.hf.w)*.5)<2.3&&w.y-RP[1u+u32(RP[0].y)*9u+2u].x<3.6;} // the END's door tunnel (2.5 m under the court's east wall + .3 m past the seam, the door's 4 m + .3, 3.25 + .35) while the hall stands behind it: the maze map has no hall mesh, so the moon shone in through the tunnel's open east end; no direct moon there (the surface shade and the shaft march both read it)
 fn msb(q:V3,b:f32)->f32{
 let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);var kr=vec2(1.);if h{kr=vec2(${HALL_PEN[0]},${HALL_PEN[1]})*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);} // the hall's kernel: v1's world-space radius (light.js HALL_PEN, metres along the two map axes) on the hall's own map scale; the maze keeps .0052 (x1)
 let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+sx(h,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052*kr,c.z-.0009-b);}
-return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.);} // 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
+return select(s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.),0.,tnl(q));} // 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
 // Density field (r16f copy of the room's field): negative = air, magnitude ~ distance to rock.
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:V4; // the last occ() texel: zenith, moon, teal glow, violet glow
@@ -489,6 +490,7 @@ alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
 @group(0)@binding(9) var CS:sampler_comparison;
 fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w;} // twin of SOLID_WGSL inh / sx: the map by position
 fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
+fn tnl(w:V3)->bool{return u.hf.x<u.hf.z&&w.x>=u.hf.x-2.7&&w.x<=u.hf.x+.3&&abs(w.z-(u.hf.y+u.hf.w)*.5)<2.3&&w.y-RP[1u+u32(RP[0].y)*9u+2u].x<3.6;} // twin of SOLID_WGSL tnl: no direct moon in the END's door tunnel while the hall stands behind it (no moon shaft there either)
 @group(0)@binding(12) var SH:texture_2d<f32>;
 @group(0)@binding(13) var BL:texture_2d<f32>;
 @group(0)@binding(14) var<storage,read> RP:array<V4>; // room params (see SOLID_WGSL)
@@ -514,7 +516,7 @@ let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&
 var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var sH=0.; // sH: the samples inside the hall's footprint, v1's beam (light.js V1)
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let ih=inh(w);var M=u.lm;if ih{M=u.lh;}let c=M*vec4(w,1.);
-let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=select((sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)),sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.); // inside the hall one tap (v1 shaders.js:453; the 3-tap blur is +-.4 m on the hall map, a wider softer edge) // the map BY POSITION: inside the hall's footprint the hall's own map (u.lh), elsewhere the sliding maze map (u.lm): lit air = the beams (and the open sky above the rock top)
+let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=select(select((sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)),sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.),0.,tnl(w)); // inside the hall one tap (v1 shaders.js:453; the 3-tap blur is +-.4 m on the hall map, a wider softer edge) // the map BY POSITION: inside the hall's footprint the hall's own map (u.lh), elsewhere the sliding maze map (u.lm): lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 let pl=select(pm,rh,ih); // roof plane PER POSITION: inside the hall's footprint the hall's, elsewhere the maze's; the cut only acts while the hall is drawn, so a hall-less march is exactly as before
 let kx=(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));let ky=(1.-hs*(1.-step(w.y,pl)));
