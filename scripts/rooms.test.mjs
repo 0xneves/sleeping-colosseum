@@ -620,10 +620,10 @@ const run = async (t) => {
   // FINALE S1 (geometry half): the END's east wall has the maze.fin door (4 m wide, 3.25 m top, floor = END fy) and a closed 4 m stub behind it, in the END's own sector (box east edge fin.stub.x1 + 1)
   const N_RW = SW ? Math.min(SW, 40) : 4;
   await t(`rooms: FINALE east door + stub, ${N_CHEAP} seeds: a capsule (R .3, spheres .3 .9 1.5) walks from inside the END through the door on the floor at END fy, the stub is walkable to its end and closed (far end, sides, roof, floor: a flood fill of the stub never leaves its box), sector box / core / records agree; the real walker does it on ${N_RW} seeds`, () => {
-    let nrw = 0, fl = 0;
+    let nrw = 0, fl = 0; const fys = new Set(); // the END floor height is r(2) * 0.25 per seed (src/rooms.js: end -> fy): the sweep must have seen both
     T('fin', () => {
       for (let i = 0; i < N_CHEAP; i++) {
-        const m = mz(i), c = roomsOf(m), o = m.rooms[m.end], f = c.info[o.id], F = m.fin, S = F.stub, fy = f.fy, E = o.x * CELL + o.w * CELL, s = roomSector(m, o.id), d = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), at = `seed ${i}`;
+        const m = mz(i), c = roomsOf(m), o = m.rooms[m.end], f = c.info[o.id], F = m.fin, S = F.stub, fy = f.fy, E = o.x * CELL + o.w * CELL, s = roomSector(m, o.id), d = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), at = `seed ${i}`; fys.add(fy);
         assert.ok(E == F.x && S.x0 == E && S.x1 - S.x0 == 4 && S.z1 - S.z0 == 4 && S.z0 == F.z - 2 && F.z > o.z * CELL + 3 && F.z < (o.z + o.d) * CELL - 3 && F.h == 3.25, `${at}: fin geometry`);
         // the sector box holds the stub with a metre of rock; the core (what is meshed) reaches its end; the global record list agrees with the sector's inside the stub
         assert.ok(s.origin[0] + (s.dims[0] - 1) * VOX >= S.x1 + 1 - VOX && s.origin[2] <= S.z0 - 1 + 1e-6 && s.origin[2] + (s.dims[2] - 1) * VOX >= S.z1 + 1 - VOX, `${at}: sector box`);
@@ -659,6 +659,7 @@ const run = async (t) => {
         }
       }
     });
+    assert.deepEqual([...fys].sort(), [0, 0.25], `the finale sweep must see END floors at both heights, saw ${[...fys]}`);
     stats.fin = `${N_CHEAP} seeds capsule-walked through the east door and the stub (flood ${(fl / N_CHEAP).toFixed(0)} cells on average, closed), ${nrw} seeds with the real walker`;
   });
   console.log(`     rooms: finale ${stats.fin}`);

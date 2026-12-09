@@ -71,7 +71,7 @@ export const check = (m) => {
 };
 
 const run = async (t) => {
-  const st = { rooms: [], pm: [], pr: [], loops: [], dead: [], arch: {}, tries: 0 }, hs = new Set(), t0 = performance.now(), bad = [];
+  const st = { rooms: [], pm: [], pr: [], loops: [], dead: [], arch: {}, tries: 0, att: 0 }, hs = new Set(), t0 = performance.now(), bad = [];
   for (let i = 0; i < SEEDS; i++) {
     const sd = seedOf(i), m = gen(sd), c = check(m), m2 = gen(sd);
     if (c.e.length) bad.push(`seed ${sd}: ${c.e[0]}`);
@@ -79,7 +79,8 @@ const run = async (t) => {
     try { assert.deepEqual(m, m2); } catch { bad.push(`seed ${sd}: not deep-equal`); }
     hs.add(hash(m));
     st.rooms.push(m.rooms.length); st.pm.push(c.metres); st.pr.push(m.path.length); st.loops.push(c.edges - m.rooms.length + 1);
-    st.dead.push(m.rooms.filter((o) => o.dead).length); st.tries = Math.max(st.tries, m.tries);
+    st.dead.push(m.rooms.filter((o) => o.dead).length); st.tries = Math.max(st.tries, m.tries); st.att += m.tries + 1; // m.tries = rejected attempts before the accepted one
+    if (!(m.rooms[m.spawn].x < m.W / 2)) bad.push(`seed ${sd}: spawn room x ${m.rooms[m.spawn].x} is not on the west half (W ${m.W}; the END is on the east edge, the spawn on the far side)`);
     m.rooms.forEach((o) => { st.arch[o.arch] = (st.arch[o.arch] || 0) + 1; });
   }
   const dt = performance.now() - t0, mm = (a) => `${Math.min(...a)}/${(a.reduce((x, y) => x + y) / a.length).toFixed(1)}/${Math.max(...a)}`;
@@ -165,6 +166,8 @@ const run = async (t) => {
       const av = (a) => a.reduce((x, y) => x + y) / a.length, b = B[lv], within = (v, w) => Math.abs(v / w - 1) <= 0.1;
       out.push(`lv${lv}: rooms ${av(n).toFixed(2)} (${b.r}), path ${av(pa).toFixed(2)}/min ${Math.min(...pa)} (${b.p}/${b.pm}), loops ${av(lo).toFixed(2)} (${b.l}), dead ${av(de).toFixed(2)} (${b.d}), gen ms ${(ms / 1000).toFixed(3)}`);
       assert.ok(av(pa) >= b.p * 0.97 && Math.min(...pa) >= b.pm, `lv${lv} path ${av(pa)} / ${Math.min(...pa)}`);
+      assert.ok(av(pa) <= b.p * 1.03, `lv${lv} path mean ${av(pa)} above ${b.p * 1.03} (two-sided: the stated 97% bound mirrored, no stated upper intent)`);
+      assert.ok(Object.keys(b.a).every((k) => (ar[k] || 0) > 0), `lv${lv} an archetype fell to 0: ${Object.keys(b.a).filter((k) => !ar[k])}`); // weakest honest form: no archetype of the pre-S1 table may vanish (no intent is stated beyond the 3 point band)
       assert.ok(within(av(n), b.r) && within(av(lo), b.l) && within(av(de), b.d), `lv${lv} rooms/loops/dead ${av(n)} ${av(lo)} ${av(de)}`);
       for (const k of Object.keys(b.a)) assert.ok(Math.abs((ar[k] || 0) / tot - b.a[k]) <= 0.03, `lv${lv} share ${k} ${(ar[k] || 0) / tot} vs ${b.a[k]}`);
       if (!lv) assert.ok(ms / 1000 <= 2 * MS0, `gen ms mean ${ms / 1000} > 2x ${MS0}`);
@@ -237,7 +240,7 @@ const run = async (t) => {
     const src = readFileSync(new URL('../src/gen.js', import.meta.url), 'utf8');
     for (const f of ['Math.random', 'Math.sqrt', 'Math.sin', 'Math.cos', 'Math.hypot', 'Math.pow', '**']) assert.ok(!src.includes(f), f);
   });
-  console.log(`     gen sweep: ${SEEDS} seeds in ${dt.toFixed(0)} ms; min/avg/max rooms ${mm(st.rooms)}, path rooms ${mm(st.pr)}, path m ${mm(st.pm)}, loops ${mm(st.loops)}, dead ends ${mm(st.dead)}, max retries ${st.tries}`);
+  console.log(`     gen sweep: ${SEEDS} seeds in ${dt.toFixed(0)} ms; min/avg/max rooms ${mm(st.rooms)}, path rooms ${mm(st.pr)}, path m ${mm(st.pm)}, loops ${mm(st.loops)}, dead ends ${mm(st.dead)}, max retries ${st.tries}, acceptance rate ${(100 * SEEDS / st.att).toFixed(1)}% (${SEEDS} accepted of ${st.att} attempts)`);
   console.log(`     gen archetypes: ${JSON.stringify(st.arch)}`);
 };
 

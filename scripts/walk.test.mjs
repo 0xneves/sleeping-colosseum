@@ -5,7 +5,6 @@ import { P, step, respawn, setWorld, EYE, lp, bobT, bob, stride } from '../src/p
 import { roomInfo, worldBox } from '../src/rooms.js';
 import { fix } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
-import { LH } from '../src/gen.js';
 
 // Synthetic field: f(x,y,z) = density (> 0 rock) on a 16 x 12 x 8 m box, origin 0 (outside the grid is solid).
 const synth = (f, dims = [64, 48, 32], org = [0, 0, 0]) => {
