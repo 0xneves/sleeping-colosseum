@@ -174,7 +174,8 @@ export function* growHall(D, d0, e0, op, sc, G, V, qf = 1) {
   const U = (a, b) => a + (b - a) * r(), cap = HCAP.map((c) => M.round(c * qf)), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), out = cap.map(() => []), rub = [];
   for (let i = 0; i < dec.inst.length; i += 12) rub.push([dec.inst[i], dec.inst[i + 2], 0.85 * M.max(dec.inst[i + 4], dec.inst[i + 6]) + 0.05]);
   const pose = (x, z, d) => HPOSE.some((p) => M.hypot(x - p[0], z - p[1]) < d); // v1's camera-pose clearings
-  const put = (k, x, z, s, tint) => {    if (out[k].length >= lim[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
+  const put = (k, x, z, s, tint) => {
+    if (out[k].length >= lim[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
     if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the nave lane (the entrance's line) and the moon pool stay bare
     const g = floorY(dens, x, z, 3.6), l = g === g ? lit(x, g + 0.35, z) : 0;
     if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < 0.45 || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // flowers only at the lit edge; the fully lit floor stays bare stone

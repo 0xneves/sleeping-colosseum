@@ -10,7 +10,7 @@ const R = (type, op, k, axis, c, aux, s, aux2 = 0) => [type, op, k === 0.14 ? FI
 
 // the sector of the hall grid: v1's S1 grid (232 x 96 x 112 samples of .25 m, origin off the .25 lattice by the maze's own offset ORG), meshed from sample column 13 on: x = -30.13 + 13 * .25 = -26.88 is the first sample plane at or past the seam (-27), the END's core ends on the same plane
 export const VOX = 0.25, S1_DIMS = [232, 96, 112], S1_ORIGIN = [-30.13, -2.13, -14.13], CORE_X0 = 13;
-// the west skin plane (hall-local x): strictly between sample columns 13 (-26.88) and 14 (-26.63); everything west of it is air, so the first meshed cells see a rock/air step = a west-facing face
+// the west skin plane (hall-local x): strictly between sample columns 13 (-26.88) and 14 (-26.63); everything west of it is air above the skin base (top + SKIN_UP; below it the maze rock stays), so the first meshed cells see a rock/air step = a west-facing face
 export const SKIN_X = -26.75, SKIN_Z = 13.5, SKIN_H = 64, SKIN_UP = 0.5; // the north / south skin planes z = -+SKIN_Z: between sample rows 2 / 3 (-13.63 / -13.38) and 110 / 111 (13.37 / 13.62) (both meshed pairs; the south one is the last); SKIN_H: half length of the kept box in x (its east end is 73 m past the grid's); SKIN_UP: the base of the skin above the door top (hall-local base = top + SKIN_UP = 3.75 above the maze floor level, 1 m under the rock top 4.75 that hides everything lower)
 
 // ENTRANCE (the one block to change when the entrance changes): a carve box through the doorway wall from local x -28 (inside the END socket, which ends at -26.5) to the nave face -23.3. Same record kind and parameters as the END's tunnel record

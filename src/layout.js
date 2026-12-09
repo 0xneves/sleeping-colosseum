@@ -1,7 +1,7 @@
 // Primitive records: STRIDE (12) f32 each (the rooms.js recipes emit BOX, CYL and ELL; the field twin and the WGSL also know ARCH, STAIR, RING and ZONE). World is rock; records carve air or add rock, in order.
 //  0 type  1 op (0 add rock, 1 carve air)  2 smooth-blend k (m)  3 axis (0 x,1 y,2 z)
 //  4..6 centre  7 aux  8..10 size  11 aux2
-// BOX   size=half extents, aux=corner round.
+// BOX   size=half extents, aux=corner round, aux2<0 (carve only) = air OUTSIDE the box, from the box centre height up (the hall's outer skin).
 // CYL   size=(radius,-,half length) along axis, aux>0.5 keeps only y>=centre.y, aux2=edge round.
 // ARCH  size=(outer R,inner r,half length): annular slab extruded along axis; aux/aux2 as CYL.
 // ELL   size=radii.
