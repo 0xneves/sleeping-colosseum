@@ -6,7 +6,7 @@ import { gen as gen0, CELL, LH, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallD, hallRec } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
-import { MOON, lightMatrix, hallBlock, hallTop, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
+import { MOON, lightMatrix, hallBlock, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
 import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox, gateQuad, plugsOf } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL, DENS_WGSL } from '../src/shaders.js';
@@ -48,18 +48,18 @@ const run = async (t) => {
     assert.ok(Math.hypot(x - POOL[0], z - POOL[2]) < 2, `the beam through (16, 17, .5) lands at (${x.toFixed(1)}, ${z.toFixed(1)}), v1's pool is (-6.3, -3.6)`);
     const b = hallBlock(hallInfoOf(m)), D = hallD(m);
     assert.ok(b[4] - b[0] > 15 && b[5] > b[1] + 16, 'the opening is up the beam from the patch');
-    assert.equal(hallTop(0.25), 14.5, 'the header carries the roof plane minus the .25 the shaft pass adds back'); assert.equal(hallTop(0), 14.25); assert.equal(D[1], roomInfo(m, m.end).fy);
+    assert.equal(D[1], roomInfo(m, m.end).fy);
   });
-  await t('maze window: stream.shadowBox is byte for byte the 6222f86 maze window for EVERY cur (every room, the END and the hall included), gate on or off, hall id in the set or not (20 seeds x every room x every cur)', () => {
+  await t('maze window: stream.shadowBox is byte for byte the 6222f86 maze window for every live set (around every room, the END included), gate on or off, hall id in the set or not (20 seeds x every room; shadowBox takes no current room since 4f79252)', () => {
     let n = 0;
     for (const on of [0, 1]) for (let s = 0; s < 20; s++) {
       gate.hall = on; const m = gen(s * 7 + 1), N = m.rooms.length;
       for (const o of m.rooms) {
         const [x, z] = mid(m, o.id), ids = update(mk(), m, x, z).live, ref = shadowBox0(m, ids);
-        for (const cur of [...m.rooms.map((q) => q.id), N, -1, undefined]) { assert.deepEqual(shadowBox(m, ids, cur), ref, `seed ${s} room ${o.id} cur ${cur} gate ${on}`); assert.deepEqual(shadowBox(m, [...ids, N], cur), ref, 'the hall in the set: no part of the maze window'); n++; }
+        assert.deepEqual(shadowBox(m, ids), ref, `seed ${s} room ${o.id} gate ${on}`); assert.deepEqual(shadowBox(m, [...ids, N]), ref, 'the hall in the set: no part of the maze window'); n++;
       }
     }
-    gate.hall = 0; assert.ok(n >= 2000);
+    gate.hall = 0; assert.ok(n >= 1000, 'cases ' + n);
   });
   await t('hall window: hallWin = gate on and the hall in the drawable set (no cur); hallBox = the 6222f86 hall window, the hall sector box rounded out to .1 m, y span the nave + breach, for 20 seeds; the same box wherever the walker is', () => {
     for (let s = 0; s < 20; s++) { const m = gen(s * 7 + 1), N = m.rooms.length, q = roomSector(m, N), ids = [...m.path.slice(0, 4), m.end, N];
@@ -215,7 +215,7 @@ const run = async (t) => {
   });
   await t('main.js: the window follows the walker\'s room; the hall block gets the END hash; the DEV room-distance report no longer reads maze.rooms[hall id]; a parked job keeps its original start meta', () => {
     const s = src('main.js');
-    assert.match(s, /const win = \(\) => \{ const ids = \[\.\.\.rooms\.keys\(\)\]; draw\.win\(shadowBox\(maze, ids, cur\), hallWin\(maze, ids\) && hallBox\(maze\)\); \};/);
+    assert.match(s, /const win = \(\) => \{ const ids = \[\.\.\.rooms\.keys\(\)\]; draw\.win\(shadowBox\(maze, ids\),hallWin\(maze, ids\) && hallBox\(maze\)\); \};/);
     assert.match(s, /; win\(\); \}; \/\/ door plugs/, 'refresh ends in win()'); assert.match(s, /const pc = cur; cur = r\.cur; pc != cur && win\(\);/);
     assert.match(s, /hash: roomInfo\(maze, maze\.end\)\.hash/);
     const a = s.indexOf('window.__dg ='), b = s.indexOf('window.__walk ='); assert.ok(a > 0 && b > a);

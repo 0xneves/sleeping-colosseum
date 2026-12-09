@@ -23,7 +23,7 @@ export default async (t) => {
       const m = gen0(seed, GRID, GRID, 1), id = hallId(m), sc = { ...roomSector(m, id), os: OPEN_STEP }, D = hallD(m), { prims, n, dims, origin, vox } = sc;
       const G = memo('G' + seed, () => evalGridCPU(prims, n, dims, origin, vox, D)), dens = gridDensN(G, dims, origin, vox), ex = (x, y, z) => evalDensityCPU(prims, n, x, y, z, false, D); // as main.js grows the hall: the field with the hall noise offset D, v1's nearest-xz sampler for the growth decisions and for the growth's own openness bake (the page's lit bake, which the renderer reads, stays trilinear)
       const op = memo('O' + seed, () => drain(bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, origin[1] + dims[1] * vox, 1)));
-      const t0 = performance.now(), g = drain(growHall(D, dens, ex, op, sc, DG, PGV, qf));
+      const t0 = performance.now(), g = drain(growHall(D, dens, op, sc, DG, PGV, qf));
       cache.set(k, { m, sc, D, dens, ex, g, ms: performance.now() - t0 });
     }
     return cache.get(k);

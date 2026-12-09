@@ -42,12 +42,12 @@ const run = async (t) => {
       assert.equal(L.count, 255);
       const dE = (x, y, z) => evalDensityCPU(s.prims, s.n, x, y, z), dH = (G, x, y, z) => evalDensityCPU(G.prims, G.count, x - D[0], y - D[1], z - D[2]);
       const xs = [o.x * CELL + 2, (o.x * CELL + 2 + F.x - 2) / 2, F.x - 2], zs = [F.z - 3, F.z, F.z + 3];
-      let nU = 0, nW = 0, nC = 0, nBlock = 0, nOut = 0, nMiss = 0, nEyeRock = 0;
+      let nU = 0, nW = 0, nC = 0, nBlock = 0, nOut = 0, nEyeRock = 0;
       for (const ex of xs) for (const ez of zs) {
         const ey = fy + 1.7;
         if (dE(ex, ey, ez) >= 0) { nEyeRock++; continue; } // the END ring's inner block: no eye inside rock
         for (const [dx, dy, dz, yaw, pitch] of rays) {
-          let entry = null, blocked = false, missed = false;
+          let entry = null, blocked = false; // every ray heads east (dx > 0: yaw <= 80, pitch <= 85), so the march always reaches the plane or is blocked: no "never reaching it" case
           for (let u = STEP; u * dx + ex < X1 + D[0]; u += u * dx + ex > X1 + D[0] - 0.15 ? 0.002 : u * dx + ex > X1 + D[0] - 0.5 ? 0.01 : STEP) if (dE(ex + dx * u, ey + dy * u, ez + dz * u) > 0) { blocked = true; break; } // the END field up to the first core plane (hall.test.mjs: END core hi = hall core lo, 0.12 m past the seam): the END's own mesh owns it, the tunnel ceiling there is the END's
           if (!blocked) {
             // the entry sample = the exact crossing of the first core plane (a marched sample could land past the new face and read its rock side): through the west face only if it is inside the grid box in y and z
@@ -55,7 +55,7 @@ const run = async (t) => {
             if (y - D[1] >= BOX[0][1] && y - D[1] <= BOX[1][1] && z - D[2] >= BOX[0][2] && z - D[2] <= BOX[1][2]) entry = [X1 + D[0], y, z];
           }
           if (blocked) { nBlock++; continue; }
-          if (!entry) { missed ? nMiss++ : nOut++; continue; }
+          if (!entry) { nOut++; continue; }
           nU++;
           const dw = dH(L, ...entry), dc = dH(Lc, ...entry);
           if (dw > 0) { nW++; fails.push(`${at}: eye ${[ex, ey, ez].map((v) => v.toFixed(2))} yaw ${yaw} pitch ${pitch} entry ${entry.map((v) => v.toFixed(2))} d ${dw}`); }
@@ -63,7 +63,7 @@ const run = async (t) => {
         }
       }
       totU += nU; totW += nW; totC += nC;
-      lines.push(`${at}: ${9 - nEyeRock} eyes in air of 9, ${nU} unblocked entries through the west face (blocked by END rock ${nBlock}, crossing the plane outside the grid's y/z ${nOut}, never reaching it ${nMiss}), failing with the skin ${nW}, without ${nC} (${(100 * nC / nU).toFixed(1)}%)`);
+      lines.push(`${at}: ${9 - nEyeRock} eyes in air of 9, ${nU} unblocked entries through the west face (blocked by END rock ${nBlock}, crossing the plane outside the grid's y/z ${nOut}), failing with the skin ${nW}, without ${nC} (${(100 * nC / nU).toFixed(1)}%)`);
     }
     console.log('     ' + lines.join('\n     '));
     assert.equal(totW, 0, `rays entering rock with the skin: ${totW} of ${totU}\n` + fails.slice(0, 5).join('\n'));

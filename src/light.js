@@ -71,8 +71,6 @@ export const hallBlock = (i, nff = 0) => { // nff: the hall's firefly count (RP[
   b.splice(24, 4, ...i.cell);
   return b;
 };
-// The header's rock-top value while the walker is in the hall: the shaft pass reads RP[0].x + .25 as its roof plane (v1: 14.5 above the nave floor).
-export const hallTop = (fy) => fy + HALL_ROOF - 0.25;
 // CPU twin of the shader's occ() (tests and tools only; tree-shaken from the page): [contact occlusion factor, sky openness], from a density sampler dens(x,y,z) (negative = air).
 export function occ(dens, p, n) {
   const at = (v, t) => -dens(p[0] + v[0] * t, p[1] + v[1] * t, p[2] + v[2] * t), cl = (x) => mmin(1, mmax(0, x));

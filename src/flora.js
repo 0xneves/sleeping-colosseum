@@ -163,12 +163,12 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
 // Shared plant geometry for every room: [{ geo: F32, v: [[vertexCount, firstVertex] x 5] }].
 export const plantGeo = () => { const g = plantMeshes(rng(11), 0), geo = new F32(g.reduce((a, q) => a + q.length, 0)), v = []; let o = 0; g.forEach((q) => { geo.set(q, o); v.push([q.length / 8, o / 8]); o += q.length; }); return { geo, v }; };
 // ---- The great hall's life and dressing: v1 makeFlora + makeDecor for the hall sector (v1's caps, kinds and placement rules: moon-cone accept, bare moon pool, drifts on the rubble cone, the pool rim and the aisle patch, vines at the breach rim and under the arcade arches, glowing fungi on any surface; rubble: decor.js `hall`), grown in the hall's LOCAL frame (= v1's) with v1's fixed seed 11: the same in every maze, moved by D = hallD(maze) at the end.
-// Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Fireflies: v1's 64 anchors (fl.an). d0 / e0: world density (grid) / its exact CPU twin; op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
+// Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Fireflies: v1's 64 anchors (fl.an). d0: world density (grid); op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
 const HCAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (v1 flora.js CAP; the last 300 grass / 100 ferns are the aisle patch's)
-export function* growHall(D, d0, e0, op, sc, G, V, qf = 1) {
-  const dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), ex = (x, y, z) => e0(x + D[0], y + D[1], z + D[2]), nc = sc.dims.map((d) => M.round(d * sc.vox / sc.os));
+export function* growHall(D, d0, op, sc, G, V, qf = 1) {
+  const dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), nc = sc.dims.map((d) => M.round(d * sc.vox / sc.os));
   const lit = (x, y, z) => { const c = [x + D[0], y + D[1], z + D[2]].map((v, i) => M.floor((v - sc.origin[i]) / sc.os)); return op[4 * (c[0] + nc[0] * (c[1] + nc[1] * c[2])) + 1] / 255; }; // moon-cone openness 0..1
-  const dec = yield* rubbleG({ hall: 1, cell: [-22.5, -11.3, 22.5, 11.3], fy: 1.9, sigil: {}, growth: { seed: 7 }, doors: [{ side: 3, p: [-27, 0, 0], w: 4 }], lit: [0, 0, 0], open: [0, 1, 0], ch: 0, litBox: [0, 0, 0, 0] }, dens, G, qf, ex); // fy 1.9: the floor scan starts at y 3.6 (over the rubble heap)
+  const dec = yield* rubbleG({ hall: 1, cell: [-22.5, -11.3, 22.5, 11.3], fy: 1.9, sigil: {}, growth: { seed: 7 }, doors: [{ side: 3, p: [-27, 0, 0], w: 4 }], lit: [0, 0, 0], open: [0, 1, 0], ch: 0, litBox: [0, 0, 0, 0] }, dens, G, qf); // fy 1.9: the floor scan starts at y 3.6 (over the rubble heap)
   let r = rng(11);
   plantMeshes(r, 0); // v1 draws its plant meshes from this stream first: the placements below are v1's
   const U = (a, b) => a + (b - a) * r(), cap = HCAP.map((c) => M.round(c * qf)), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), out = cap.map(() => []), rub = [];
