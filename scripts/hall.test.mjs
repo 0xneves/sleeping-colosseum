@@ -10,6 +10,7 @@ import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { collideG, collideAdd, sdfPlugs, sdfInit, sdf } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { MAXP } from '../src/layout.js';
+import { SOLID_WGSL } from '../src/shaders.js';
 import { hallPrims, hallSector, hallHash, entrance, ENTRANCE_X, S1_ORIGIN, S1_DIMS, CORE_X0, VOX as HVOX } from '../src/hall.js';
 
 const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
@@ -36,6 +37,16 @@ const run = async (t) => {
   const stats = {};
   let SEL;
   T('pick', () => { SEL = pick(); });
+  // F5c: the masonry seed (shaders.js pk) of a hall fragment is v1's prim index. v1's list (97kb-giant/src/layout.js testHall, world(1)) has the two vestibule prims (box, cylinder) at 44, 45 where v2 has the one entrance prim at 44: aligned by (type, op, axis, centre, half sizes), v2 prims 0..43 have v1's index, 45..248 have v1's + 1 (measured with a scratch script importing both lists), and the last five v2 prims are ZONEs (no surface, never a fragment's prim)
+  await t('hall: v1 prim-index parity: the entrance is prim 44, the shader adds 1 to the seed of every later hall prim, the tail is ZONEs', () => {
+    const L = hallPrims({ top: 3.25, apse: 0.9 }), rec = (i) => Array.from(L.prims.slice(i * 12, i * 12 + 12)), ent = entrance(3.25);
+    assert.equal(L.count, 254);
+    const at = []; for (let i = 0; i < L.count; i++) if (rec(i).every((v, k) => Math.abs(v - ent[k]) < 1e-6)) at.push(i);
+    assert.deepEqual(at, [44], 'the entrance prim index');
+    assert.deepEqual([249, 250, 251, 252, 253].map((i) => rec(i)[0]), [5, 5, 5, 5, 5], 'the last five prims are ZONEs');
+    assert.deepEqual(rec(43).slice(0, 2), [1, 1], 'prim 43, the last wall niche arch (a CYL carve), is v1\'s 43'); assert.deepEqual(rec(45).slice(0, 2), [0, 1], 'prim 45, the apse recess box, is v1\'s 46');
+    assert.ok(SOLID_WGSL.includes('let pk=f32(bi)+select(0.,select(0.,1.,bi>44u),hl);'), 'one index up for every hall prim after the entrance (ZONEs never shade)');
+  });
   await t('hall: prim count 254 (cap 255), pinned content hash for each of the 4 combinations (entrance top 3.25 / 3.0) x (apse 0.9 / 0), the four differ, sector list within the cap', () => {
     const hs = [], got = {};
     for (const [top, ap] of [[3.25, 0.9], [3.25, 0], [3, 0.9], [3, 0]]) {

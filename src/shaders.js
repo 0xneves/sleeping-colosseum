@@ -258,7 +258,7 @@ for(var s=0u;s<3u;s=s+1u){sc[s]=abs(sd(((i.m>>(s*8u))&255u)*12u,p));}
 let bk=min(sc.x,min(sc.y,sc.z))+.002;var mi=0u;
 for(var s=0u;s<3u;s=s+1u){let c=(i.m>>(s*8u))&255u;if sc[s]<=bk&&c>mi{mi=c;}}
 bi=mi;
-let pk=f32(bi);
+let pk=f32(bi)+select(0.,select(0.,1.,bi>44u),hl); // pk: the masonry seed (bond, narrow-face hash): the hall's v1 prim index (v1's two vestibule prims, 44 and 45, are the hall's ONE entrance prim 44, so every later prim sits one index higher in v1; hall.test.mjs pins the map)
 // base normal per pixel: gradient of the picked prim's own SDF (flat faces are flat, arrises are pixel-exact lines whatever the mesh does);
 // the interpolated vertex normal is kept inside fillets (another candidate prim within 0.07 m, the 0.05 fillet band) and weathering ZONEs.
 let dm=damp(p);
@@ -429,7 +429,7 @@ let L=RP[B];let O=RP[B+1u];r0=.0028+.005*h1(j,5u);cl=vec3(.75,.88,1.);
 let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5); // the hall's local frame (world = local + D): v1's motes sit around (16 +- 7, 17, .5 +- 4) minus the moon ray, kept in 0.2 < y < 17, |x| < 23 (v1 shaders.js:402-404)
 w=select(L.xyz+vec3((h1(j,6u)*2.-1.)*(L.w+.3),.05,(h1(j,7u)*2.-1.)*(O.w+.3))+u.moon.xyz*h1(j,8u)*(O.y-L.y)/u.moon.y,vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D,ha)+vec3(.5*sin(t*.07+ph.x)+.15*sin(t*.19+ph.y),.4*sin(t*.05+ph.y),.5*cos(t*.06+ph.z));
 PX=vec2(f32(j&255u),f32(j>>8u));let q=w-D;
-let rc=min(max(min(11.5+sqrt(max(28.6225-q.z*q.z,0.))-q.y,5.35-abs(q.z)),(1.-length((q-vec3(16.,17.,.5))/vec3(7.4,6.,5.2)))*5.2),23.5-abs(q.x)); // v1's fade near rock (ss(1,2.8,-dd), shaders.js:404) without the density: the hall's clearance in its local frame: the nave's barrel vault (centre y 11.5, radius 5.35), its walls, its ends (x +-23.5), and the roof breach (the ellipsoid at 16, 17, .5 of hall.js) as open air
+let rc=min(max(min(11.5+sqrt(max(28.6225-q.z*q.z,0.))-q.y,5.35-abs(q.z)),(1.-length((q-vec3(16.,17.,.5))/vec3(7.4,6.,5.2)))*5.2),23.5-abs(q.x)); // v1's fade near rock (ss(1,2.8,-dd), shaders.js:404) without the density: the hall's clearance in its local frame: the nave's barrel vault (centre y 11.5, radius 5.35), its walls, its ends (x +-23.5), and the roof breach (the ellipsoid at 16, 17, .5 of the hall's prim list) as open air
 b=select(3.,2.,ha)*select(1.,step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.)*ss(1.,2.8,rc),ha)*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
 let ds=length(w-u.cam.xyz);let pw=u.F.w*ds;
 if !fz{b=b*ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)*(1.-ss(16.,40.,ds));}
