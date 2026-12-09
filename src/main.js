@@ -2,7 +2,7 @@ import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, GRID, LH } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD } from './rooms.js';
-import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, hallBox, coreOf, plugsOf, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
+import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, hallBox, coreOf, plugsOf, gateQuad, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
@@ -34,7 +34,7 @@ async function main() {
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0, ok = 0;
   const win = () => { const ids = [...rooms.keys()]; draw.win(shadowBox(maze, ids, cur), hallWin(maze, ids) && hallBox(maze)); }; // the two moon shadow windows: the maze's for the drawable set (the same wherever the walker is), the great hall's own box while the hall is drawable (stream.js shadowBox / hallWin / hallBox)
-  const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); win(); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + the moon shadow window; sh = far-room shells (stream.js shellTick)
+  const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads, gateQuad(maze, f, rooms.keys(), rooms)); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); win(); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + the moon shadow window; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.
   function* build(id, tm, ctl) {

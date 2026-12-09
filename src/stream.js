@@ -92,12 +92,15 @@ export const coreOf = (s, o) => { const { dims, origin, vox } = s, c = (x, a) =>
 // Door plugs for every doorway of a drawable room (ids) whose neighbour is not drawable (built has it): `quads` = 8 floats each for the renderer (centre xyz, half width | tangent x, z, half height, 0): an unlit quad 0.2 m past the cell edge,
 // wider and taller than the opening so it overlaps the jambs; `boxes` = [cx, cy, cz, hx, hy, hz] solid boxes for sdf.js over the same doorway (0 .. 0.9 m past the edge: the room grids end 1 m past it).
 // info(id) = the rooms.js descriptor.
+const plugQuad = (d, s) => { const [x, fy, z] = d.p, ox = DX[s], oz = DZ[s]; return [x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, d.w / 2 + 0.45, +!ox, +!oz, d.h / 2 + 0.35, 0]; };
+// The occluder for the MAZE moon map at the END's east door (the same quad as the plug): while the hall is built the plug is gone, and the maze map has no hall mesh, so without it the moon would shine into the tunnel through its open east end. [] unless the gate is on, the END is drawable and the hall is built.
+export const gateQuad = (m, info, ids, built) => gate.hall && [...ids].includes(m.end) && built.has(hid(m)) ? plugQuad(info(hid(m)).doors[0], hallRec(m).gate.side) : [];
 export const plugsOf = (m, info, ids, built) => {
   const quads = [], boxes = [];
   ids = [...ids]; // may be an iterator (Map.keys()): read twice below
   const plug = (d, s) => {
     const [x, fy, z] = d.p, ox = DX[s], oz = DZ[s], hw = d.w / 2 + 0.45, hh = d.h / 2 + 0.35;
-    quads.push(x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, hw, +!ox, +!oz, hh, 0);
+    quads.push(...plugQuad(d, s));
     boxes.push([x + ox * 0.45, fy + d.h / 2, z + oz * 0.45, ox ? 0.45 : hw, hh, oz ? 0.45 : hw]);
   };
   for (const id of ids) if (id < m.rooms.length) for (const d of info(id).doors) if (!built.has(d.to)) plug(d, m.rooms[id].doors.find((o) => o.to == d.to).side); // the hall has no plugs of its own here
