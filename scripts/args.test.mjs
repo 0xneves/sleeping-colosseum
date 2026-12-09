@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -155,6 +155,20 @@ const run = async (t) => {
     assert.equal(canvasScale({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 1 }), 1); assert.equal(canvasScale({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 2 }), 0.5);
     assert.equal(canvasText({ w: 800, h: 450, cw: 1600, ch: 900, dpr: 1 }), 'canvas 800x450 (scale 0.50)'); assert.equal(canvasText({ w: 1600, h: 900, cw: 1600, ch: 900, dpr: 1 }), 'canvas 1600x900 (scale 1.00)');
     assert.equal(canvasText(null), 'canvas n/a'); assert.equal(canvasText({ w: 10, h: 10, cw: 0, ch: 0, dpr: 1 }), 'canvas n/a'); assert.ok(Number.isNaN(canvasScale(undefined)));
+  });
+  await t('args: expected full scale mirrors the page cap (tier scale x min(dpr, 1920 / sqrt(w*h))): High/Medium/Low at dsf 1 and 2, and a viewport above the pixel cap', () => {
+    const r = (cw, ch, dpr) => ({ cw, ch, dpr }), near = (a, b) => assert.ok(Math.abs(a - b) < 0.001, `${a} vs ${b}`);
+    near(expectedScale(r(1600, 900, 1), 'High'), 1); near(expectedScale(r(1600, 900, 1), 'Medium'), 0.75); near(expectedScale(r(1600, 900, 1), 'Low'), 0.5);
+    near(expectedScale(r(1600, 900, 2), 'High'), 0.8); near(expectedScale(r(1600, 900, 2), 'Medium'), 0.6); near(expectedScale(r(1600, 900, 2), 'Low'), 0.4);
+    near(expectedScale(r(3840, 2160, 1), 'High'), 2 / 3); near(expectedScale(r(3840, 2160, 2), 'High'), 1 / 3);
+    assert.ok(Number.isNaN(expectedScale(null, 'High'))); assert.ok(Number.isNaN(expectedScale(r(0, 0, 1), 'High'))); assert.ok(Number.isNaN(expectedScale(r(1600, 900, 1), 'Nope')));
+    assert.equal(expectedText(1), ''); assert.equal(expectedText(NaN), ''); assert.equal(expectedText(0.8), ' (expected 0.80)');
+    assert.equal(tierOf('Low', 8), 'Low'); assert.equal(tierOf(null, 8), 'High'); assert.equal(tierOf(null, undefined), 'High'); assert.equal(tierOf(null, 4), 'Medium'); assert.equal(tierOf(null, 2), 'Low'); assert.equal(tierOf('junk', 8), 'High');
+  });
+  await t('args: settle decision with an expected scale below 1: settles at 0.999 of it, a plain 1 target would never settle', () => {
+    assert.equal(settleDecision([{ t: 0, scale: 0.8 }], 45000, 0.8).settled, true); assert.equal(settleDecision([{ t: 0, scale: 0.7995 }], 45000, 0.8).settled, true);
+    assert.equal(settleDecision([{ t: 0, scale: 0.6 }], 45000, 0.8).done, false); assert.equal(settleDecision([{ t: 45000, scale: 0.8 }], 45000).settled, false);
+    assert.equal(settleDecision([{ t: 0, scale: 0.9 }], 45000, 0.5).settled, true); assert.equal(settleDecision([{ t: 0, scale: 1 }], 45000, NaN).settled, true); assert.equal(settleDecision([{ t: 0, scale: 0.5 }], 45000, NaN).done, false);
   });
   await t('args: settle decision from a sequence of readings: settled at full size, not settled at the limit, keep polling in between, 0 disables', () => {
     const full = settleDecision([{ t: 0, scale: 1 }], 45000); assert.deepEqual(full, { done: true, settled: true, ms: 0, scale: 1 }); assert.equal(settleText(full), 'settled in 0 ms');

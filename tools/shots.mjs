@@ -1,8 +1,10 @@
-// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--tp "x,y,z,yaw,pitch[,fov];..."] [--out name] [--menu[=start,pause]] (PNGs land in shots/<label>/<name>.png)
+// Quiet real-GPU screenshot harness: node tools/shots.mjs [--label L] [--settle=<ms>] [--bench] [--probe] [--viewport=WxH[,WxH...]] [--no-build] [--server] [--poses a,b] [--cam "x,y,z,yaw,pitch[,fov];..."]... [--tp "x,y,z,yaw,pitch[,fov];..."] [--out name] [--menu[=start,pause]] (PNGs land in shots/<label>/<name>.png)
 // --menu: start screen and pause menu, or only the states named in --menu=a,b. --cam is repeatable and ';'-separated: one camera -> <out>.png (default cam.png), several -> cam-1.png, cam-2.png ... (written after the menu shots, same invocation).
 // --tp: same-page teleport poses (room = the END), taken after the --views of each seed on the SAME page (window.__tp + __ready), as seed<N>-tp<i>.png; a --cam is a cold start of its own page (a pose beyond the maze bounds resolves to the spawn room there).
 // Room views (S3c): --seed=N[,M...] loads each maze (?seed=N; several seeds, one launch) and captures --views=spawn,lit,door,end (default all four; with neither --menu nor --cam nor --poses the default run is seed 1's four views) as seed<N>-<view>.png:
-//   one page load per seed, then window.__tp teleports to each view and the shot waits for the page's own __ready (walker room + ring 1 drawable). --dev takes the shots from the DEV page and prints per-room build stages, first-walkable time and the
+//   one page load per seed, then window.__tp teleports to each view and the shot waits for the page's own __ready (walker room + ring 1 drawable). The 200 ms wake capture runs from before the navigation through each view's whole preparation (ready, the frames after it, the waits below) and is stopped, in-flight capture awaited, right before the screenshot.
+//   Every view line prints the canvas's internal size `canvas WxH (scale s.ss)` (canvas.width / (clientWidth x devicePixelRatio); `(expected e.ee)` when the page's own cap makes full size < 1: tier scale x min(dpr, 1920 / sqrt(w*h)), src/quality.js fit) and `(first reading scale s)`. Before the shot it waits until that scale reaches 0.999 of the expected full size (polled every 250 ms, at most --settle=<ms>, default 45000, ready ms not included):
+//   `settled in N ms`, or `NOT SETTLED (scale s after N ms)` (the shot is taken anyway). --settle=0 disables ONLY this canvas wait; the frame-average catch-up always runs afterwards: window.__ms is polled until <= 50 ms/frame for at most 5000 ms (`ms/frame not recovered after N ms` if it runs out). ms/frame above 50 appends OVERLOADED (print only, the images are not comparable; the run never fails for it). --dev takes the shots from the DEV page and prints per-room build stages, first-walkable time and the
 //   streaming pump cost; --walk[=N] (with --dev) also sprints the real walker through the first N (default 10) main-path rooms per seed and prints frame-gap / streaming / stall statistics.
 // --measure=WxH[@dsf][,WxH[@dsf]...] (implies --dev; combine with --seed, --tier, --gov, --walk=N, default 10 rooms): ONE invocation measures every configuration (viewport + device scale factor) on a fresh page per seed and prints one `MEASURE {json}` line each: time to the first walkable room
 // Plug visibility (door-plug work): every walk result carries walk.plugs {frames, visible, pct, maxRun, order} = frames with at least one UNBUILT door in view (src/measure.js plugVis: frustum, 40 m fog range, plan-view line of sight through built rooms only) and the longest run; --paces repeats each measurement at walk speed 3.2 m/s (?slow=1, no sprint; plugs.pace) after the sprint run, plugs.bands = % of frames whose nearest unbuilt door in view is < 12 m, 12-24 m, 24-40 m, and < 16 m; --vs-old repeats each measurement with the base distance-only build order (?old=1, order 'base') as the BEFORE column.
@@ -13,7 +15,7 @@
 // --bench: every shot is taken from the DEV page (window.__bench), 120 frames each after warm-up; prints pose / p50 / p95 / worst per governor mode. Bench options: --dsf=1..3 (device scale factor, default 1; e.g. --viewport=1600x900 --dsf=2 = 3200x1800 device pixels), --tier=Low|Medium|High (default High in a bench), --gov=off,on (default both: off = native size x tier scale; on = pixel cap + the shipped governor settled on a virtual clock, then measured).
 // --dsf / --tier also work for plain shots (release page).
 // --bench together with --measure is REFUSED (exit 4, nothing launched): the bench Chrome flags starve GPU readbacks, so walk figures under them are an artefact. --starved is the one override (only with both flags), prints a banner. --poses / --cam / --menu without --seed load seed 1 (printed).
-// Run limit: max(300 s, 120 s + 60 s x page loads), printed at start; SHOTS_TIMEOUT_MS overrides. Pose-path pages get the same 200 ms wake capture as the walk until ready (stopped before any measured or saved frame). Ready times (navigation -> __ready) print per pose, per bench row and per measure walk.
+// Run limit: max(READY_MS 300 s + SETTLE_MS x views + 60 s, 120 s + 60 s x page loads), the derivation printed at start; SHOTS_TIMEOUT_MS overrides. Pose-path pages get the same 200 ms wake capture as the walk until ready (stopped before any measured or saved frame). Ready times (navigation -> __ready) print per pose, per bench row and per measure walk.
 // One hidden background Chrome per run (macOS only: `open -g -j -n`, never activated; no other launch path exists), own throwaway profile, one reused tab,
 // always closed + profile removed (error, uncaught exception, SIGINT/SIGTERM/SIGHUP, hard timeout). A 250 ms watchdog kills it if it ever becomes the frontmost app.
 // Only processes whose command line carries THIS run's user-data-dir (and their descendants) are ever signalled.
@@ -34,7 +36,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
@@ -202,8 +204,10 @@ try {
       // Internal resolution: read the canvas (read-only), and wait (--settle ms, polled every SETTLE_POLL_MS) until its backing store is back at full size; the wake capture runs during the wait and is stopped before the shot. Not part of the ready ms.
       const readCanvas = () => page.evaluate(() => { const c = document.querySelector('canvas'); return c && { w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight, dpr: devicePixelRatio }; }).catch(() => null);
       let cv = await readCanvas(); const firstScale = canvasScale(cv), ts = performance.now(), rd = [{ t: 0, scale: firstScale }];
-      let sd = settleDecision(rd, settle);
-      while (!sd.done) { await sleep(SETTLE_POLL_MS); cv = await readCanvas(); rd.push({ t: performance.now() - ts, scale: canvasScale(cv) }); sd = settleDecision(rd, settle); }
+      // Full size = the page's idle-governor scale for its tier and device scale (src/quality.js fit), not always 1: the forced --tier, else the page's own pick read-only (localStorage '97.q' + navigator.deviceMemory through its getTier).
+      const tn = tier || tierOf(...(await page.evaluate(() => { let s = null; try { s = localStorage.getItem('97.q'); } catch {} return [s, navigator.deviceMemory]; }).catch(() => [null, undefined]))), target = expectedScale(cv, tn);
+      let sd = settleDecision(rd, settle, target);
+      while (!sd.done) { await sleep(SETTLE_POLL_MS); cv = await readCanvas(); rd.push({ t: performance.now() - ts, scale: canvasScale(cv) }); sd = settleDecision(rd, settle, target); }
       // Then let the 60-frame average catch up (at most MS_SETTLE_MS), so OVERLOADED means the page really was slow at the shot.
       const tm = performance.now(), mr = [{ t: 0, ms: await page.evaluate(() => window.__ms) }];
       let md = msDecision(mr);
@@ -212,7 +216,7 @@ try {
       const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
       writeFileSync(file, png);
       const msf = await page.evaluate(() => window.__ms), st2 = settleText(sd), ov = overloadTag(msf), mt = msText(md);
-      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${mt ? ' (' + mt + ')' : ''}${ov ? ' ' + ov : ''} -> ${file}`);
+      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${expectedText(target)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${mt ? ' (' + mt + ')' : ''}${ov ? ' ' + ov : ''} -> ${file}`);
     }
     } finally { if (stopWake) await stopWake(); }
     const d = await page.evaluate(() => { const b = window.__dbg; return b && { ttfw: b.ttfw, frames: b.frames, pumpAvg: b.pump / b.pumpN, pumpMax: b.pumpMax, rooms: b.rooms.map((r) => ({ id: r.id, arch: r.arch, v: r.v, t: r.t, frames: r.frames, st: r.stages.map((x) => x.join(':')).join(' ') })) }; });

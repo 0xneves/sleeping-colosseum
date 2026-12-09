@@ -1,5 +1,6 @@
 // Pure argument handling and report formatting for tools/shots.mjs (no browser, no fs, nothing launched): importable by a test.
 import { viewportArg, parseViewports, menuArg, camsArg, tpArg, shotPlan, probeOpts, dsfArg, tierArg, govArg, seedArg, viewsArg, measureArg, budgetArg, optArg } from './viewport.mjs';
+import { Q, fit, getTier } from '../src/quality.js'; // read-only: the page's own tier table, size cap and tier guess (never edited from here)
 // Hidden windows run about 1 frame per second and the great hall's sliced build plus its growth needs more than 120 of them.
 export const READY_MS = 300000; // every wait for window.__ready (pose, view, walk, measure) uses this one limit
 export const SETTLE_MS = 45000; // default --settle: longest wait per view for the canvas to be back at full internal resolution (the page's dynamic-resolution governor shrinks it while frames are slow); 0 disables the wait
@@ -8,12 +9,20 @@ export function settleArg(A) { const v = optArg(A, '--settle'); if (v === undefi
 // Canvas reading { w, h, cw, ch, dpr } (canvas.width/height, clientWidth/clientHeight, devicePixelRatio) -> scale = backing store / (css size x dpr); NaN when unreadable.
 export const canvasScale = (r) => (r && r.cw > 0 && r.dpr > 0 && Number.isFinite(r.w) ? r.w / (r.cw * r.dpr) : NaN);
 export const canvasText = (r) => { const s = canvasScale(r); return r && Number.isFinite(s) ? `canvas ${r.w}x${r.h} (scale ${s.toFixed(2)})` : 'canvas n/a'; };
-// Settle decision, pure. readings = [{ t (ms since the wait began), scale }] in order; limitMs = the --settle value. { done, settled, ms, scale }: done when full size was seen (settled), the wait is disabled (limit 0: done, settled null),
+// The page caps its backing store on purpose (src/quality.js fit: tier scale x min(dpr, 1920 / sqrt(w*h)) x governor factor), so "full size" is not always scale 1. expectedScale = the scale of an idle governor (factor 1), from the same `fit` and tier table the page uses.
+// Tier: the one forced with --tier (the harness writes it to localStorage '97.q'); otherwise what the page itself picks, read-only from its localStorage '97.q' and navigator.deviceMemory through the page's own getTier (tierOf).
+export const tierOf = (stored, mem) => getTier({ getItem: () => stored }, mem);
+export function expectedScale(r, tier) {
+  const q = Q[tier], f = r && q && r.cw > 0 && r.ch > 0 && r.dpr > 0 ? fit(r.cw, r.ch, r.dpr, q.scale)[0] / (r.cw * r.dpr) : NaN;
+  return Number.isFinite(f) && f > 0 ? f : NaN;
+}
+export const expectedText = (t) => (Number.isFinite(t) && Math.abs(t - 1) > 0.0005 ? ` (expected ${t.toFixed(2)})` : '');
+// Settle decision, pure. readings = [{ t (ms since the wait began), scale }] in order; limitMs = the --settle value; target = the expected full scale (default 1; NaN = unknown, treated as 1). { done, settled, ms, scale }: done when scale reached SETTLE_FULL x target (settled), the wait is disabled (limit 0: done, settled null),
 // or the last reading is at/after the limit (not settled). Not done = keep polling.
-export function settleDecision(readings, limitMs) {
+export function settleDecision(readings, limitMs, target = 1) {
   const last = readings.length ? readings[readings.length - 1] : { t: 0, scale: NaN };
   if (!(limitMs > 0)) return { done: true, settled: null, ms: 0, scale: last.scale };
-  if (last.scale >= SETTLE_FULL) return { done: true, settled: true, ms: Math.round(last.t), scale: last.scale };
+  if (last.scale >= SETTLE_FULL * (Number.isFinite(target) && target > 0 ? target : 1)) return { done: true, settled: true, ms: Math.round(last.t), scale: last.scale };
   if (last.t >= limitMs) return { done: true, settled: false, ms: Math.round(last.t), scale: last.scale };
   return { done: false, settled: false, ms: Math.round(last.t), scale: last.scale };
 }
@@ -29,7 +38,7 @@ export function msDecision(readings, limitMs = MS_SETTLE_MS) {
   return { done: false, recovered: false, ...r };
 }
 export const msText = (d) => (d.done && !d.recovered ? `ms/frame not recovered after ${d.ms} ms` : '');
-export const overloadTag =(ms) => (Number.isFinite(ms) && ms > OVERLOAD_MS ? 'OVERLOADED' : '');
+export const overloadTag = (ms) => (Number.isFinite(ms) && ms > OVERLOAD_MS ? 'OVERLOADED' : '');
 export const DEFAULT_SEED = 1; // the maze of the measure walk and of the default room views; pose pages use it too unless --seed=N says otherwise
 // The options shots.mjs reads from argv (A = process.argv.slice(2)). Moved as-is from shots.mjs; the one change: --poses without --seed loads seed DEFAULT_SEED instead of a random maze per page.
 export function parseArgs(A) {
