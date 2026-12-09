@@ -412,7 +412,7 @@ let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*ma
 let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
 return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*select(GLOWK,3.3,hl)+sg.h.w*u.amb.rgb*(.4+.6*o.x)),dl);}
 // ---- additive sprites per live room (render.js draws CAP slots x (fireflies + motes) instances): instances below RP[0].y*RP[0].z are fireflies (RP[0].z per slot), the rest dust motes (RP[0].w per slot). A slot with flags 0 or no firefly spread collapses its sprites.
-struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3}
+struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3,@location(2) @interpolate(flat) h:f32}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
 @vertex fn vq(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->Q{
 let H=RP[0];let nf=u32(H.y*H.z);let T=u32(H.y*(H.z+H.w));let ha=j>=T;let hj=j-select(0u,T,ha);let m=select(j-nf,j,j<nf);let sl=select(m/select(u32(H.w),u32(H.z),j<nf),u32(H.y),ha);let B=1u+sl*9u;let fz=j<nf||(ha&&hj<u32(RP[B+5u].w)); // ha: the great hall's instances come after every room's (j >= T): its firefly count (v1's NFF, in its block's RP[B+5].w) on its 64 anchors (RP after the hall block), then its motes
@@ -429,14 +429,15 @@ let L=RP[B];let O=RP[B+1u];r0=.0028+.005*h1(j,5u);cl=vec3(.75,.88,1.);
 let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5); // the hall's local frame (world = local + D): v1's motes sit around (16 +- 7, 17, .5 +- 4) minus the moon ray, kept in 0.2 < y < 17, |x| < 23 (v1 shaders.js:402-404)
 w=select(L.xyz+vec3((h1(j,6u)*2.-1.)*(L.w+.3),.05,(h1(j,7u)*2.-1.)*(O.w+.3))+u.moon.xyz*h1(j,8u)*(O.y-L.y)/u.moon.y,vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D,ha)+vec3(.5*sin(t*.07+ph.x)+.15*sin(t*.19+ph.y),.4*sin(t*.05+ph.y),.5*cos(t*.06+ph.z));
 PX=vec2(f32(j&255u),f32(j>>8u));let q=w-D;
-b=select(3.,2.,ha)*select(1.,step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.),ha)*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
+let rc=min(max(min(11.5+sqrt(max(28.6225-q.z*q.z,0.))-q.y,5.35-abs(q.z)),(1.-length((q-vec3(16.,17.,.5))/vec3(7.4,6.,5.2)))*5.2),23.5-abs(q.x)); // v1's fade near rock (ss(1,2.8,-dd), shaders.js:404) without the density: the hall's clearance in its local frame: the nave's barrel vault (centre y 11.5, radius 5.35), its walls, its ends (x +-23.5), and the roof breach (the ellipsoid at 16, 17, .5 of hall.js) as open air
+b=select(3.,2.,ha)*select(1.,step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.)*ss(1.,2.8,rc),ha)*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
 let ds=length(w-u.cam.xyz);let pw=u.F.w*ds;
 if !fz{b=b*ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)*(1.-ss(16.,40.,ds));}
 let r=clamp(r0,pw*select(2.6,1.4,ha),pw*4.5);b=b*min(1.,r0*r0/(r*r));
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
 let wp=w+(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y)*r;
-var o=Q(u.vp*vec4(wp,1.),c,cl*b);if b<.01{o.p=vec4(2.,2.,2.,1.);}return o;}
-@fragment fn fq(i:Q)->@location(0) V4{let m=max(1.-dot(i.c,i.c),0.);return vec4(i.k*(pow(m,8.)*4.+m*m*1.1),0.);}
+var o=Q(u.vp*vec4(wp,1.),c,cl*b,select(0.,1.,ha));if b<.01{o.p=vec4(2.,2.,2.,1.);}return o;}
+@fragment fn fq(i:Q)->@location(0) V4{let m=max(1.-dot(i.c,i.c),0.);return vec4(i.k*select(pow(m,8.)*4.+m*m*1.1,pow(m,2.5),i.h>.5),0.);} // the hall's sprites (flag h) keep v1's shape (shaders.js:413)
 // ---- night sky: drawn at depth 1 only where no geometry covers it. Stars are world-space 3-D cells (jittered, sized by the pixel footprint), moon disc + halo sit exactly on the moon vector.
 struct K{@builtin(position) p:V4,@location(0) d:V2}
 @vertex fn vk(@builtin(vertex_index) k:u32)->K{let x=f32((k<<1u)&2u)*2.-1.;let y=f32(k&2u)*2.-1.;return K(vec4(x,y,1.,1.),vec2(x,y));}

@@ -264,6 +264,20 @@ const run = async (t) => {
       assert.ok(W.includes(x), x);
     assert.equal(src('quality.js').match(/NFF = (\d+)/)[1], '260', 'v1 NFF'); assert.ok(W.includes('cl=vec3(1.,.62,.2)') && W.includes('b=7.*ss(.3,.9,'), 'v1 firefly colour and blink');
   });
+  // F5b: the hall's sprites (v1 shaders.js:404 fade near rock, :413 shape): the hall's instances (j >= every room's) carry a flat flag to the fragment stage, which selects v1's shape; the motes fade with an analytic clearance of the hall's real section
+  await t('hall fidelity F5b: hall sprites use v1\'s fragment shape (flag on exactly the hall instance range) and v1\'s ss(1,2.8) fade with the hall\'s own section constants', () => {
+    const W = SOLID_WGSL, rn = src('render.js');
+    assert.ok(W.includes('@location(1) @interpolate(flat) k:V3,@location(2) @interpolate(flat) h:f32}') && W.includes('let ha=j>=T;') && W.includes('let T=u32(H.y*(H.z+H.w));'), 'ha = every instance after the rooms\' CAP * (fireflies + motes)');
+    assert.ok(W.includes('c,cl*b,select(0.,1.,ha));') && W.includes('return vec4(i.k*select(pow(m,8.)*4.+m*m*1.1,pow(m,2.5),i.h>.5),0.);}'), 'the flag is ha; the maze keeps its shape, the hall takes pow(m,2.5)');
+    assert.equal(W.split('pow(m,2.5)').length, 2); assert.ok(rn.includes('pass.draw(6, CAP * (FPR + MPR) + hp * (NFF + q.nmt))'), 'the room instances are CAP * (FPR + MPR), the hall\'s NFF + nmt follow');
+    assert.ok(W.includes('step(abs(q.x),23.)*ss(1.,2.8,rc),ha)') && W.includes('let rc=min(max(min(11.5+sqrt(max(28.6225-q.z*q.z,0.))-q.y,5.35-abs(q.z)),(1.-length((q-vec3(16.,17.,.5))/vec3(7.4,6.,5.2)))*5.2),23.5-abs(q.x));'), 'clearance fade on the hall motes only (inside the ha branch)');
+    // the section constants against the hall's own records (nave box, barrel vault, the large breach ellipsoid)
+    const { prims, count } = hallPrims({ top: 3.25, apse: 0.9, seed: 1 }), rec = (i) => Array.from(prims.slice(i * STRIDE, i * STRIDE + STRIDE)), near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+    assert.ok(near(rec(0).slice(4, 7), [0, 5.75, 0]) && near(rec(0).slice(8, 11), [23.5, 5.75, 5.35]), 'nave box: half length 23.5, half width 5.35, height 11.5');
+    assert.ok(near(rec(1).slice(4, 7), [0, 11.5, 0]) && near(rec(1).slice(8, 11), [5.35, 0, 23.5]) && Math.abs(28.6225 - 5.35 * 5.35) < 1e-9, 'barrel vault: centre y 11.5, radius 5.35');
+    let br = null; for (let i = 0; i < count; i++) { const r = rec(i); if (r[0] == ELL && near(r.slice(8, 11), [7.4, 6, 5.2])) br = r; }
+    assert.ok(br && Math.abs(br[4] - 16) <= 0.4 + 1e-9 && br[5] == 17 && Math.abs(br[6] - 0.5) <= 0.4 + 1e-9, 'the breach ellipsoid centre (16 +- .4, 17, .5 +- .4), radii 7.4 6 5.2');
+  });
   // F5a: the hall's stone terms are v1's (97kb-giant/src/shaders.js: 265 bond, 269 rubble mr .5, 279 sB .9, 288 groove -.04, 294 crack .3, 307-309 stain, 321 tint, 324 groove albedo, 302 wet): keyed on the hall flag, the maze keeps its retuned values
   await t('hall fidelity F5a: rubble roughness, bond scale, sB scale, groove depth, crack step, stain mask and tint, groove albedo and the wet gate carry v1\'s values on the hall flag; the maze text is unchanged', () => {
     const W = SOLID_WGSL, strip = (s) => {
