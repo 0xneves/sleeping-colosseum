@@ -390,14 +390,13 @@ struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2
 let a=IN[j*3u];let s=IN[j*3u+1u];let q=IN[j*3u+2u];let g=GM[k*2u];let h=GM[k*2u+1u];let kd=floor(s.z);let t=u.amb.w;let ph=a.w*6.28;
 var am=.05;if(kd!=1.&&kd<3.){am=.07;}if(kd>3.5){am=0.;}if(kd==3.&&sg.h.w>.5){am=.015;}
 let wv=vec3(sin(t*.8+ph-a.x*.3),0.,.6*sin(t*1.3+ph+a.z*.4))*(.55+.45*sin(t*.3-a.x*.15))*am*g.w*g.w*s.y;
-let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x)*ss(.5,1.8,length(a.xyz-u.cam.xyz)))+wv; // flora within ~1.8 m of the eye shrinks to its root: nothing fills the foreground
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;let p=a.xyz+qr(q,g.xyz*vec3(s.x,s.y,s.x)*select(ss(.5,1.8,length(a.xyz-u.cam.xyz)),1.,hl))+wv; // flora within ~1.8 m of the eye shrinks to its root: nothing fills the foreground (not the hall's: v1 has no shrink)
 return F(u.vp*vec4(p,1.),p,qr(q,h.xyz),vec2(g.w,h.w),vec2(a.w,s.z));}
 @fragment fn ff(i:F)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let dl=length(d);let e=d/dl;var n=normalize(i.n);n=n*select(-1.,1.,dot(n,-e)>=0.);
 let kd=floor(i.m.y);let tn=fract(i.m.y)*1.001;let hh=i.m.x;let h=i.c.x;let mt=i.c.y;let L=u.moon.xyz;let hl=(u32(RP[rb()+2u].w)&16u)>0u; // hl: the great hall's plants and fungi are v1's fixed values (97kb-giant shaders.js:371-389), whatever the maze: no palette comes from the END's hash
 var al=mix(select(vec3(.03,.075,.038),vec3(.016,.05,.026),hl),select(vec3(.1,.12,.04),vec3(.07,.09,.026),hl),fract(tn*3.1+hh*.5)*(.4+.5*h));al=mix(al,vec3(.045,.064,.05),step(.68,fract(hh*5.1))*.8);al=mix(al,vec3(.12,.078,.03),step(.93,fract(hh*9.7+tn)));
 if(kd==3.&&sg.h.w>.5){al=vec3(.05,.04,.03)*(.5+fract(hh*5.));}
-if select(false,true,hl){al=mix(al,V3(dot(al,vec3(.3,.5,.2))),.4)*.8;}
 var ao=mix(.3,1.,ss(0.,.55,h));
 if(mt>.5){al=mix(mix(vec3(.3,.29,.26),vec3(.2,.15,.32),ss(.3,.36,tn)),vec3(.36,.26,.07),ss(.64,.7,tn));ao=1.;}
 if(mt>1.8){al=vec3(.5,.26,.04);}
@@ -407,10 +406,11 @@ let cc=select(vec3(.26,.58,.55),vec3(.38,.25,.6),tn>.5);let em=select(select(sel
 return vec4(cc*em*(1.+.3*fract(hh*7.))*(.5+.5*clamp(n.y*.7+.4,0.,1.)),dl);}
 let sh=msh(p+n*.06)*ss(.1,.4,o.y);
 let df=dot(n,L);let tr=max(-df,0.)*.5+pow(max(dot(e,L),0.),3.)*.6*(1.-max(df,0.));
-let key=u.mc.rgb*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
-let amb=mix(u.amb.rgb,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*select(2.6,1.8,hl);
+let fk=select(u.mc.rgb,vec3(1.27,1.23,1.18),hl);let fa=select(u.amb.rgb,vec3(.11,.19,.29),hl); // fk, fa: v1's key colour and ambient (light.js V1) on the hall's plants; the maze keeps the page-wide uniforms
+let key=fk*sh*(al*max(df,0.)+al*vec3(.9,1.4,.5)*1.3*tr);
+let amb=mix(fa,vec3(.17),.55)*(1.9+.6*o.x)*mix(.7,1.,n.y*.5+.5)*(.4+.6*max(o.x,o.y))*ao*al*select(2.6,1.8,hl);
 let sp=pow(max(dot(n,normalize(L-e)),0.),24.)*.12*sh;
-return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*select(GLOWK,3.3,hl)+sg.h.w*u.amb.rgb*(.4+.6*o.x)),dl);}
+return vec4(key+amb+fk*sp+al*(glc(og)*select(GLOWK,3.3,hl)+sg.h.w*fa*(.4+.6*o.x)),dl);}
 // ---- additive sprites per live room (render.js draws CAP slots x (fireflies + motes) instances): instances below RP[0].y*RP[0].z are fireflies (RP[0].z per slot), the rest dust motes (RP[0].w per slot). A slot with flags 0 or no firefly spread collapses its sprites.
 struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3,@location(2) @interpolate(flat) h:f32}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
