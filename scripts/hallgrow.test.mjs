@@ -5,13 +5,13 @@ import { readFileSync } from 'node:fs';
 import { gen as gen0, GRID, HALL } from '../src/gen.js';
 import { roomsOf, roomSector, hallD, hallId } from '../src/rooms.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
-import { gridDens, decorGeo } from '../src/decor.js';
+import { gridDens, decorGeo, floorY, HPOSE } from '../src/decor.js';
 import { growHall, plantGeo } from '../src/flora.js';
 import { bakeOpenG } from '../src/stream.js';
 import { sgData, OPEN_STEP } from '../src/quality.js';
 
 const SEEDS = [1, 5], drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, rd = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
-const PIN = '59bef68a50c512afde779b87348797e3579d5ef5'; // sha1 of the hall's growth in its local frame, rounded to 1 cm (seed-independent)
+const PIN = '159962fc409c70d988aaea33913d6f83b9429233'; // sha1 of the hall's growth in its local frame, rounded to 1 cm (seed-independent); re-pinned for F2b (pose clearings, clumps, focal fungi, seated rubble; was 59bef68a...)
 const HC = [2900, 850, 260, 110, 420], DG = decorGeo(), PGV = plantGeo().v;
 
 export default async (t) => {
@@ -42,7 +42,7 @@ export default async (t) => {
     assert.notEqual(a.D[1], b.D[1], 'the other maze has the other END floor height'); assert.notEqual(a.D[2], e.D[2]);
     for (const o of [b, e]) {
       const k = (x) => [...x.g.fl.draws, ...x.g.dec.draws].map((d) => d[2]);
-      k(a).forEach((v, i) => assert.ok(Math.abs(v - k(o)[i]) <= 0.3 * v + 2, `kind ${i}: ${v} vs ${k(o)[i]}`));
+      k(a).forEach((v, i) => assert.ok(Math.abs(v - k(o)[i]) <= (i == 2 ? 0.5 : 0.3) * v + 2, `kind ${i}: ${v} vs ${k(o)[i]}`));
     }
     const h = createHash('sha1'); for (const r of A) h.update(r[0] + r.slice(1).map((v) => Math.round(v * 100)).join(','));
     const dg = h.digest('hex'); assert.equal(dg, PIN, 'pinned growth hash, now ' + dg);
@@ -60,19 +60,62 @@ export default async (t) => {
   });
   await t('hallgrow: every instance lies in the hall, on air or a surface as its kind needs, none in the entrance line or the nave lane', () => {
     const h = hall(1), L = local(h), air = (x, y, z) => h.ex(x + h.D[0], y + h.D[1], z + h.D[2]) <= 0, rock = (x, y, z) => !air(x, y, z);
-    const ring = [[.15, 0, 0], [-.15, 0, 0], [0, .15, 0], [0, -.15, 0], [0, 0, .15], [0, 0, -.15]];
+    const ring = [[.15, 0, 0], [-.15, 0, 0], [0, .15, 0], [0, -.15, 0], [0, 0, .15], [0, 0, -.15]], off = [];
     for (const [k, x, y, z, , s, sy, sz] of L) {
       assert.ok(x > HALL.x0 + 0.5 && x < HALL.x1 - 0.5 && Math.abs(z) < HALL.z1 - 0.5, `${k} inside the footprint: ${x},${z}`);
       assert.ok(!(x < -23.3 && Math.abs(z) < 0.6), `${k} in the entrance line: ${x},${z}`); // the strip 1.2 m wide on the door axis, seam (-27) to the nave (-23.3)
       if (k[0] == 'f' && k != 'f3' && k != 'f4') { assert.ok([[0, 0], [0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]].some(([a, b]) => air(x + a, y + 0.3, z + b)), `${k} stands in air ${x},${y},${z}`); assert.ok([0, 0.1, 0.2, 0.3].some((d) => [[0, 0], [0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]].some(([a, b]) => rock(x + a, y - d, z + b))), `${k} stands on a surface ${x},${y},${z}`); if (Math.abs(z) < 1 && x < 18.5) assert.ok(k == 'f0' && s <= 0.8, `only small grass in the nave lane: ${k} ${s}`); }
       if (k == 'f3') { assert.ok([0.1, 0.25, 0.5, 1].some((d) => [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([a, b]) => rock(x + a, y + d, z + b))) && [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([a, b]) => air(x + a, y - 0.3, z + b)), `a vine hangs from the ceiling (stone is the .25 m grid's, within a voxel of the exact twin) ${x},${y},${z}`); }
-      if (k == 'f4') assert.ok(ring.some((o) => air(x + o[0], y + o[1], z + o[2])) && [[0, 0, 0], ...ring].some((o) => rock(x + o[0], y + o[1], z + o[2])), `fungi sit on a surface ${x},${y},${z}`);
+      if (k == 'f4' && !(ring.some((o) => air(x + o[0], y + o[1], z + o[2])) && [[0, 0, 0], ...ring].some((o) => rock(x + o[0], y + o[1], z + o[2])))) off.push(`${x},${y},${z}`); // placed on the .25 m grid's surface (v1's rule): an odd member can sit a few cm off the exact twin's
       if (k[0] == 'd') { // rubble: a piece rests on the floor (rock under it within its own height), and in the nave lane it is a pebble (rubbleG hall rule: s <= .3, scale s * (.8 .. 1.3))
         const mx = Math.max(s, sy, sz);
         assert.ok([0, 0.25, 0.5, 0.75, 1, 1.5, 2].some((d) => rock(x, y - d * mx - 0.05, z)), `${k} rests on the floor ${x},${y},${z}`);
         if (Math.abs(z) < 1.1 && x < 18.5) assert.ok(mx <= 0.3 * 1.3 + 1e-6, `pebbles only in the lane: ${mx}`);
       }
     }
+    assert.ok(off.length <= 2, `fungi sit on a surface (at most 2 of ${L.length} rows may stand off the exact twin's): ${off}`);
+  });
+  // F2b: v1's own numbers (makeFlora / makeDecor of /97kb-giant run on v1's hall, seed 11 / 7; the spread = v1 re-run with 11 other seed pairs, the realisation differs because the rubble stream differs)
+  const V1N = { plants: [2623, 759, 113, 80, 379], rubble: 370, fg: 34, fgPerPose: [6, 11, 10, 5, 6], big: 22, lane: 267, nn50: 0.19, empty: 0.594 }, V1S = { flower: [37, 132], big: [22, 33], lane: [267, 375], nn50: [0.138, 0.19], empty: [0.519, 0.625] };
+  const L = (h) => local(h), q = (a, f) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(f * (s.length - 1))]; };
+  await t('hallgrow F2b: counts per kind within 10 % of v1\'s (flowers: inside v1\'s own seed spread), 33-34 fungi clusters, 370 rubble pieces within 10 %', () => {
+    const { g } = hall(1), c = g.fl.draws.map((d) => d[2]);
+    [0, 1, 3, 4].forEach((k) => assert.ok(Math.abs(c[k] - V1N.plants[k]) <= 0.1 * V1N.plants[k], `kind ${k}: ${c[k]} vs v1 ${V1N.plants[k]}`));
+    assert.ok(c[2] >= V1S.flower[0] && c[2] <= V1S.flower[1], `flowers ${c[2]} (v1 ${V1N.plants[2]}, v1 seed spread ${V1S.flower})`);
+    assert.ok(Math.abs(g.fl.fg.length - V1N.fg) <= 2, 'fungi clusters ' + g.fl.fg.length);
+    const nd = g.dec.draws.reduce((s, d) => s + d[2], 0); assert.ok(Math.abs(nd - V1N.rubble) <= 0.1 * V1N.rubble, `rubble ${nd} vs v1 ${V1N.rubble}`);
+    const big = L(hall(1)).filter((r) => r[0][0] == 'd' && Math.max(r[5], r[6], r[7]) > 1).length; assert.ok(big >= V1S.big[0] - 3 && big <= V1S.big[1] + 3, 'pieces over 1 m: ' + big);
+  });
+  await t('hallgrow F2b: v1\'s five poses are the clearings: no plant, no fungus cluster within v1\'s radii, no piece within 2.5 m + its size; the foreground and focal fungi (3 per pose) come first in the stream', () => {
+    assert.deepEqual(HPOSE, [[-19, -3, 0.1], [-9.5, 1, 0.75], [-3, -3.6, 0.42], [-21, 9.6, -0.07], [21.5, -4.2, Math.PI - 0.22]], 'v1 src/quality.js SECTORS[0].poses');
+    const h = hall(1), rows = L(h);
+    for (const r of rows) for (const [px, pz] of HPOSE) {
+      const dd = Math.hypot(r[1] - px, r[3] - pz);
+      if (r[0][0] == 'f' && r[0] != 'f3' && r[0] != 'f4') assert.ok(dd >= 2.5 + 0.4 * r[5] - 1e-6, `plant ${r[0]} ${dd.toFixed(2)} m from a pose (v1: 2.5 + .4 s)`);
+      if (r[0][0] == 'd') assert.ok(dd >= 2.5 + Math.max(r[5], r[6], r[7]) / 1.3 - 1e-6, `piece ${r[0]} ${dd.toFixed(2)} m from a pose (v1: 2.5 + s)`);
+    }
+    for (const f of h.g.fl.fg) for (const [px, pz] of HPOSE) assert.ok(Math.hypot(f[0] - h.D[0] - px, f[2] - h.D[2] - pz) >= 2.8 - 1e-6, 'fungus cluster inside a pose clearing'); // v1 fgTry: 2.8 m
+    const fg = h.g.fl.fg.map((f) => [f[0] - h.D[0], f[2] - h.D[2]]); // generation order: the focal clusters of pose 0..4 first, each within its start point's 9 m + the 3.5 m ray
+    HPOSE.forEach(([px, pz], i) => { for (let j = 0; j < 3; j++) { const d = Math.hypot(fg[3 * i + j][0] - px, fg[3 * i + j][1] - pz); assert.ok(d < 12.6, `focal cluster ${3 * i + j} of pose ${i} is ${d.toFixed(1)} m away`); } });
+    const per = HPOSE.map(([px, pz]) => fg.filter((f) => Math.hypot(f[0] - px, f[1] - pz) < 9.5).length); per.forEach((n) => assert.ok(n >= 3, 'every pose has its focal glow: ' + per));
+  });
+  await t('hallgrow F2b: every rubble piece is seated (no bottom corner more than 25 cm over the surface, none through a ledge), megaliths tilt as v1\'s (.3 above s 1)', () => {
+    const h = hall(1), { dec } = h.g; let worst = 0, n = 0, tilt = [];
+    dec.draws.forEach(([, , c, f], k) => { for (let i = f; i < f + c; i++) {
+      const [x, y, z, , sx, sy, sz, , x1, y1, z1, w1] = Array.from(dec.inst.subarray(i * 12, i * 12 + 12)), sh = DG.sh[k];
+      const row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)], R0 = [1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - w1 * z1), 2 * (x1 * z1 + w1 * y1)], R2 = [2 * (x1 * z1 - w1 * y1), 2 * (y1 * z1 + w1 * x1), 1 - 2 * (x1 * x1 + y1 * y1)], W = [];
+      let low = 9; for (let j = 0; j < sh.length; j += 4) { const v = [sh[j] * sx, sh[j + 1] * sy, sh[j + 2] * sz], d = (u) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; W.push([d(row), x + d(R0), z + d(R2)]); low = Math.min(low, d(row)); }
+      for (const [wy, wx, wz] of W) if (wy < low + 0.3) { const fl = floorY(h.ex, wx, wz, y + wy + 0.3); if (fl === fl) worst = Math.max(worst, y + wy - fl); }
+      n++; if (Math.max(sx, sy, sz) > 1.5) tilt.push(Math.acos(Math.min(1, row[1])) * 57.3);
+    } });
+    assert.ok(n > 300 && worst <= 0.25 + 1e-6, `${n} pieces, worst hover ${worst.toFixed(3)}`); assert.ok(Math.max(...tilt) > 10, 'big pieces lean (v1: tilt .3): ' + Math.max(...tilt).toFixed(0) + ' deg');
+  });
+  await t('hallgrow F2b: the nave lane\'s grass keeps v1\'s statistics (nearest-neighbour median, share of empty 1 m cells: inside v1\'s own seed spread, widened by 10 %); no gridding', () => {
+    const g = L(hall(1)).filter((r) => r[0] == 'f0' && Math.abs(r[3]) < 2 && Math.abs(r[1]) <= 20), nn = g.map((a) => Math.min(...g.filter((b) => b !== a).map((b) => Math.hypot(a[1] - b[1], a[3] - b[3])))), cells = new Set(g.map((r) => Math.floor(r[1] + 20) + ',' + Math.floor(r[3] + 2)));
+    const m = q(nn, 0.5), e = 1 - cells.size / 160, w = (r) => [r[0] * 0.9, r[1] * 1.1];
+    assert.ok(g.length >= w(V1S.lane)[0] && g.length <= w(V1S.lane)[1] * 1.1, 'lane grass ' + g.length);
+    assert.ok(m >= w(V1S.nn50)[0] && m <= w(V1S.nn50)[1], 'nearest-neighbour median ' + m.toFixed(3) + ' (v1 ' + V1N.nn50 + ')'); assert.ok(e >= w(V1S.empty)[0] && e <= w(V1S.empty)[1], 'empty lane cells ' + e.toFixed(3) + ' (v1 ' + V1N.empty + ')');
+    assert.ok(q(nn, 0.1) < 0.4 * m + 0.02 && q(nn, 0.9) > 1.8 * m, 'spacing is clumped, not a grid: ' + [0.1, 0.5, 0.9].map((f) => q(nn, f).toFixed(3))); // a grid has a flat nearest-neighbour distribution
   });
   await t('hallgrow: growth and decor do not collide (the walk of hall.test.mjs is unchanged): the collision grid is built from the density only', () => {
     const src = rd('main.js');

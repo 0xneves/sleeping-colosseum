@@ -194,12 +194,12 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 // nz=(patch noise, ragged-edge noise); o = openness/occlusion (1 now; the light slice multiplies its AO in); j = joint-ness 0..1.
 fn mossM(p:V3,n:V3,d:f32,nz:V2,o:f32,j:f32)->f32{
 let top=ss(.5,.95,n.y);let fl=top*(1.-ss(.1,.4,p.y));let vt=1.-top;
-let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+(.1+.5*hr(RP[rb()+2u].z,3.,9.))*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))+.12*fl*ss(.54,.68,nz.x)*(.3+.7*hr(RP[rb()+2u].z,5.,9.));
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+select(.1+.5*h1,.5,hl)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*select(1.,0.,hl)+fl*select(.12*ss(.54,.68,nz.x)*(.3+.7*h2),.25*ss(.48,.62,nz.x),hl); // the great hall (hl, flag 16) takes v1's joint, floor-edge and no pool-wall terms
 return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
 let u0=sg.h.w*step(sg.h.w,.5);let k8=(u32(RP[rb()+2u].w)&8u)>0u;let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0))*select(1.,step(p.y,RP[rb()+2u].x-.1),k8); // the undercroft floor (lift .45) lies at 1.5 m: wetter there; flag 8 (the cistern): the sunk basin floor is all water, its causeway and rim dry
-let th=select(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5)-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo),-1.,k8); // moonlit floor stays dry
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;let hbx=RP[rb()+6u];let th=select(select(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5),.69,hl)-.5*u0-.2*d-.1*j+.3*(1.-ss(select(1.,5.,hl),select(4.5,13.,hl),length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo)+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*select(0.,1.,hl),-1.,k8); // hl: the great hall's v1 puddle base, radius and wall-side term (its z 0 = the cell's mid z) // moonlit floor stays dry
 return vec2(ss(th-.04,th+.24,nz),ss(th-.24,th,nz))*fl;}
 fn bump(n:V3,p:V3,g:V2)->V3{
 let dx=dpdx(p);let dy=dpdy(p);let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
@@ -339,20 +339,20 @@ var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,p.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
 al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
-let fg=u32(RP[rb()+2u].w);let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
+let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let hx=RP[rb()+6u].x; // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
 al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),vec3(.46,.48,.52),st)*(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.));
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
 al=mix(al,vec3(.3,.27,.16),lich*.4*select(1.,0.,sD.b>.35));
 al=al*(1.-.85*crack*amp)*mix(1.,(.1+.15*sg.h.w)*(.6+1.3*hr(RP[rb()+2u].z,6.,5.)),gd*amp);al=al*(1.+flr*gd*.9*ss(.5,.7,sC.g)*aC);
 // moss: deep olive where thick, yellow-green only at thin edges, tonal patches
 let thin=1.-ss(.15,.75,mo);
-let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
+let mh=sB.g*.6+sA.b*.4;let mc=mix(mix(vec3(.034,.058,.02),vec3(.08,.085,.026),mh),mix(select(vec3(.07,.11,.045),vec3(.09,.14,.035),hl),select(vec3(.11,.115,.05),vec3(.17,.14,.045),hl),mh),thin*(.45+.55*rg))*(.7+.6*mix(.5,sC.a,aC))*(.85+.3*sB.a);
 al=mix(al,mc,ss(0.,.6,mo)*.9);
 al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
 let sh=msb(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))),.004*(1.-clamp(nl,0.,1.)))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),sg.h.w);
-let hl=(fg&16u)>0u;let kc=select(u.mc.rgb,vec3(1.27,1.23,1.18),hl);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(select(u.amb.rgb,vec3(.11,.19,.29),hl),vec3(.19),.55*sg.h.w); // hl: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1); every maze fragment keeps the page-wide uniforms
+let kc=select(u.mc.rgb,vec3(1.27,1.23,1.18),hl);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(select(u.amb.rgb,vec3(.11,.19,.29),hl),vec3(.19),.55*sg.h.w); // hl: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1); every maze fragment keeps the page-wide uniforms
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*(select(1.4+.9*oc.y,1.85+.5*oc.y,hl)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
@@ -381,7 +381,7 @@ return R(u.vp*vec4(p,1.),p,vec2(a.w,s.w));}
 @fragment fn fi(i:R)->@location(0) V4{
 PX=i.p.xy;let p=i.w;let d=p-u.cam.xyz;let a=dpdx(p);let b=dpdy(p);G=log2(sqrt(length(a)*length(b))*64.+1e-6);
 var n=normalize(cross(a,b));n=n*-sign(dot(n,d));
-n=normalize(n+(tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3);let v=vor(p*2.2);return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y),0.);} // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
+let hl=(u32(RP[rb()+2u].w)&16u)>0u;n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*select(1.,0.,hl));let v=vor(p*2.2);return shade(p+vec3(0.,select(.2,0.,hl),0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*select(.5,1.,hl),mix(select(.5,.3,hl),1.,ss(0.,select(.3,.9,hl),p.y-i.m.y)),select(.9,.3,hl))+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*select(1.,0.,hl),0.);} // hl: the great hall's rubble is v1's call (shaders.js:362 there: no lift, no normal noise, mr .3 = v1's darkening, damp and ao) // lifted 0.2 m: occ() marches the room field, and a piece 5-30 cm tall sits inside the floor's contact shadow (every side face ~0.3 occlusion = ambient x 0.06, near black); mr .9 (not .3): the .3 darkened every piece by rk, x0.42 on tops
 // Foliage (src/flora.js): same IN (3 vec4 per instance: pos,hash | scale,length,kind+tint | quat) but its own buffers, GM = 2 vec4 per vertex (pos,u | normal,material). Kinds 0 grass 1 fern 2 flower 3 vine; add kinds (fungi) by branching on kd.
 struct F{@builtin(position) p:V4,@location(0) w:V3,@location(1) n:V3,@location(2) c:V2,@location(3) @interpolate(flat) m:V2}
 @vertex fn vf(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->F{

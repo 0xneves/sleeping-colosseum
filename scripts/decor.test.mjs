@@ -94,6 +94,6 @@ export default async (t) => {
     assert.ok(n >= 20, 'drums ' + n); assert.ok(hv <= 0.06, 'a log hovers ' + hv); assert.ok(sk >= -0.12, 'a log sinks ' + -sk);
   });
   await t('decor.light: the instanced block shader probes the room field from 0.2 m above the piece (a 5-30 cm piece sits inside the floor contact shadow otherwise: near-black side faces)', () => {
-    assert.match(SOLID_WGSL, /fn fi\([^]*?return shade\(p\+vec3\(0\.,\.2,0\.\)/);
+    assert.match(SOLID_WGSL, /fn fi\([^]*?return shade\(p\+vec3\(0\.,select\(\.2,0\.,hl\),0\.\)/); // the great hall's rubble is v1's call (no lift, F2b): the maze keeps the 0.2 m
   });
 };

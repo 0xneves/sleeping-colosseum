@@ -139,14 +139,14 @@ const run = async (t) => {
     assert.ok(W.includes('let hl=(fg&16u)>0u;'));
     for (const x of [sel('u.mc.rgb', v3(V1.MC)), sel('u.amb.rgb', v3(V1.AMB)), sel(`1.4+.9*oc.y`, `${wf(V1.AMB_K[0])}+${wf(V1.AMB_K[1])}*oc.y`), sel('vec3(1.,.96,.88)', v3(V1.BOUNCE_COL)), sel('u.fog.w', wf(V1.BOUNCE)), sel('.6', wf(V1.BOUNCE_FALL)), sel('.55+.45*oc.x', `${wf(V1.AMB2[0])}+${wf(V1.AMB2[1])}*oc.x`)]) assert.ok(W.includes(x), x);
     // take every select(maze, hall, hl) back to its first argument: what is left must be the 4f79252 text, so a maze fragment (flag without bit 16) runs exactly its old expressions
-    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a /* a selected sum is a parenthesised coefficient */).replace('let hl=(fg&16u)>0u;let kc=u.mc.rgb;', '').replace(/\bkc\b/g, 'u.mc.rgb');
+    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a /* a selected sum is a parenthesised coefficient */).replace('let hl=(fg&16u)>0u;', '').replace('let kc=u.mc.rgb;', '').replace(/\bkc\b/g, 'u.mc.rgb');
     for (const x of ['let key=u.mc.rgb*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(u.amb.rgb,vec3(.19),.55*sg.h.w);', 'let amb=ab*((1.4+.9*oc.y)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);',
       'let bo=u.mc.rgb*vec3(1.,.96,.88)*u.fog.w*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*.6)*oc.x;', 'sg.h.w*ab*(.55+.45*oc.x)*(.8+.4*n.y))+u.mc.rgb*sp;']) assert.ok(maze.includes(x), 'maze expression changed: ' + x);
   });
   await t('hall fidelity F3a: specular scale, no key+bounce desaturation and the pool\'s ambient follow the hall flag; the maze text is the pinned reference; the shadow kernel and the shaft tap are the hall\'s only', () => {
     const W = SOLID_WGSL, P = POST_WGSL, sel = (a, b) => `select(${a},${b},hl)`;
     for (const x of [`mix(${sel('.022', wf(V1.SPEC[0]))},${sel('.12', wf(V1.SPEC[1]))},ws)`, `.2))),${sel('.55', '0.')})+`, `let ha=${sel('u.amb.rgb', v3(V1.AMB))};`]) assert.ok(W.includes(x), x);
-    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a).replace('let hl=(fg&16u)>0u;let kc=u.mc.rgb;', '').replace('let ha=u.amb.rgb;', '').replace(/\bha\b/g, 'u.amb.rgb').replace(/\bkc\b/g, 'u.mc.rgb');
+    const arg = '(?:[^(),]|\\([^()]*\\))+', maze = W.replace(new RegExp(`select\\((${arg}),${arg},hl\\)`, 'g'), (_, a) => /\+/.test(a) ? `(${a})` : a).replace('let hl=(fg&16u)>0u;', '').replace('let kc=u.mc.rgb;', '').replace('let ha=u.amb.rgb;', '').replace(/\bha\b/g, 'u.amb.rgb').replace(/\bkc\b/g, 'u.mc.rgb');
     for (const x of ['*mix(.022,.12,ws)*(.4+1.2*sC.g)', 'var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),.55)+', 'let rs=(sky(rf,u.F.w)+u.amb.rgb*.5)*vis+(u.amb.rgb*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis);']) assert.ok(maze.includes(x), 'maze expression changed: ' + x);
     assert.equal(W.split('select(.55,0.,hl)').length, 2); assert.equal(W.split('.14,hl)').length, 2);
     // the shadow kernel: the maze multiplies by vec2(1.) (its .0052 uv, the pinned text in light.test.mjs), the hall by v1's world radius over its own map scale
@@ -217,6 +217,28 @@ const run = async (t) => {
     { const { R, g } = start(); let r; while (!(r = g.next()).done); assert.ok(R.bufs.every((b) => b.destroyed == 1), 'completed: freed'); assert.equal(R.subs, sl.length); }
     { const { R, g } = start(); assert.ok(g.return().done); assert.equal(R.bufs.length, 0, 'not started: nothing allocated'); }
     assert.ok(Math.max(...slabStub().bufs.map((b) => b.size), 0) <= SLAB * 4);
+  });
+  // F2b: the hall's rubble shading, moss terms and puddles are v1's (hall flag only); the maze text, selects taken back to their first argument, is the 1941771 text
+  await t('hall fidelity F2b: decor shading (mr .3, no lift, no normal noise), moss tint / joint / floor-edge / pool-wall terms and puddle constants switch on the hall flag; the maze text is the old one', () => {
+    const W = SOLID_WGSL, strip = (s) => { // balanced-parenthesis select(a,b,hl) -> a (a sum or difference stays parenthesised)
+      for (let i; (i = s.indexOf('select(')) >= 0;) {
+        let d = 0, j = i + 7, a = [], from = j;
+        for (; ; j++) { const c = s[j]; if (c == '(') d++; else if (c == ')') { if (!d) break; d--; } else if (c == ',' && !d) { a.push(s.slice(from, j)); from = j + 1; } }
+        a.push(s.slice(from, j));
+        if (a[2] == 'hl') s = s.slice(0, i) + (/[+-]/.test(a[0].replace(/\([^()]*\)/g, '')) ? `(${a[0]})` : a[0]) + s.slice(j + 1);
+        else s = s.slice(0, i) + 'sELECT(' + s.slice(i + 7); // a select on something else: leave it
+      }
+      return s.replace(/sELECT\(/g, 'select(');
+    };
+    const hall = ['mix(select(vec3(.07,.11,.045),vec3(.09,.14,.035),hl),select(vec3(.11,.115,.05),vec3(.17,.14,.045),hl),mh)', 'select(.1+.5*h1,.5,hl)*j*(1.-.5*fl)', '*select(1.,0.,hl)+fl*select(.12*ss(.54,.68,nz.x)*(.3+.7*h2),.25*ss(.48,.62,nz.x),hl);',
+      'select(select(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5),.69,hl)', 'ss(select(1.,5.,hl),select(4.5,13.,hl),length(p.xz-RP[rb()].xz))', '+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*select(0.,1.,hl),-1.,k8)',
+      'n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*select(1.,0.,hl));', 'shade(p+vec3(0.,select(.2,0.,hl),0.),', 'damp(p)*select(.5,1.,hl),mix(select(.5,.3,hl),1.,ss(0.,select(.3,.9,hl),p.y-i.m.y)),select(.9,.3,hl))+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*select(1.,0.,hl),0.)'];
+    for (const x of hall) assert.ok(W.includes(x), x);
+    const maze = strip(W);
+    for (const x of ['mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh)', '(.1+.5*h1)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*1.+fl*.12*ss(.54,.68,nz.x)*(.3+.7*h2);', 'let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);',
+      '(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5))-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo)+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*0.,-1.,k8)', 'n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*1.);', 'return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*1.,0.);'])
+      assert.ok(maze.includes(x), 'maze expression changed: ' + x);
+    assert.equal(W.split('let hl=(u32(RP[rb()+2u].w)&16u)>0u;').length, 4, 'mossM, wetM and the decor fragment read the flag the way shade does'); // the three functions
   });
 };
 export default run;

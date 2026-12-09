@@ -52,6 +52,7 @@ export const decorGeo = () => {
   sh.forEach((g) => { geo.set(g, o); v.push([g.length / 4, o / 4]); o += g.length; });
   return { geo, v, sh };
 };
+export const HPOSE = [[-19, -3, 0.1], [-9.5, 1, 0.75], [-3, -3.6, 0.42], [-21, 9.6, -0.07], [21.5, -4.2, Math.PI - 0.22]]; // v1's five camera poses (x, z, yaw) in the great hall's local frame: the hall is dressed around them
 export const RCAP = 56; // rubble pieces per room at quality 1 (twice that in the END court)
 // Generator (yield = slice boundary: one per placement attempt, each attempt is bounded work, the exact seating is the costly part). Rubble rests on the room's floor (dens > 0 is rock): a fan under the light well and the moonlit patch, small heaps at the descriptor's rubble anchors, scree along the wall bases, a fallen drum or broken column. Low (<~0.55 m), not collidable, kept off the door corridors and the door-to-door lanes.
 // Returns { inst: F32 (12 f32 each: pos, hash | scale, floorY | quat), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 6] }.
@@ -61,8 +62,8 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
   const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = o.spawn ? [o.spawn.pos[0], o.spawn.pos[2]] : [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
   const lane = (x, z, m) => seg.some(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = mmin(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return mhypot(x - a[0] - dx * t, z - a[1] - dz * t) < 0.7 + m; });
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
-  const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {
-    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || (o.hall ? s > 0.3 && mabs(z) < 1.1 && x < 18.5 : lane(x, z, s * 0.5))) return 0; // the great hall: pebbles only in the nave lane (v1)
+  const add = (x, z, s, k = r() * 5 | 0, t = o.hall && s > 1 ? 0.3 : 0.15, h = U(0, 3.14)) => { // t: v1's tilt, steeper for the great hall's big pieces
+    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || (o.hall ? s > 0.3 && mabs(z) < 1.1 && x < 18.5 || HPOSE.some(([a, b]) => mhypot(x - a, z - b) < 2.5 + s) : lane(x, z, s * 0.5))) return 0; // the great hall: pebbles only in the nave lane, and the five camera poses stay clear (v1)
     const g = floorY(dens, x, z, fy + 1.7);
     if (!(g === g) || dens(x, g + s * 0.6 + 0.12, z) > 0) return 0;
     const sc = k == 5 ? [U(0.9, 1.5), s, s] : [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
@@ -76,7 +77,10 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     for (const [wy, wx, wz] of W) if (wy < low + 0.12 && !seen.has(wy + ',' + wx + ',' + wz) && seen.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, g + 0.5); if (f === f) { wy < low + 0.01 && fs.push([wy, f]); if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
     if (y0 == -9) y0 = g - low; else if (fl && y0 + low - fl > 0.02) return 0;
     if (k == 5 && fs.some(([wy, f]) => y0 + wy - f > 0.07)) return 0; // a log over a dip or a step hovered at one end: refuse the spot
-    out[k].push([x, y0 - Math.max(0.03, mmin(r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1), 0.2 * (hi - low))), z, r(), ...sc, g, ...q]);
+    const yp = y0 - Math.max(0.03, mmin(r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1), 0.2 * (hi - low)));
+    const s2 = new Set(); // the facet fans repeat every corner: test each once
+    if (o.hall) for (const [wy, wx, wz] of W) if (wy < low + 0.3 && !s2.has(wy + ',' + wx + ',' + wz) && s2.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, yp + wy + 0.3); if (f === f && yp + wy - f > 0.25) return 0; } // the great hall: no bottom corner may hang more than 25 cm over the surface (a slab over the heap or a ledge floated)
+    out[k].push([x, yp, z, r(), ...sc, g, ...q]);
     return 1;
   };
   const at = (c, d) => { const a = U(0, 6.28), q = Math.sqrt(r()) * d; return [c[0] + mcos(a) * q, c[1] + msin(a) * q]; }, sz = (big) => big ? 0.15 + 0.4 * r() ** 1.5 : 0.1 + 0.25 * r() ** 2.2;
