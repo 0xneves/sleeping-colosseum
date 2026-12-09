@@ -54,7 +54,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0; // lm = the maze window's light matrix (maze map: every room but the hall); hbx / lh / hd = the hall's own window box, light matrix and "its map needs rendering" (only the hall mesh is drawn into it); hp: the hall is drawable (its beam motes are drawn)
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
-  const rpd = new Float32Array(4 + (CAP + 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
+  const rpd = new Float32Array(4 + (CAP + 1) * RPS + 256), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
   const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
@@ -63,7 +63,8 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main, dec, fl }) => {
     const s = i.hall ? CAP : slots.shift() ?? 0; // the great hall has its own slot past the CAP room slots (header counts, sprite and shaft loops stay on CAP: the maze is drawn exactly as before)
     i.hall || placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
-    park(s, i.hall ? hallBlock(i) : roomBlock(i, main));
+    i.hall && fl.an && rpd.set(fl.an, 4 + (CAP + 1) * RPS); // the hall's 64 firefly anchors (4 f32 each) follow its block: RP[1 + (CAP + 1) * 9 + k]
+    park(s, i.hall ? hallBlock(i, NFF) : roomBlock(i, main));
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
@@ -138,7 +139,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     pass.setPipeline(psh); for (const { bg, n } of SH.values()) pass.setBindGroup(0, bg), pass.draw(n); // far-room shells (no culling: a few hundred triangles each)
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
-    pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR) + hp * MPR); // sprites last, depth-tested against the rooms; the hall's own slot (CAP) adds one slot's motes, numbered after every other mote (the instances before it keep their ids)
+    pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR) + hp * (NFF + q.nmt)); // sprites last, depth-tested against the rooms; the hall's own slot (CAP) adds v1's 260 fireflies then its q.nmt motes, numbered after every room's instances (the instances before them keep their ids)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

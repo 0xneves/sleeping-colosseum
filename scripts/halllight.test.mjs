@@ -97,17 +97,24 @@ const run = async (t) => {
     assert.match(r, /draw\.win = \(box, hb = 0\) => \{ const k = box\.join\(\), h = hb \? hb\.join\(\) : ''; if \(k != wk\) wk = k, \(lm = lightMatrix\(MOON, box\)\), \(dirty = 1\); if \(h != hk\) hk = h, \(hbx = hb\), hb && \(\(lh = lightMatrix\(MOON, hb\)\), \(hd = 1\)\); \};/, 'the maze window never reads the hall box');
     assert.match(r, /U\.set\(lh, 64\); U\.set\(hbx && hp \? rpd\.subarray\(4 \+ CAP \* RPS \+ 24, 4 \+ CAP \* RPS \+ 28\) : NOHF, 80\)/, 'the hall matrix and footprint (the RP hall block cell box) reach the shaders; empty while not drawable');
     assert.ok(!/rpd\[0\] =/.test(r), 'the header roof plane is the maze\'s always'); assert.ok(!/\bhw\b/.test(r), 'no union flag any more');
-    assert.match(r, /park\(s, i\.hall \? hallBlock\(i\) : roomBlock\(i, main\)\)/); assert.match(r, /new Float32Array\(4 \+ \(CAP \+ 1\) \* RPS\)/, 'one slot past the CAP room slots');
-    assert.match(r, /pass\.draw\(6, CAP \* \(FPR \+ MPR\) \+ hp \* MPR\)/); assert.match(r, /rpd\.set\(\[TOP, CAP, FPR, MPR\]\)/, 'the maze header is unchanged');
+    assert.match(r, /park\(s, i\.hall \? hallBlock\(i, NFF\) : roomBlock\(i, main\)\)/); assert.match(r, /new Float32Array\(4 \+ \(CAP \+ 1\) \* RPS \+ 256\)/, 'one slot past the CAP room slots, then the hall\'s 64 firefly anchors');
+    assert.match(r, /pass\.draw\(6, CAP \* \(FPR \+ MPR\) \+ hp \* \(NFF \+ q\.nmt\)\)/, 'rooms: CAP * (FPR + MPR) as before; the hall adds v1\'s NFF fireflies and q.nmt motes');
+    assert.match(r, /i\.hall && fl\.an && rpd\.set\(fl\.an, 4 \+ \(CAP \+ 1\) \* RPS\);[^\n]*\n\s*park\(s,/, 'the anchors are in rpd before park() uploads it'); assert.match(r, /rpd\.set\(\[TOP, CAP, FPR, MPR\]\)/, 'the maze header is unchanged');
   });
   await t('hall slot loops: every WGSL loop over room slots stops at CAP (the maze is drawn as before); the one hall term in plg() reads slot CAP behind a live flag; the hall motes are numbered after every other mote', () => {
     const w = SOLID_WGSL + POST_WGSL, cap = (w.match(/r<u32\(RP\[0\]\.y\)/g) || []).length;
     assert.equal(cap, 4, 'endk, plg, and the two shaft-pass loops'); assert.ok(!/r<=u32\(RP\[0\]\.y\)/.test(w));
     assert.match(POST_WGSL, /let B=1u\+u32\(RP\[0\]\.y\)\*9u;let c=RP\[B\+6u\];return k\*\(1\.-step\(\.5,RP\[B\+2u\]\.w\)\*step\(c\.x-m,w\.x\)\*step\(w\.x,c\.z\+m\)\*step\(c\.y-m,w\.z\)\*step\(w\.z,c\.w\+m\)\);\}/, 'plg: the hall slot (flags > 0) is an interior');
-    // the vertex stage's slot arithmetic in JS: motes j >= nf are slot (j - nf) / MPR; the hall's extra MPR instances come last
-    const FPR = 21, MPR = 300, nf = CAP * FPR, slot = (j) => (j - nf) / MPR | 0, last = CAP * (FPR + MPR) - 1;
-    assert.equal(slot(last), CAP - 1); assert.equal(slot(last + 1), CAP); assert.equal(slot(last + MPR), CAP); assert.equal(slot(nf), 0);
-    assert.match(SOLID_WGSL, /let sl=m\/select\(u32\(H\.w\),u32\(H\.z\),fz\)/); assert.match(SOLID_WGSL, /let nf=u32\(H\.y\*H\.z\)/);
+    // the vertex stage's instance decode in JS (twin of vq's first line): a room instance j < T = CAP * (FPR + MPR) is exactly what it was (fireflies j < nf, slot j / FPR; motes slot (j - nf) / MPR);
+    // from T on the hall owns them: 260 fireflies (hj < 260), then its motes, always slot CAP
+    const FPR = 21, MPR = 300, nf = CAP * FPR, T = CAP * (FPR + MPR), HM = 3600, dec = (j) => { const ha = j >= T, hj = ha ? j - T : j, fz = j < nf || (ha && hj < 260), m = j < nf ? j : j - nf; return { fz, sl: ha ? CAP : (m / (j < nf ? FPR : MPR)) | 0, ha }; };
+    const old = (j) => { const fz = j < nf, m = fz ? j : j - nf; return { fz, sl: (m / (fz ? FPR : MPR)) | 0 }; };
+    for (let j = 0; j < T; j += 7) { const a = dec(j), b = old(j); assert.ok(!a.ha && a.fz == b.fz && a.sl == b.sl, 'room instance ' + j + ' moved'); } // every room's index range and slot: unchanged
+    assert.deepEqual(dec(T - 1), { fz: false, sl: CAP - 1, ha: false }); assert.deepEqual(dec(T), { fz: true, sl: CAP, ha: true }); assert.deepEqual(dec(T + 259), { fz: true, sl: CAP, ha: true });
+    assert.deepEqual(dec(T + 260), { fz: false, sl: CAP, ha: true }); assert.deepEqual(dec(T + 260 + HM - 1), { fz: false, sl: CAP, ha: true });
+    assert.equal(T, 3852, 'the rooms\' instance count is the pinned CAP * (FPR + MPR) (12 * (21 + 300))');
+    assert.ok(SOLID_WGSL.includes('let T=u32(H.y*(H.z+H.w));let ha=j>=T;let hj=j-select(0u,T,ha);let m=select(j-nf,j,j<nf);let sl=select(m/select(u32(H.w),u32(H.z),j<nf),u32(H.y),ha);let B=1u+sl*9u;let fz=j<nf||(ha&&hj<u32(RP[B+5u].w));'), 'vq decode: T and the hall range');
+    assert.match(SOLID_WGSL, /let nf=u32\(H\.y\*H\.z\)/);
   });
   await t('hall light: the moon lookup is 0 outside its window (msb), the END court tint fades into the entrance passage (flag 16), the fog tail is the maze\'s', () => {
     assert.match(SOLID_WGSL, /return s\/6\.\*step\(abs\(c\.x\),1\.\)\*step\(abs\(c\.y\),1\.\)\*step\(0\.,c\.z\)\*step\(c\.z,1\.\);\}/);
@@ -131,7 +138,7 @@ const run = async (t) => {
   // F1 (hall fidelity): v1's light, beam, fog, sky and grade on the hall only. WGSL float literal of a JS number: 1 -> "1.", .3 -> ".3".
   const wf = (x) => Number.isInteger(x) ? x + '.' : String(x).replace(/^0\./, '.'), v3 = (a) => `vec3(${a.map(wf)})`;
   await t('hall fidelity: light.js V1 holds v1\'s constants (the design table: key, ambient, bounce, fog, sky, shaft, grade)', () => {
-    assert.deepEqual(V1, { MC: [1.27, 1.23, 1.18], AMB: [0.11, 0.19, 0.29], AMB_K: [1.85, 0.5], AMB2: [0.4, 0.6], BOUNCE: 0.4, BOUNCE_COL: [0.82, 0.9, 1], BOUNCE_FALL: 0.004, FOG: 0.03, FOG_COL: [0.022, 0.05, 0.08], SKY_TOP: 11.4, SHAFT: [0.35, 1.3], SHAFT_DECAY: 0.03, SHAFT_K: 0.0185, EXPOSURE: 1.95, GRADE: [0.84, 1.03, 1.1], CONTRAST: 0.3, BLOOM: 0.05, SPEC: [0.05, 0.14], SKY_BAND: [0.35, 0.8, 0.5], SM_R: 0.0013, SM_BOX: [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]] }); // F3a added SPEC, SKY_BAND, SM_R, SM_BOX (v1 shaders.js:338, :418, :205, light.js:10)
+    assert.deepEqual(V1, { MC: [1.27, 1.23, 1.18], AMB: [0.11, 0.19, 0.29], AMB_K: [1.85, 0.5], AMB2: [0.4, 0.6], BOUNCE: 0.4, BOUNCE_COL: [0.82, 0.9, 1], BOUNCE_FALL: 0.004, FOG: 0.03, FOG_COL: [0.022, 0.05, 0.08], SKY_TOP: 11.4, SHAFT: [0.35, 1.3], SHAFT_DECAY: 0.03, SHAFT_K: 0.0185, EXPOSURE: 1.95, GRADE: [0.84, 1.03, 1.1], CONTRAST: 0.3, BLOOM: 0.05, SPEC: [0.05, 0.14], SKY_BAND: [0.35, 0.8, 0.5], GLOWK: 3.3, GLOW_R: 5, SM_R: 0.0013, SM_BOX: [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]] }); // F3b added GLOWK, GLOW_R (v1 shaders.js:176, light.js:55); F3a added SPEC, SKY_BAND, SM_R, SM_BOX (v1 shaders.js:338, :418, :205, light.js:10)
     assert.ok(Math.abs(V1.SKY_TOP - (NAVE_H - 0.1)) < 1e-12 && HALL_BLEND === 1.5);
   });
   await t('hall fidelity: key colour, ambient and bounce switch on the hall flag (bit 16); the maze branch is byte-identical to 4f79252; the hall branch carries V1', () => {
@@ -230,15 +237,29 @@ const run = async (t) => {
       }
       return s.replace(/sELECT\(/g, 'select(');
     };
-    const hall = ['mix(select(vec3(.07,.11,.045),vec3(.09,.14,.035),hl),select(vec3(.11,.115,.05),vec3(.17,.14,.045),hl),mh)', 'select(.1+.5*h1,.5,hl)*j*(1.-.5*fl)', '*select(1.,0.,hl)+fl*select(.12*ss(.54,.68,nz.x)*(.3+.7*h2),.25*ss(.48,.62,nz.x),hl);',
+    const hall = ['let gc=glc(GL)*select(GLOWK,3.3,hl)*oc.x;', 'mix(select(vec3(.07,.11,.045),vec3(.09,.14,.035),hl),select(vec3(.11,.115,.05),vec3(.17,.14,.045),hl),mh)', 'select(.1+.5*h1,.5,hl)*j*(1.-.5*fl)', '*select(1.,0.,hl)+fl*select(.12*ss(.54,.68,nz.x)*(.3+.7*h2),.25*ss(.48,.62,nz.x),hl);',
       'select(select(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5),.69,hl)', 'ss(select(1.,5.,hl),select(4.5,13.,hl),length(p.xz-RP[rb()].xz))', '+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*select(0.,1.,hl),-1.,k8)',
       'n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*select(1.,0.,hl));', 'shade(p+vec3(0.,select(.2,0.,hl),0.),', 'damp(p)*select(.5,1.,hl),mix(select(.5,.3,hl),1.,ss(0.,select(.3,.9,hl),p.y-i.m.y)),select(.9,.3,hl))+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*select(1.,0.,hl),0.)'];
     for (const x of hall) assert.ok(W.includes(x), x);
     const maze = strip(W);
-    for (const x of ['mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh)', '(.1+.5*h1)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*1.+fl*.12*ss(.54,.68,nz.x)*(.3+.7*h2);', 'let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);',
+    for (const x of ['let gc=glc(GL)*GLOWK*oc.x;', 'mix(vec3(.07,.11,.045),vec3(.11,.115,.05),mh)', '(.1+.5*h1)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*1.+fl*.12*ss(.54,.68,nz.x)*(.3+.7*h2);', 'let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);',
       '(.81+.14*(hr(RP[rb()+2u].z,4.,9.)-.5))-.5*u0-.2*d-.1*j+.3*(1.-ss(1.,4.5,length(p.xz-RP[rb()].xz)))+.3*ss(.1,.45,mo)+.05*ss(6.,7.5,abs(p.z-(hbx.y+hbx.w)*.5))*0.,-1.,k8)', 'n=normalize(n+((tx(p,6.).rgb-.5)*.6+(tx(p,25.).rgb-.5)*.3)*1.);', 'return shade(p+vec3(0.,.2,0.),n,d,max(length(a),length(b)),vec4(v.x*.45,hr(i.m.x,v.y,3.),0.,0.),1.,false,damp(p)*.5,mix(.5,1.,ss(0.,.3,p.y-i.m.y)),.9)+vec4(u.amb.rgb*.12*.42*(.6+.4*n.y)*1.,0.);'])
       assert.ok(maze.includes(x), 'maze expression changed: ' + x);
     assert.equal(W.split('let hl=(u32(RP[rb()+2u].w)&16u)>0u;').length, 4, 'mossM, wetM and the decor fragment read the flag the way shade does'); // the three functions
+  });
+  // F3b: v1's fungus glow light, fireflies and motes in the hall (v1 97kb-giant/src: shaders.js:176 GLOWK 3.3, 339 gc = glc(GL) * GLOWK * oc.x, 394-409 vq; light.js:55 GLOW_R 5; flora.js:192-198 anchors)
+  await t('hall fidelity F3b: the glow term is keyed on the hall flag with v1\'s constants (GLOWK 3.3, splat radius 5 baked for the hall only); the fireflies and motes use v1\'s rules after every room instance', async () => {
+    const W = SOLID_WGSL, mn = src('main.js'), { bakeGlow, GLOW_R } = await import('../src/light.js');
+    assert.equal(V1.GLOWK, 3.3); assert.equal(V1.GLOW_R, 5); assert.equal(GLOW_R, 4, 'the rooms keep their radius'); assert.ok(W.includes('const GLOWK=1.6;'), 'the rooms keep their GLOWK');
+    assert.equal(W.split(`select(GLOWK,${V1.GLOWK},hl)`).length, 2, 'one glow term, keyed on hl, with v1\'s 3.3'); assert.equal(W.split('GLOWK').length, 5, 'four mentions (constant, glc comment, the hall-keyed stone term, the plant term): nothing else took the hall constant');
+    assert.ok(mn.includes('OPEN_STEP, [c], hall ? V1.GLOW_R : undefined)'), 'the hall bake takes v1\'s radius, rooms the default');
+    const air = () => -1, c = [[0, 1, 0, 0, 1, 0, 0, 1]];
+    const cnt = (GR) => bakeGlow(new Uint8Array(4 * 40 * 3 * 3), air, [-10, 0, -1.5], [20, 1.5, 1.5], 0.5, c, GR).reduce((n, v, i) => n + (i % 4 == 2 && v > 0), 0);
+    assert.ok(cnt(V1.GLOW_R) > cnt(), 'radius 5 lights more cells than the default 4'); assert.equal(cnt(GLOW_R), cnt(), 'the default is the room radius');
+    // sprites: v1's fireflies (anchor table after the hall block, 260), motes (centre, spread, moon ray length, window), fade and size
+    for (const x of ['hj<u32(RP[B+5u].w)', 'RP[1u+(u32(H.y)+1u)*9u+hj%64u].xyz', 'vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D', 'let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5);', 'step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.)', 'select(3.,2.,ha)', 'ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)', 'pw*select(2.6,1.4,ha)'])
+      assert.ok(W.includes(x), x);
+    assert.equal(src('quality.js').match(/NFF = (\d+)/)[1], '260', 'v1 NFF'); assert.ok(W.includes('cl=vec3(1.,.62,.2)') && W.includes('b=7.*ss(.3,.9,'), 'v1 firefly colour and blink');
   });
 };
 export default run;

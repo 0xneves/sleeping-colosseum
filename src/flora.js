@@ -163,7 +163,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
 // Shared plant geometry for every room: [{ geo: F32, v: [[vertexCount, firstVertex] x 5] }].
 export const plantGeo = () => { const g = plantMeshes(rng(11), 0), geo = new F32(g.reduce((a, q) => a + q.length, 0)), v = []; let o = 0; g.forEach((q) => { geo.set(q, o); v.push([q.length / 8, o / 8]); o += q.length; }); return { geo, v }; };
 // ---- The great hall's life and dressing: v1 makeFlora + makeDecor for the hall sector (v1's caps, kinds and placement rules: moon-cone accept, bare moon pool, drifts on the rubble cone, the pool rim and the aisle patch, vines at the breach rim and under the arcade arches, glowing fungi on any surface; rubble: decor.js `hall`), grown in the hall's LOCAL frame (= v1's) with v1's fixed seed 11: the same in every maze, moved by D = hallD(maze) at the end.
-// Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Not v1: no fireflies. d0 / e0: world density (grid) / its exact CPU twin; op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
+// Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Fireflies: v1's 64 anchors (fl.an). d0 / e0: world density (grid) / its exact CPU twin; op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
 const HCAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (v1 flora.js CAP; the last 300 grass / 100 ferns are the aisle patch's)
 export function* growHall(D, d0, e0, op, sc, G, V, qf = 1) {
   const dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), ex = (x, y, z) => e0(x + D[0], y + D[1], z + D[2]), nc = sc.dims.map((d) => M.round(d * sc.vox / sc.os));
@@ -262,8 +262,15 @@ export function* growHall(D, d0, e0, op, sc, G, V, qf = 1) {
     if (i % 100 == 99) yield;
     fgTry(U(-22, 22), U(-10.5, 10.5), 0);
   }
+  // firefly anchors (v1 flora.js:192-198; the stream is read last, nothing above moves): 54 spaced ground-plant sites (grass, ferns, flowers) plus a ring of 10 at the pool edge, a 64-entry table [x, y, z, 0] the sprite shader reads (render.js writes it after the hall block of RP)
+  const gp = [];
+  for (let k = 0; k < 3; k++) out[k].forEach((o) => gp.push([o[0], o[2], o[1]]));
+  const an = sites(gp, 54, 2.2).map(([x, z, y]) => [x, y, z]);
+  for (let i = 0; i < 10; i++) { const x = POOL[0] + C(i * 0.63) * 2.6, z = POOL[2] + S(i * 0.63) * 2.6, y = floorY(dens, x, z); if (y === y) an.push([x, y, z]); }
+  const anch = new F32(256);
+  for (let i = 0; i < 64 && an.length; i++) anch.set([an[i % an.length][0] + D[0], an[i % an.length][1] + D[1], an[i % an.length][2] + D[2], 0], i * 4);
   const draws = [], inst = [], mv = (q) => [q[0] + D[0], q[1] + D[1], q[2] + D[2], ...q.slice(3)];
   out.forEach((a, k) => { draws.push([V[k]?.[0] ?? 0, V[k]?.[1] ?? 0, a.length, inst.length / 12]); a.forEach((q) => inst.push(...mv(q))); });
   for (let i = 0; i < dec.inst.length; i += 12) { dec.inst[i] += D[0]; dec.inst[i + 1] += D[1]; dec.inst[i + 2] += D[2]; dec.inst[i + 7] += D[1]; }
-  return { fl: { inst: new F32(inst), draws, fg: fg.map(mv) }, dec };
+  return { fl: { inst: new F32(inst), draws, fg: fg.map(mv), an: anch }, dec };
 }

@@ -358,7 +358,7 @@ let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*(select(1.4+.9*oc.y,1.85+.5*oc.y,hl)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
 let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*select(vec3(1.,.96,.88),vec3(.82,.9,1.),hl)*select(u.fog.w,.4,hl)*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*select(.6,.004,hl))*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(select(.022,.05,hl),select(.12,.14,hl),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
-let gc=glc(GL)*GLOWK*oc.x;
+let gc=glc(GL)*select(GLOWK,3.3,hl)*oc.x;
 al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),select(.55,0.,hl))+al*(amb+gc+sg.h.w*ab*select(.55+.45*oc.x,.4+.6*oc.x,hl)*(.8+.4*n.y))+kc*sp;
 let wa=ss(.12,.9,wt.x);
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
@@ -413,23 +413,24 @@ return vec4(key+amb+u.mc.rgb*sp+al*(glc(og)*GLOWK+sg.h.w*u.amb.rgb*(.4+.6*o.x)),
 struct Q{@builtin(position) p:V4,@location(0) c:V2,@location(1) @interpolate(flat) k:V3}
 fn h1(j:u32,s:u32)->f32{return f32(hu(j*747796405u+s*2891336453u+s)>>8u)/16777216.;}
 @vertex fn vq(@builtin(vertex_index) k:u32,@builtin(instance_index) j:u32)->Q{
-let H=RP[0];let nf=u32(H.y*H.z);let fz=j<nf;let m=select(j-nf,j,fz);let sl=m/select(u32(H.w),u32(H.z),fz);let B=1u+sl*9u;
+let H=RP[0];let nf=u32(H.y*H.z);let T=u32(H.y*(H.z+H.w));let ha=j>=T;let hj=j-select(0u,T,ha);let m=select(j-nf,j,j<nf);let sl=select(m/select(u32(H.w),u32(H.z),j<nf),u32(H.y),ha);let B=1u+sl*9u;let fz=j<nf||(ha&&hj<u32(RP[B+5u].w)); // ha: the great hall's instances come after every room's (j >= T): its firefly count (v1's NFF, in its block's RP[B+5].w) on its 64 anchors (RP after the hall block), then its motes
 let t=u.amb.w;let ph=vec3(h1(j,1u),h1(j,2u),h1(j,3u))*6.283;let hh=h1(j,4u);var w=vec3(0.);var r0=.03;var b=0.;var cl=vec3(1.,.62,.2);
 if u32(RP[B+2u].w)>0u{
 if fz{ // warm fireflies drift in a loose cloud around the room's anchor (rooms without flies: spread 0)
 let fl=RP[B+5u];
 if fl.w>0.{
-let a=fl.xyz+(vec3(h1(j,5u),h1(j,6u),h1(j,7u))-.5)*vec3(2.,.8,2.)*fl.w;let s1=.5+.5*sin(t*.13+ph.x);let s2=.5+.5*sin(t*.41+ph.y);
+let a=select(fl.xyz+(vec3(h1(j,5u),h1(j,6u),h1(j,7u))-.5)*vec3(2.,.8,2.)*fl.w,RP[1u+(u32(H.y)+1u)*9u+hj%64u].xyz,ha);let s1=.5+.5*sin(t*.13+ph.x);let s2=.5+.5*sin(t*.41+ph.y);
 w=a+vec3(1.3*sin(t*.21+ph.x)+.5*sin(t*.57+ph.y),.3+(1.1*s1+.35*s2)*(1.+1.2*hh*hh),1.3*sin(t*.17+ph.z)+.5*cos(t*.49+ph.x));
 b=7.*ss(.3,.9,.5+.5*sin(t*(.45+.5*hh)+ph.z*5.));}}
 else{ // dust motes ride the slanted moon beam of the room (patch cross-section carried up the moon ray to the opening); only where the shadow lookup says lit
 let L=RP[B];let O=RP[B+1u];r0=.0028+.005*h1(j,5u);cl=vec3(.75,.88,1.);
-w=L.xyz+vec3((h1(j,6u)*2.-1.)*(L.w+.3),.05,(h1(j,7u)*2.-1.)*(O.w+.3))+u.moon.xyz*h1(j,8u)*(O.y-L.y)/u.moon.y+vec3(.5*sin(t*.07+ph.x)+.15*sin(t*.19+ph.y),.4*sin(t*.05+ph.y),.5*cos(t*.06+ph.z));
-PX=vec2(f32(j&255u),f32(j>>8u));
-b=3.*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
+let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5); // the hall's local frame (world = local + D): v1's motes sit around (16 +- 7, 17, .5 +- 4) minus the moon ray, kept in 0.2 < y < 17, |x| < 23 (v1 shaders.js:402-404)
+w=select(L.xyz+vec3((h1(j,6u)*2.-1.)*(L.w+.3),.05,(h1(j,7u)*2.-1.)*(O.w+.3))+u.moon.xyz*h1(j,8u)*(O.y-L.y)/u.moon.y,vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D,ha)+vec3(.5*sin(t*.07+ph.x)+.15*sin(t*.19+ph.y),.4*sin(t*.05+ph.y),.5*cos(t*.06+ph.z));
+PX=vec2(f32(j&255u),f32(j>>8u));let q=w-D;
+b=select(3.,2.,ha)*select(1.,step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.),ha)*msh(w)*(.35+.65*pow(.5+.5*sin(t*(.6+hh)+ph.x*9.),2.));}}
 let ds=length(w-u.cam.xyz);let pw=u.F.w*ds;
-if !fz{b=b*ss(1.8,5.,ds)*(1.-ss(16.,40.,ds));}
-let r=clamp(r0,pw*2.6,pw*4.5);b=b*min(1.,r0*r0/(r*r));
+if !fz{b=b*ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)*(1.-ss(16.,40.,ds));}
+let r=clamp(r0,pw*select(2.6,1.4,ha),pw*4.5);b=b*min(1.,r0*r0/(r*r));
 let c=vec2(select(-1.,1.,k==1u||k>3u),select(-1.,1.,k==2u||k==3u||k==5u));
 let wp=w+(normalize(u.R.xyz)*c.x+normalize(u.Q.xyz)*c.y)*r;
 var o=Q(u.vp*vec4(wp,1.),c,cl*b);if b<.01{o.p=vec4(2.,2.,2.,1.);}return o;}

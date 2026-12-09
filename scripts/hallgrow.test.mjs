@@ -9,6 +9,7 @@ import { gridDens, decorGeo, floorY, HPOSE } from '../src/decor.js';
 import { growHall, plantGeo } from '../src/flora.js';
 import { bakeOpenG } from '../src/stream.js';
 import { sgData, OPEN_STEP } from '../src/quality.js';
+import { POOL } from '../src/light.js';
 
 const SEEDS = [1, 5], drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, rd = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
 const PIN = '159962fc409c70d988aaea33913d6f83b9429233'; // sha1 of the hall's growth in its local frame, rounded to 1 cm (seed-independent); re-pinned for F2b (pose clearings, clumps, focal fungi, seated rubble; was 59bef68a...)
@@ -133,5 +134,20 @@ export default async (t) => {
     const damp = (p) => { let z = 0; for (let i = sg[3]; i < sg[7]; i++) { const b = i * 12; if (prims[b] > 4.5) z = Math.max(z, 1 - Math.hypot(...[0, 1, 2].map((a) => (p[a] - prims[b + 4 + a]) / prims[b + 8 + a]))); } z = Math.min(1, Math.max(0, z)); return z * z * (3 - 2 * z); };
     assert.ok(damp([D[0] - 6, D[1] + 0.9, D[2] - 1]) > 0.95, 'damp on the rubble heap: ' + damp([D[0] - 6, D[1] + 0.9, D[2] - 1])); assert.equal(damp([D[0] - 20, D[1] + 1, D[2] + 8]), 0);
     assert.ok(/lift: hall \? 0 : 0\.2/.test(rd('main.js')), 'the hall sector has no ambient lift (v1): mossM subtracts .5 * lift');
+  });
+  // F3b: v1's firefly anchors (flora.js:192-198): 64 entries [x, y, z, 0] = 54 plant sites >= 2.2 m apart in xz (grass, fern, flower positions) + 10 at the pool edge (POOL + 2.6 m at angle i * .63, on the floor)
+  await t('hallgrow F3b: fl.an is v1\'s 64-anchor table in the hall\'s world frame: 54 spaced plant sites then the 10-point pool ring on the floor; the growth hash is unchanged by it', () => {
+    for (const seed of SEEDS) {
+      const h = hall(seed), { an } = h.g.fl, D = h.D, A = Array.from({ length: 64 }, (_, i) => [an[4 * i] - D[0], an[4 * i + 1] - D[1], an[4 * i + 2] - D[2], an[4 * i + 3]]);
+      assert.equal(an.length, 256); assert.ok(A.every((a) => a.every(Number.isFinite) && a[3] == 0));
+      const plants = []; h.g.fl.draws.slice(0, 3).forEach(([, , c, f]) => { for (let i = f; i < f + c; i++) plants.push([0, 1, 2].map((a) => Math.round((h.g.fl.inst[i * 12 + a] - D[a]) * 1e4) / 1e4)); });
+      for (const a of A.slice(0, 54)) assert.ok(plants.some((p) => Math.abs(p[0] - a[0]) < 2e-4 && Math.abs(p[1] - a[1]) < 2e-4 && Math.abs(p[2] - a[2]) < 2e-4), 'a site is a plant position');
+      for (let i = 0; i < 54; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(A[i][0] - A[j][0], A[i][2] - A[j][2]) > 2.2, 'sites are 2.2 m apart');
+      const ld = (px, py, pz) => h.dens(px + D[0], py + D[1], pz + D[2]), ring = []; // v1 skips a ring point with no floor (y is NaN); the table then wraps (anch[i % an.length])
+      for (let i = 0; i < 10; i++) { const x = POOL[0] + Math.cos(i * 0.63) * 2.6, z = POOL[2] + Math.sin(i * 0.63) * 2.6, y = floorY(ld, x, z); if (y === y) ring.push([x, y, z]); }
+      assert.ok(ring.length >= 8, 'most of the ring has a floor');
+      ring.forEach((r, i) => [0, 1, 2].forEach((c) => assert.ok(Math.abs(A[54 + i][c] - r[c]) < 1e-3, `ring point ${i} axis ${c}`)));
+      for (let i = 54 + ring.length; i < 64; i++) assert.deepEqual(A[i], A[i % (54 + ring.length)], 'the table wraps');
+    }
   });
 };

@@ -52,6 +52,8 @@ export const V1 = {
   BLOOM: 0.05, // shaders.js:476 (v2: .06)
   SPEC: [0.05, 0.14], // specular scale dry / wet: shaders.js:338 (v2: .022, .12); v1 also has no desaturation of key + bounce (shaders.js:340, v2: mix(kb, luma, .55))
   SKY_BAND: [0.35, 0.8, 0.5], // sky milky-band axis (not normalised): shaders.js:418 (v2: the moon-relative vector (-moon.z * .7, .75, moon.x * .7), normalised)
+  GLOWK: 3.3, // fungi light on stone, gc = glc(GL) * GLOWK * oc.x: shaders.js:176, 339 (v2 rooms: 1.6); the hall's shade takes it by its flag
+  GLOW_R: 5, // the fungi light's splat radius, light.js:55 (v2 rooms: 4); the hall bakes it
   SM_R: 0.0013, // moon-shadow PCF kernel radius in uv of the 4096^2 map: shaders.js:205 (v2: .0052 uv of Q.sm^2)
   SM_BOX: [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]], // the v1 map's box = BOUNDS, light.js:10 (union of the sector boxes rounded outward to .1 m); render.js:54's first maze window is the same box
 };
@@ -59,11 +61,12 @@ export const V1 = {
 export const HALL_PEN = (() => { const m = lightMatrix(MOON, V1.SM_BOX), p = (a, b, c) => mround(1000 * V1.SM_R * 2 / mhypot(m[a], m[b], m[c])) / 1000; return [p(0, 4, 8), p(1, 5, 9)]; })();
 export const HALL_BLEND = 1.5; // m: the camera-in-hall factor hk = 1 - ss(0, HALL_BLEND, distance outside the hall footprint); exactly 0 beyond it
 // Room-params block of the hall, i = rooms.js hallInfo (cell, fy) + hash (the END's: the hall continues the court's palette across the seam). Flags 1 live + 16 hall (the shader fades the END's stone tint into the entrance passage); no sigil (a far one: the glyph test never reaches it), flies or guide.
-export const hallBlock = (i) => {
+export const hallBlock = (i, nff = 0) => { // nff: the hall's firefly count (RP[B+5].w, the field a room's firefly spread uses: the sprite shader reads it for both)
   const D = [i.cell[0] - HALL.x0, i.fy, (i.cell[1] + i.cell[3]) / 2], b = new Array(36).fill(0);
   b.splice(0, 8, D[0] + POOL[0], D[1] + POOL[1], D[2] + POOL[2], HALL_HALF[0], D[0] + BREACH[0], D[1] + OPEN_Y, D[2] + BREACH[1], HALL_HALF[1]);
   b.splice(8, 4, i.fy, D[1] + NAVE_H, ((i.hash || 0) >>> 0) % 65521, 17);
   b.splice(12, 8, 0, -1e3, 0, 0, 0, 1, 0, 0.5);
+  b.splice(20, 4, 0, 0, 0, nff);
   b.splice(24, 4, ...i.cell);
   return b;
 };
@@ -101,18 +104,18 @@ export function bakeOpen(dens, origin, size, step, top = 1e9) { // top: the rock
 // Splat fungi light into channels b (teal) / a (violet) of the bakeOpen data: rows [x, y, z, nx, ny, nz, species 0|1, amount]; a cell within 5 m of a cluster
 // gains amount / (1 + (d / .9)^2) * (1 - d / 5)^2 when the 6-tap segment to the source (just above the surface) is clear of rock.
 export const GLOW_R = 4;
-export function bakeGlow(O, dens, origin, size, step, cl) {
-  const n = size.map((s) => mround(s / step)), R = mceil(GLOW_R / step);
+export function bakeGlow(O, dens, origin, size, step, cl, GR = GLOW_R) { // GR: the splat radius (the hall bakes v1's 5 m, V1.GLOW_R; every room keeps GLOW_R)
+  const n = size.map((s) => mround(s / step)), R = mceil(GR / step);
   for (const [x, y, z, nx, ny, nz, sp, am] of cl) {
     const s = [x + nx * 0.2, y + ny * 0.2, z + nz * 0.2], c = [s[0], s[1], s[2]].map((v, i) => mfloor((v - origin[i]) / step));
     for (let k = mmax(0, c[2] - R); k <= mmin(n[2] - 1, c[2] + R); k++) for (let j = mmax(0, c[1] - R); j <= mmin(n[1] - 1, c[1] + R); j++) for (let h = mmax(0, c[0] - R); h <= mmin(n[0] - 1, c[0] + R); h++) {
       const q = [origin[0] + (h + 0.5) * step, origin[1] + (j + 0.5) * step, origin[2] + (k + 0.5) * step], d = mhypot(q[0] - s[0], q[1] - s[1], q[2] - s[2]);
-      if (d >= GLOW_R || dens(q[0], q[1], q[2]) > 0) continue;
+      if (d >= GR || dens(q[0], q[1], q[2]) > 0) continue;
       let ok = 1;
       for (let m = 1; m < 6 && ok; m++) ok = dens(s[0] + (q[0] - s[0]) * m / 6, s[1] + (q[1] - s[1]) * m / 6, s[2] + (q[2] - s[2]) * m / 6) <= 0;
       if (!ok) continue;
       const i = 4 * (h + n[0] * (j + n[1] * k)) + 2 + sp;
-      O[i] = mmin(255, O[i] + 255 * am * (1 - d / GLOW_R) ** 2 / (1 + (d / 0.9) ** 2));
+      O[i] = mmin(255, O[i] + 255 * am * (1 - d / GR) ** 2 / (1 + (d / 0.9) ** 2));
     }
   }
   return O;
