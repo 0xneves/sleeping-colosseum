@@ -107,6 +107,25 @@ const run = async (t) => {
     for (const [x, z] of [[-0.01, 4], [4, -0.01], [m.W * CELL, 4], [4, m.H * CELL + 1]]) assert.equal(roomAt(m, x, z), -1);
     assert.ok(n > 500);
   });
+  await t('stream: a walker inside the END stub (x >= W*CELL, roomAt -1) keeps the END as current room: it stays live, built (in have) and is never evicted; a FRESH state at a stub position resolves to the spawn room', () => {
+    let frames = 0;
+    for (let s = 0; s < 20; s++) {
+      const m = gen(seedOf(s)), E = m.end, F = m.fin, st = mk(), have = new Set(), X = m.W * CELL, z = F.z;
+      const frame = (x) => { const r = update(st, m, x, z, new Set(have)); r.queue.forEach((id) => have.add(id)); r.evict.forEach((id) => have.delete(id)); frames++; return r; };
+      for (const x of [X - 12, X - 8, X - 4, X - 3]) assert.equal(frame(x).cur, E, `seed ${s}: x ${x} is in the END court`); // the court a few metres west of the door; builds are instant here
+      assert.ok(have.has(E), `seed ${s}: the END is built before the walker steps out`);
+      for (let x = X + 0.5; x <= X + 3.5; x += 0.5) for (let k = 0; k < 5; k++) {
+        assert.equal(roomAt(m, x, z), -1, 'the stub is outside the cell map');
+        const r = frame(x), at = `seed ${s} x ${(x - X).toFixed(1)} m into the stub, frame ${k}`;
+        assert.equal(r.cur, E, `${at}: current room is not the END`);
+        assert.ok(r.live.includes(E), `${at}: the END left live`);
+        assert.ok(!r.evict.includes(E), `${at}: the END was evicted`);
+        assert.ok(have.has(E), `${at}: the END is no longer built`);
+      }
+      assert.equal(update(mk(), m, X + 2, z).cur, m.spawn, `seed ${s}: a fresh state outside the maze starts at the spawn room (today's contract)`);
+    }
+    assert.equal(frames, 20 * (4 + 7 * 5), 'every seed ran 4 court frames and 7 stub positions x 5 frames');
+  });
   await t('stream: roomSector is deterministic - same hash from a fresh maze object (what an evicted room is rebuilt from), 12 seeds', () => {
     for (let s = 0; s < 12; s++) {
       const a = gen(seedOf(s)), b = gen(seedOf(s));
