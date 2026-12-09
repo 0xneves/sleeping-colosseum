@@ -55,7 +55,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
   const rpd = new Float32Array(4 + (CAP + 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
-  const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); device.queue.writeBuffer(rpb, 0, rpd); };
+  const park = (s, f) => { rpd.fill(0, 4 + s * RPS, 4 + (s + 1) * RPS); f && rpd.set(f, 4 + s * RPS); f && s == CAP && (rpd[4 + CAP * RPS + 28] = hw); device.queue.writeBuffer(rpb, 0, rpd); }; // the hall block's spare float 28 (RP[hall + 7u].x) carries hw: the shaft pass reads whether the hall has a shadow map
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const bgq = bg1(pq, [0, ub], [8, smv], [9, cmp], [13, rpb]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
   // Per-room GPU resources: prim buffer, openness texture (r = zenith cone, g = moon cone, b / a = fungi glow, OPEN_STEP-metre cells over the room box), the `sg` grid uniform, index buffer and the bind groups. rm = {sec, prims, n, mesh, vb, dt (r16f density texture, filled), op (openness bytes)}.
@@ -116,7 +116,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       device.queue.writeBuffer(ub2, 0, new Float32Array([...lm, ...U.subarray(16, 64)]));
       const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: smv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       sp.setPipeline(ps);
-      for (const r of R.values()) if (!r.hall || hw) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws); // the hall mesh (about 139k vertices) only when the window is the hall's: a maze window would clip it away anyway, partly, and a clipped slab of it casts false shadows
+      for (const r of R.values()) if (!r.hall || hw) sp.setPipeline(ps), sp.setBindGroup(0, r.sm), sp.draw(r.mesh.idx.length), sp.setPipeline(psi), sp.setBindGroup(0, r.smi), dr(sp, r.dec.draws); // the hall mesh (about 139k vertices) only when the window is the union one (END court + hall): a maze window would clip it away anyway, partly, and a clipped slab of it casts false shadows
       sp.end();
     }
     const pass = enc.beginRenderPass({
@@ -156,7 +156,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   // Streaming interface. plugs: flat list of 8 floats each (centre xyz, half width | tangent x, z, half height, 0), at most 64.
   draw.sh = shs; draw.add = add; draw.del = del; draw.has = (id) => R.has(id); draw.rooms = () => [...R.keys()];
   draw.plugs = (l) => { np = Math.min(64, l.length >> 3); np && device.queue.writeBuffer(pbuf, 0, new Float32Array(l.slice(0, np * 8))); };
-  draw.win = (box, top = 0) => { const k = box.join() + top; if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (hw = +!!top), (rpd[0] = top || TOP), device.queue.writeBuffer(rpb, 0, rpd), (dirty = 1); }; // the maze window moves in whole 8 m steps (stream.js shadowBox); top = the hall's shaft roof plane (light.js hallTop) while the window is the hall's, else the header keeps the maze's rock top
+  draw.win = (box, un = 0) => { const k = box.join() + +!!un; if (k != wk) wk = k, (lm = lightMatrix(MOON, box)), (hw = +!!un), (rpd[4 + CAP * RPS + 28] = hw), device.queue.writeBuffer(rpb, 0, rpd), (dirty = 1); }; // the maze window moves in whole 8 m steps (stream.js shadowBox); un = the window is the union of the END court and the hall (the hall mesh is drawn into the map, the shaft pass marches the hall's air). The header's roof plane stays the maze's: the hall's is per position in the shaders (rt)
   draw.geo = { PG, DG }; // shared geometry (vertex ranges for growG / rubbleG)
   draw.light = { shadow: smt, view: smv, sampler: cmp, uniform: ub, hdr: () => hdr };
   return draw;

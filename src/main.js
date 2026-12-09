@@ -8,7 +8,7 @@ import { surfaceNetsG } from './mesh.js';
 import { views } from './poses.js';
 import { gridDens, rubbleG } from './decor.js';
 import { growG, growKinds } from './flora.js';
-import { bakeGlow, hallTop } from './light.js';
+import { bakeGlow } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
@@ -33,7 +33,7 @@ async function main() {
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
   let jb = 0, cur = maze.spawn, sr = 0, sr0 = 0, fr = 0, ok = 0;
-  const win = () => { const ids = [...rooms.keys()]; draw.win(shadowBox(maze, ids, cur), hallWin(maze, ids, cur) && hallTop(roomInfo(maze, maze.rooms.length).fy)); }; // the moon shadow window: the maze's for the drawable set, the great hall's (with the hall's shaft roof plane) while the walker is in the hall (stream.js shadowBox / hallWin)
+  const win = () => { const ids = [...rooms.keys()]; draw.win(shadowBox(maze, ids, cur), hallWin(maze, ids, cur)); }; // the moon shadow window: the maze's for the drawable set, one union window (maze + hall) while the walker is in the END court or the great hall (stream.js shadowBox / hallWin)
   const sh = new Map(), refresh = () => { const f = (id) => roomInfo(maze, id); draw.plugs(plugsShell(maze, f, rooms.keys(), new Set(rooms.keys()), [...sh.keys()].filter((id) => !rooms.has(id))).quads); sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes); win(); }; // door plugs (render: only behind the farthest shell; collision: every unbuilt door) + the moon shadow window; sh = far-room shells (stream.js shellTick)
   const drop = (id) => { const r = rooms.get(id); if (r) draw.del(id), sdfDel(r.grid), rooms.delete(id), refresh(); have.delete(id); };
   // One room: GPU density in 24-sample z slabs (one submit per frame) -> f16 density texture, slab by slab -> surface nets (one z slab per step; core = the room's own cell box, so neighbours mesh complementary halves) -> GPU projection in 32k-vertex chunks -> openness bake -> collision copy + eikonal repair, slab by slab -> commit in ONE step: collision grid registered, mesh drawable, plugs and shadow window refreshed.

@@ -76,14 +76,14 @@ const run = async (t) => {
     assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.12\*/);
   });
   await t('light: level-1 views: the shaft march, the sky-path clamp and the water-mirror visibility add the camera/hit level offset LH (gen.js), no bare level height', () => {
-    const lh = `${LH}.*step(RP[0].x+.25,`;
     assert.ok(LH > 0);
-    assert.ok(POST_WGSL.includes(`RP[0].x+.25+${lh}O.y)-O.y)/e.y`), 'shaft march');
-    assert.ok(POST_WGSL.includes(`RP[0].x+1.+${lh}y0)-y0)/e.y`), 'sky-path clamp');
-    assert.ok(SOLID_WGSL.includes(`let lo=${lh}p.y);`) && SOLID_WGSL.includes('ss(RP[0].x+lo-1.2,RP[0].x+lo,p.y+rf.y*tq)'), 'water visibility');
+    // the roof plane is per position now (rt: the hall's inside its footprint, else the header's); the level lift sits on that plane
+    assert.ok(POST_WGSL.includes(`let pm=RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y);`) && POST_WGSL.includes('(pm-O.y)/e.y'), 'shaft march');
+    assert.ok(POST_WGSL.includes(`let rc=rt(u.cam.xyz);t=clamp((rc+1.+${LH}.*step(rc+.25,y0)-y0)/e.y`), 'sky-path clamp');
+    assert.ok(SOLID_WGSL.includes(`let rr=rt(p);let lo=${LH}.*step(rr+.25,p.y);`) && SOLID_WGSL.includes('ss(rr+lo-1.2,rr+lo,p.y+rf.y*tq)'), 'water visibility');
     const src = readFileSync(new URL('../src/shaders.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /\d\.\*step\(RP\[0\]\.x\+\.25,/, 'a bare number before the level step');
-    assert.equal(src.split('${LH}.*step(RP[0].x+.25,').length - 1, 3, 'three LH ties in the source');
+    assert.doesNotMatch(src, /\d\.\*step\((RP\[0\]\.x|rc|rr)\+\.25,/, 'a bare number before the level step');
+    assert.equal(src.split('${LH}.*step(').length - 1, 3, 'three LH ties in the source');
   });
 };
 export default run;

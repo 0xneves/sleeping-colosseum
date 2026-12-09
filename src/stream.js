@@ -76,15 +76,18 @@ export const slot = (S, jb, r, now) => {
   return { jb, kill };
 };
 // Moon-shadow window: the bounding box of the given rooms' cells grown by one cell, corners on the 8 m grid (so it only ever moves in whole cells: no shimmer), y fixed.
-// THE HALL WINDOW: while the walker is IN the great hall (cur = its id) and the hall is drawable (ids has it), the window is the hall's own sector box (the nave is 11.5 m high, the roof and the breach reach y 19.5: SHADOW_Y would cut them off), rounded outward to 0.1 m (v1 light.js BOUNDS), fixed (never moves);
-// in every other case (the walker in the maze, the END court included, or the hall not built) the window is the maze's below, byte for byte as before the hall existed: the hall is no part of it and the renderer does not draw the hall mesh into the shadow map.
-export const hallWin = (m, ids, cur) => !!gate.hall && cur == m.rooms.length && ids.includes(cur);
+// ONE WINDOW AT THE DOOR (the union window): while the walker is in the END court OR in the great hall (cur = m.end or the hall's id), the gate is on and the hall is drawable, the window is the box hull of the maze window below (the one the END gets) and the hall's own sector box
+// (rounded outward to 0.1 m, v1 light.js BOUNDS; the nave is 11.5 m high, the roof and the breach reach y 19.5: SHADOW_Y would cut them off). The two sides of the seam share it (it depends on the drawable set, not on which side the walker is on), so nothing changes when he crosses; the renderer draws the hall mesh into the map under it (hallWin).
+// For every other cur the window is the maze's below, byte for byte as before the hall existed: the hall is no part of it and the renderer does not draw the hall mesh into the shadow map.
+export const hallWin = (m, ids, cur) => !!gate.hall && (cur == m.rooms.length || cur == m.end) && ids.includes(m.rooms.length);
 export const shadowBox = (m, ids, cur) => {
-  if (hallWin(m, ids, cur)) { const { origin: o, dims: d, vox: v } = roomSector(m, cur); return [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)]; }
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-  ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
-  for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
-  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
+  const mz = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
+  for (const id of mz) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
+  const b = [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (mz.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
+  if (!hallWin(m, ids, cur)) return b;
+  const { origin: o, dims: d, vox: v } = roomSector(m, m.rooms.length), h = [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)];
+  return mz.length ? [b[0].map((c, a) => Math.min(c, h[0][a])), b[1].map((c, a) => Math.max(c, h[1][a]))] : h;
 };
 // Sample range [[i0, j0, k0], [i1, j1, k1]] (half-open sample edges, mesh.js `core`) of room o inside its sector sec: its own cell box on the shared lattice, whole height. Neighbours get complementary ranges, so every edge is meshed once.
 // The hall owns everything east of the seam plane: its core is the sector's own (sample column 13 on), the END's core ends on the same sample plane.
