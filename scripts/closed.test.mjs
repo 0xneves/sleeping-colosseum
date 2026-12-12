@@ -3,15 +3,15 @@
 // then (i) a static scan of the walker's own sdf for clearance above the tunnel ceiling / the roof plane, (ii) a flood fill of walker states driven by the game's real step() (src/player.js).
 // Wiring mirrored from src/main.js: setWorld(worldBox(maze), spawn) :32-33; per room build: sc = roomSector(maze, id), D = density grid (the hall: with the noise frame off = hallD(maze), :47-48), grid = collideG(sc, D) :61, collideAdd(sc, grid, 1) :64 (the first with add = 0),
 // then sdfPlugs(plugsOf(maze, f, rooms.keys(), rooms).boxes) :39 (the gate is on for the whole page, :23: gate.hall = 1). The maze is gen(seed, GRID, GRID, 1) as :29. The live set and its order come from stream.js update() with the walker in the END court.
-// STEP 2: the roof lid (src/sdf.js sdfLid, src/rooms.js lidOf, wired at src/main.js after setWorld) makes the walker's field min(d, TOP - y) over the maze footprint (cells of the stair / level-1 rooms excepted, for now): nothing of the walker passes the roof plane.
+// STEP 2: the roof lid (src/sdf.js sdfLid, src/rooms.js lidOf, wired at src/main.js after setWorld) makes the walker's field min(d, TOP - y) over the whole maze footprint (the second level is BELOW the roof plane, so no cell is excepted): nothing of the walker passes the roof plane. A last test builds the stair and the lower rooms and floods them from the top landing: the walker reaches a lower floor (y -8) and nothing there passes the roof plane or leaves the world box.
 // Env: CLOSED_SEEDS="1,2,.." (the constructive seeds, default 1,2,4,5: both END floor heights), CLOSED_FLOODS = how many of them are flooded (default 2), CLOSED_MS = ms per flood (default 10000), CLOSED_CAP = state cap per flood, CLOSED_HALL=1 also builds the hall (adds ~20-40 s a seed),
 // CLOSED_WIDE=1 floods the whole hall (no x limit), CLOSED_EXTRA=1 also builds every room whose grid box overlaps the END region, CLOSED_LID=0 switches the lid off (the mutation proof: the constructive test must then FAIL).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gen, GRID, CELL } from '../src/gen.js';
+import { gen, GRID, CELL, DX, DZ, LH } from '../src/gen.js';
 import { roomsOf, roomSector, roomInfo, hallD, hallId, worldBox, TOP, lidOf } from '../src/rooms.js';
 import { evalGridCPU } from '../src/field.js';
-import { gate, mk, update, plugsOf, CAP } from '../src/stream.js';
+import { gate, mk, update, plugsOf, roomAt, CAP } from '../src/stream.js';
 import { collideG, collideAdd, sdf, grad, sdfPlugs, sdfLid } from '../src/sdf.js';
 import { P, step, setWorld, EYE } from '../src/player.js';
 
@@ -157,13 +157,13 @@ export default async (t) => {
       if (hall) { const s3 = stand(w, [F.x + 0.1, 3.4, F.z - 14], [134.5, 22, F.z + 14], 0.25, 3.4); console.log(`     standable feet cells in the hall grid (x ${(F.x + 0.1).toFixed(1)}..134.5) at feet y >= 3.4: ${s3.length} component(s)`); s3.filter((c) => c.hi[1] >= TOP - 0.3).slice(0, 6).forEach((c) => console.log(sl(c))); }
       const bad = s2.filter((c) => c.hi[1] >= TOP - 0.3);
       assert.ok(c1.every((c) => !c.fit), 'no capsule-fit cell above the tunnel ceiling at the seam');
-      // CONSTRUCTIVE: over the whole maze footprint (the lid's own predicate, so the temporarily open stair / level-1 cells are skipped), a capsule whose feet are at TOP - HEADTOP + 0.01 or higher touches rock (the walker's own contact rule: sdf - R <= -1e-3) at every placement up to the grid tops
-      const lid = lidOf(m), open = new Set(); let nPts = 0, free = null, cells = 0;
+      // CONSTRUCTIVE: over the whole maze footprint (the lid's own predicate: every cell, the stair and the lower rooms' cells included), a capsule whose feet are at TOP - HEADTOP + 0.01 or higher touches rock (the walker's own contact rule: sdf - R <= -1e-3) at every placement up to the grid tops
+      const lid = lidOf(m); let nPts = 0, free = null, cells = 0;
       for (let x = 0.13; x < m.W * CELL + 1 && !free; x += 1) for (let z = 0.17; z < m.H * CELL && !free; z += 1) {
-        if (!lid(x, z)) { open.add((z / CELL | 0) * m.W + (x / CELL | 0)); continue; }
+        assert.ok(lid(x, z), `the lid leaves the cell at ${x},${z} open`);
         for (let y = TOP - HEADTOP + 0.01; y < 8; y += 0.5) { nPts++; if (![...H].reverse().some((h) => sdf(x, y + h, z) - R <= -1e-3)) { free = [x, y, z]; break; } }
       }
-      console.log(`     ${nPts} capsule placements above the roof plane checked; cells left open (stair / level-1, temporary): [${[...open].map((i) => `(${i % m.W},${(i / m.W) | 0})`).join(' ')}]`);
+      console.log(`     ${nPts} capsule placements above the roof plane checked over the whole footprint`);
       assert.ok(!free, 'a free capsule placement above the roof plane at x,y,z = ' + free);
       assert.ok(!bad.length, `a capsule can stand with its feet at or above TOP - 0.3: ${bad.length} component(s)\n` + bad.slice(0, 4).map(sl).join('\n'));
     });
@@ -186,5 +186,26 @@ export default async (t) => {
       assert.ok(!fails.length, fails.join('\n'));
     });
   }
+  // THE LOWER LEVEL: the stair and every lower room built (the host's door is closed: nothing is built beyond the stair's grid), the walker's own step() driven from the top landing (breadth first, the 8 walking headings, 0.5 m keys)
+  await t('closed: the lower level (stair + lower rooms, lid on over the whole footprint): a flood from the top landing reaches a lower-room floor at y -8, nothing there passes the roof plane (head <= TOP), no respawn, the world box holds every state', () => {
+    let m = null;
+    for (let s = 1; s < 30 && !m; s++) { const q = gen(s, GRID, GRID, 1); if (q.lv) m = q; }
+    const st = m.rooms.find((o) => o.arch == 'stair'), ids = [st.id, ...m.rooms.filter((o) => o.lv).map((o) => o.id)];
+    ids.forEach((id, k) => { const sc = roomSector(m, id); collideAdd(sc, drain(collideG(sc, evalGridCPU(sc.prims, sc.n, sc.dims, sc.origin, sc.vox))), k > 0); });
+    const B = worldBox(m); setWorld(B, [SENT, SENT, SENT]); sdfLid(TOP, lidOf(m)); sdfPlugs([]);
+    const hostD = roomInfo(m, st.id).doors.find((d) => !st.doors.find((e) => e.to == d.to).lv), [ox, oz] = [DX[st.doors.find((e) => e.to == hostD.to).side], DZ[st.doors.find((e) => e.to == hostD.to).side]];
+    P.fill(0); [P[0], P[1], P[2]] = [hostD.p[0] - ox * 1.5, hostD.p[1] + 0.3, hostD.p[2] - oz * 1.5]; for (let i = 0; i < 300 && !P[6]; i++) step(0, 0, 0, 0, 0, 1 / 60);
+    const k2 = (x, y, z) => (Math.round(x * 4) * 1024 + Math.round(z * 4)) * 256 + Math.round(y * 4) + 64, seen = new Set(), Q = [[P[0], P[1], P[2]]]; seen.add(k2(...Q[0]));
+    let low = 0, minY = 1e9, maxHead = -1e9, resp = 0, out = 0; const walk = MV.filter((v) => v.kind == 0);
+    for (let h = 0; h < Q.length && Q.length < 8000; h++) for (const mv of walk) {
+      const r = exec(...Q[h], mv); if (!r) continue; if (r.resp) { resp++; continue; }
+      maxHead = Math.max(maxHead, r.top + HEADTOP); minY = Math.min(minY, r.y); if (r.y < B[0][1] || r.y > B[1][1]) out++;
+      if (r.y < LH + 0.6 && m.rooms[roomAt(m, r.x, r.z, r.y)]?.lv) low++;
+      const k = k2(r.x, r.y, r.z); if (!seen.has(k)) { seen.add(k); Q.push([r.x, r.y, r.z]); }
+    }
+    console.log(`     lower level seed ${m.seed}: ${Q.length} states, ${low} on a lower-room floor, lowest feet y ${minY.toFixed(2)}, highest head ${maxHead.toFixed(2)} (roof plane ${TOP}), respawns ${resp}`);
+    assert.ok(low > 20 && minY < -7.7 && minY > B[0][1], `the flood did not reach the lower rooms: ${low} states, lowest ${minY}`);
+    assert.ok(maxHead <= TOP + 0.02 && !resp && !out, `head ${maxHead}, respawns ${resp}, outside the world box ${out}`);
+  });
   await t('closed: the lid is switched off again for the suites that follow (sdf.js state is global)', () => { sdfLid(0, 0); assert.ok(sdf(1e3, 1e3, 1e3) < 0); });
 };

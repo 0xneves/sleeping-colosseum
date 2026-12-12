@@ -19,7 +19,7 @@ const shadowBox0 = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   ids = ids.filter((id) => id < m.rooms.length);
   for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
-  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]];
+  return [[(x0 - 1) * CELL, SHADOW_Y[0] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1], (z1 + 1) * CELL]]; // the second level is |LH| m BELOW: the window reaches down, never up
 };
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
 const apply = (mt, p) => [0, 1, 2].map((r) => mt[r] * p[0] + mt[4 + r] * p[1] + mt[8 + r] * p[2] + mt[12 + r]); // the window's clip coordinates of a world point
@@ -133,7 +133,7 @@ const run = async (t) => {
     assert.ok(POST_WGSL.includes('let ih=inh(w);var M=u.lm;if ih{M=u.lh;}let c=M*vec4(w,1.);') && POST_WGSL.includes('sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)'), 'shaft march: the map and its matrix by position, every tap');
     assert.ok(!/textureSampleCompareLevel\(SMH?,CS/.test((SOLID_WGSL + POST_WGSL).split(sxf).join('')), 'no direct maze-map tap outside sx()'); assert.ok(!/RP\[hB\+7u\]\.x|\bhw\b|union/i.test(SOLID_WGSL + POST_WGSL), 'no union rule left in the shaders');
     assert.ok(SOLID_WGSL.includes('lm:mat4x4<f32>,F:V4,R:V4,Q:V4,lh:mat4x4<f32>,hf:V4}') && /@binding\(16\) var SMH:texture_depth_2d;/.test(SOLID_WGSL) && /@binding\(16\) var SMH:texture_depth_2d;/.test(POST_WGSL), 'u.lh / u.hf and the hall map binding');
-    assert.match(POST_WGSL, /let ke=max\(endk\(u\.cam\.xyz\),endk\(u\.cam\.xyz\+e\*t\*\.5\)\)/, 'endk (thin fog in a live END court) is untouched: the hall is no END court'); assert.match(POST_WGSL, /let pm=RP\[0\]\.x\+\.25\+\d+\.\*step\(RP\[0\]\.x\+\.25,O\.y\);let rh=RP\[hB\+2u\]\.x\+14\.25\+\.25;/, 'the maze plane of the camera\'s level is unchanged; the hall\'s is its own value, never the header\'s');
+    assert.match(POST_WGSL, /let ke=max\(endk\(u\.cam\.xyz\),endk\(u\.cam\.xyz\+e\*t\*\.5\)\)/, 'endk (thin fog in a live END court) is untouched: the hall is no END court'); assert.match(POST_WGSL, /let pm=RP\[0\]\.x\+\.25;let rh=RP\[hB\+2u\]\.x\+14\.25\+\.25;/, 'the maze plane of the camera\'s level is unchanged; the hall\'s is its own value, never the header\'s');
   });
   // F1 (hall fidelity): v1's light, beam, fog, sky and grade on the hall only. WGSL float literal of a JS number: 1 -> "1.", .3 -> ".3".
   const wf = (x) => Number.isInteger(x) ? x + '.' : String(x).replace(/^0\./, '.'), v3 = (a) => `vec3(${a.map(wf)})`;
@@ -192,7 +192,7 @@ const run = async (t) => {
     assert.equal(hk([120, 20]), 1); assert.equal(hk([99.9, 20]) < 1 && hk([99.9, 20]) > 0.95, true); assert.ok(hk([99.25, 20]) > 0.4 && hk([99.25, 20]) < 0.6);
     for (const c of [[98.5, 20], [60, 20], [100 - HALL_BLEND, 10 - HALL_BLEND], [141.6, 20], [120, 31.5], [0, 0], [98.5, 8.5]]) assert.ok(Object.is(hk(c), 0), 'camera ' + c);
     for (const x of [`ftau(y0,e.y,t,mix(.011,${wf(V1.FOG)},hk))`, `mix(vec3(.014,.034,.056),${v3(V1.FOG_COL)},hk)`, `mix(.06,${wf(V1.BLOOM)},hk)`, `mix(.4,${wf(V1.CONTRAST)},hk)`, `mix(1.9,${wf(V1.EXPOSURE)},hk)`, `mix(vec3(.88,1.02,1.07),${v3(V1.GRADE)},hk)`, 'mix(vec3(1.04,1.,.94),vec3(1.),hk)', 't=mix(t,clamp((RP[1u+u32(RP[0].y)*9u+2u].y-.1-y0)/e.y,0.,70.),hk);']) assert.ok(P.includes(x), x);
-    assert.ok(P.includes('t=clamp((rc+1.+' + LH + '.*step(rc+.25,y0)-y0)/e.y,0.,t);t=mix('), 'the maze sky clamp is untouched, the hall one blends after it');
+    assert.ok(P.includes('t=clamp((rc+1.-y0)/e.y,0.,t);t=mix('), 'the maze sky clamp is untouched (no level term: the second level is below), the hall one blends after it');
   });
   await t('hall fidelity: the shaft uses v1\'s beam only for samples inside the hall footprint (inh), today\'s elsewhere', () => {
     const P = POST_WGSL, hall = `if ih{sH=sH+l*(${wf(V1.SHAFT[0])}+${wf(V1.SHAFT[1])}*nz)*exp(-w.y*.09-${wf(V1.SHAFT_DECAY)}*t)*dt*kx*ky;}else{s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*kx*ky;}`;

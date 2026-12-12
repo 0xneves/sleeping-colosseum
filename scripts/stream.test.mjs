@@ -405,7 +405,7 @@ const run = async (t) => {
       for (const f of c.info) {
         const b = roomBlock(f, m.path.includes(f.id));
         assert.equal(b.length, 36); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id) + 8 * (f.arch == 'cistern')); // flag 8 = the flooded cistern (shaders.js wetM)
-        assert.ok(b[3] > 0.2 && b[7] > 0.2, 'patch half extents'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] > 3, 'ceiling');
+        assert.ok(b[3] > 0.2 && b[7] > 0.2, 'patch half extents'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] - b[8] > 2.9, 'ceiling'); // (a lower room's ceiling is at y -4.5: measured over its own floor)
         assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
       }
     }
@@ -822,7 +822,7 @@ const run = async (t) => {
           assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `seed ${i} room ${o.id} door ${d.to} shell density at ${k}`);
         }
         const f = info(o.id), q = f.open;
-        assert.ok(fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && (q[0] > h.origin[0] + h.dims[0] - 1 || q[2] > h.origin[2] + h.dims[2] - 1 || tri(h, q[0], q[1] + 0.5, q[2]) < 0) && h.well.open === f.open && h.well.size[0] > 0, `seed ${i} room ${o.id} breach`);
+        assert.ok((!f.nl || fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && (q[0] > h.origin[0] + h.dims[0] - 1 || q[2] > h.origin[2] + h.dims[2] - 1 || tri(h, q[0], q[1] + 0.5, q[2]) < 0)) && h.well.open === f.open && h.well.size[0] > 0, `seed ${i} room ${o.id} breach`);
       }
       const S = new Set([...u.live, ...sh]), P = plugsShell(m, info, u.live, new Set(u.live), sh);
       assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
@@ -856,39 +856,39 @@ const run = async (t) => {
   });
   // SECOND LEVEL (option ON: gen(seed, 10, 10, 1)): level-aware lookup / neighbours / live set / shadow window / shells; the default (y omitted) is level 0
   const NO = SW ? Math.min(SW, 60) : 6, ONL = []; for (let i = 0; ONL.length < NO && i < 6 * NO + 20; i++) { const m = gen(seedOf(i), 10, 10, 1); if (m.lv) ONL.push(m); }
-  await t(`stream: SECOND LEVEL, ${NO} ON mazes: roomAt(x, z, y) reads level 1 at y >= 6 (stair in both), nbrs / update cross the stair, live <= CAP with a stair in the set, shadow box holds both levels, stair + upper-room shells (samples stated), door-axis sightlines stay on their level, plugs`, () => {
+  await t(`stream: SECOND LEVEL, ${NO} ON mazes: roomAt(x, z, y) reads level 1 below the ground grid (y < BOT, 8 m down; stair in both), nbrs / update cross the stair, live <= CAP with a stair in the set, shadow box holds both levels, stair + upper-room shells (samples stated), door-axis sightlines stay on their level, plugs`, () => {
     let wl = 0, ws = 0, wsm = 0, nsh = 0, upSamples = 0, stSamples = 0, nd = 0;
     for (const m of ONL) {
       const st = m.rooms.find((o) => o.arch == 'stair'), ups = m.rooms.filter((o) => o.lv), [sx, sz] = mid(m, st.id), host = st.doors.find((d) => !d.lv).to;
-      assert.equal(roomAt(m, sx, sz), st.id); assert.equal(roomAt(m, sx, sz, 8), st.id); // the stair is in both maps
-      for (const o of ups) { const [x, z] = mid(m, o.id); assert.equal(roomAt(m, x, z, 8.5), o.id); assert.equal(roomAt(m, x, z, 0), m.cell[Math.floor(z / CELL) * m.W + Math.floor(x / CELL)]); assert.notEqual(roomAt(m, x, z, 0), o.id); assert.ok(nbrs(m, o.id).length >= 1 && nbrs(m, o.id).every((n) => m.rooms[n].lv || n == st.id)); }
+      assert.equal(roomAt(m, sx, sz), st.id); assert.equal(roomAt(m, sx, sz, LH), st.id); // the stair is in both maps
+      for (const o of ups) { const [x, z] = mid(m, o.id); assert.equal(roomAt(m, x, z, LH + 0.5), o.id); assert.equal(roomAt(m, x, z, 0), m.cell[Math.floor(z / CELL) * m.W + Math.floor(x / CELL)]); assert.notEqual(roomAt(m, x, z, 0), o.id); assert.ok(nbrs(m, o.id).length >= 1 && nbrs(m, o.id).every((n) => m.rooms[n].lv || n == st.id)); }
       assert.deepEqual(nbrs(m, st.id).sort((a, b) => a - b), [host, ...st.doors.filter((d) => d.lv).map((d) => d.to)].sort((a, b) => a - b));
       // the walker stands on the top landing / in an upper room / at the foot: the live set keeps current + ring 1 (through the stair), cap respected
-      for (const [x, z, y, want] of [[sx, sz, 8, st.id], [sx, sz, 0, st.id], ...ups.map((o) => [...mid(m, o.id), 8.5, o.id])]) {
+      for (const [x, z, y, want] of [[sx, sz, LH, st.id], [sx, sz, 0, st.id], ...ups.map((o) => [...mid(m, o.id), LH + 0.5, o.id])]) {
         const u = update(mk(), m, x, z, new Set(), CAP, undefined, y);
         assert.equal(u.cur, want); assert.ok(u.live.length <= CAP && u.live[0] == want && nbrs(m, want).every((n) => u.live.includes(n)), `maze ${m.seed} cur ${want}`);
         wl = Math.max(wl, u.live.length); wsm = Math.max(wsm, u.live.reduce((a, id) => a + roomSector(m, id).dims.reduce((p, q) => p * q, 1), 0)); if (u.live.includes(st.id)) ws = Math.max(ws, u.live.reduce((a, id) => a + (m.rooms[id].lv || m.rooms[id].arch == 'stair' ? 1 : 0), 0));
       }
-      const box = shadowBox(m, [st.id, ...ups.map((o) => o.id)]); assert.ok(box[0][1] <= -1.4 && box[1][1] >= 12.75, `shadow box y ${box[0][1]}..${box[1][1]}`); assert.ok(shadowBox(m, [0])[1][1] < 8, 'a level-0 window keeps its y range');
+      const box = shadowBox(m, [st.id, ...ups.map((o) => o.id)]); assert.ok(box[0][1] <= -1.4 + LH && box[1][1] >= 6.5 && box[1][1] <= 6.5, `shadow box y ${box[0][1]}..${box[1][1]}`); assert.ok(shadowBox(m, [0])[1][1] < 8 && shadowBox(m, [0])[0][1] == -1.5, 'a level-0 window keeps its y range');
       // sector cores of the stair and an upper room sit inside their sectors (complementary edges)
       for (const o of [st, ups[0]]) { const s = roomSector(m, o.id), [a, b] = coreOf(s, o); assert.ok(a[0] < b[0] && a[2] < b[2] && b[0] <= s.dims[0] && b[2] <= s.dims[2] && b[1] == s.dims[1]); }
       // shells
       for (const o of [st, ...ups.slice(0, 3)]) {
         const h = shell(m, o.id), f = roomInfo(m, o.id), n = h.dims[0] * h.dims[1] * h.dims[2]; nsh++;
         if (o == st) stSamples = Math.max(stSamples, n); else upSamples = Math.max(upSamples, n);
-        assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16 && h.min[1] <= (o.lv ? 8 : -1) && h.max[1] >= TOP + (o.lv || o == st ? 8 : 0), `shell ${o.id} ${o.arch}`);
+        assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16 && h.min[1] <= (o.lv || o == st ? -9 : -1) && h.max[1] >= TOP + (o.lv ? LH : 0), `shell ${o.id} ${o.arch}`);
         for (const d of f.doors) for (const k of [-2, -1, 0, 1]) { const s = o.doors.find((q) => q.to == d.to).side; assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `maze ${m.seed} ${o.arch} ${o.id} door ${d.to} shell density at ${k}`); }
-        const q = f.open; assert.ok(fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && h.well.open === f.open, `${o.id} breach`);
+        const q = f.open; assert.ok((!f.nl || fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0) && h.well.open === f.open, `${o.id} breach`); // (a lower room / a stair without a well has no breach)
         assert.ok(tri(h, f.lit[0], f.lit[1] + 1, f.lit[2]) < 0, `${o.arch} ${o.id}: shell lit patch open`);
       }
       // the live set round the top landing and the foot of the stair; shells of the rest; door-axis rays stay on their level and meet live / shell geometry or leave the maze
-      for (const [x, z, y] of [[sx, sz, 8], [...mid(m, host), 0]]) {
+      for (const [x, z, y] of [[sx, sz, LH], [...mid(m, host), 0]]) {
         const u = update(mk(), m, x, z, new Set(), CAP, undefined, y), live = new Set(u.live), sh = new Set(shellsOf(m, u.live));
         assert.ok(sh.size && [...sh].every((v) => !live.has(v)) && shellsOf(m, u.live).every((v, k, a) => !k || a[k - 1] < v));
         for (const id of live) for (const d of m.rooms[id].doors) {
           const [px, fy, pz] = roomInfo(m, id).doors.find((q) => q.to == d.to).p, lvl = d.lv | 0; nd++;
           for (let t = 0.25; t <= 40; t += 0.5) {
-            const px2 = px + DX[d.side] * t, pz2 = pz + DZ[d.side] * t, r = roomAt(m, px2, pz2, lvl ? 8 : 0);
+            const px2 = px + DX[d.side] * t, pz2 = pz + DZ[d.side] * t, r = roomAt(m, px2, pz2, lvl ? LH : 0);
             if (r < 0) break;
             assert.ok(live.has(r) || sh.has(r), `maze ${m.seed}: door ${id}-${d.to} (lv ${lvl}) ray ends in a plug at ${t} m (room ${r})`);
             if ((live.has(r) ? fine(m, px2, fy + 1.5, pz2, r) : tri(shell(m, r), px2, fy + 1.5, pz2)) > 0) break;
@@ -897,10 +897,10 @@ const run = async (t) => {
         // plug rule: every door of a drawn room whose neighbour is neither built nor a shell gets a quad; nothing else
         const info = (id) => roomInfo(m, id), S = new Set([...live, ...sh]), P = plugsShell(m, info, [...live], new Set(live), [...sh]);
         assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
-        for (let i = 0; i < P.quads.length; i += 8) assert.ok(P.quads[i + 1] > -1 && P.quads[i + 1] < 12, 'plug height');
+        for (let i = 0; i < P.quads.length; i += 8) assert.ok(P.quads[i + 1] > -9 && P.quads[i + 1] < 12, 'plug height');
       }
       // shellTick with the stair in the live set: <= 1 build per call, <= SHC held
-      { const u = update(mk(), m, sx, sz, new Set(), CAP, undefined, 8), built = new Set(u.live.filter((id) => id == st.id || nbrs(m, st.id).includes(id))), ss = new Map(); let held = 0;
+      { const u = update(mk(), m, sx, sz, new Set(), CAP, undefined, LH), built = new Set(u.live.filter((id) => id == st.id || nbrs(m, st.id).includes(id))), ss = new Map(); let held = 0;
         for (let f = 0; f < 400; f++) { const r = shellTick(m, ss, u.live, built, sx, sz, f / 60, false); if (r.build >= 0) { assert.ok(!ss.has(r.build)); ss.set(r.build, -1); } held = Math.max(held, ss.size); }
         assert.ok(held <= SHC && held > 0, 'shells held ' + held); }
     }
@@ -914,11 +914,11 @@ const run = async (t) => {
     assert.ok(bx, 'respawn box found in main.js');
     for (const m of ONL) {
       const [lo, hi] = new Function('maze', 'worldBox', 'return ' + bx[1])(m, worldBox), ups = m.rooms.filter((o) => o.lv), st = m.rooms.find((o) => o.arch == 'stair');
-      assert.ok(ups.length >= 2 && hi[1] >= TOP + LH + 4 && lo[1] <= -3, `box y ${lo[1]}..${hi[1]}`);
-      for (const o of [st, ...ups]) { const I = roomInfo(m, o.id); assert.ok(I.cell[0] > lo[0] && I.cell[2] < hi[0] && I.cell[1] > lo[2] && I.cell[3] < hi[2] && I.fy + 1.6 < hi[1] && I.open[1] < hi[1], `maze ${m.seed} room ${o.id} inside the box`); }
+      assert.ok(ups.length >= 2 && hi[1] >= TOP + 4 && lo[1] <= -3 + LH, `box y ${lo[1]}..${hi[1]}`); // the second level is 8 m below: the box reaches down, nothing above 9
+      for (const o of [st, ...ups]) { const I = roomInfo(m, o.id); assert.ok(I.cell[0] > lo[0] && I.cell[2] < hi[0] && I.cell[1] > lo[2] && I.cell[3] < hi[2] && I.fy - 0.1 > lo[1] && I.fy + 1.6 < hi[1] && I.open[1] < hi[1], `maze ${m.seed} room ${o.id} inside the box`); }
       for (const o of ups) {
         const [x, z] = mid(m, o.id), low = m.cell[Math.floor(z / CELL) * m.W + Math.floor(x / CELL)], a = update(mk(), m, x, z, new Set(), CAP, undefined, LH + 0.5), b = update(mk(), m, x, z, new Set(), CAP, undefined, 0.5);
-        assert.equal(a.cur, o.id); assert.equal(b.cur, low >= 0 ? low : m.spawn); assert.notEqual(a.cur, b.cur); // y 8.5 streams the upper room, y 0.5 the level-0 room below (or the spawn when nothing is below)
+        assert.equal(a.cur, o.id); assert.equal(b.cur, low >= 0 ? low : m.spawn); assert.notEqual(a.cur, b.cur); // y -7.5 streams the lower room, y 0.5 the level-0 room below (or the spawn when nothing is below)
         assert.ok(a.live[0] == o.id && nbrs(m, o.id).every((n) => a.live.includes(n)));
       }
     }

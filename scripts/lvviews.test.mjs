@@ -11,7 +11,7 @@ const cap = (seed) => { const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x,
 const SINGLE = 2; // no second level (also 44, 67); S1: was 5 (also 26, 31, 55, 75)
 
 const run = async (t) => {
-  await t('views: door-l0 / door-l1 on seeds 1, 7, 22: the rooms are level 0 / level 1, eye 1.6 above the room floor (9.6 = 1.6 + LH on seeds 7, 22 level 1 rooms with floor at LH; 9.85 on a .25 raised floor), inside the cell, capture and page agree on the room', () => {
+  await t('views: door-l0 / door-l1 on seeds 1, 7, 22: the rooms are level 0 / level 1, eye 1.6 above the room floor (-6.4 = 1.6 + LH on seeds 7, 22 level 1 rooms, 8 m BELOW, floor at LH; -6.15 on a .25 raised floor), inside the cell, capture and page agree on the room', () => {
     for (const s of [1, 7, 22]) {
       const { m, V, P } = cap(s);
       for (const [n, lv] of [['door-l0', 0], ['door-l1', 1]]) {
@@ -35,9 +35,11 @@ const run = async (t) => {
   });
   await t('views: the existing names keep their rooms (pinned: door, door1, door2, end, spawn, lit of the capture set)', () => {
     // re-pinned at S1 (END always on the east edge changed every maze): seed 1 door1 2 -> 13, door2 3 -> 8; seed 7 door1 30 -> 6, door2 2 -> 21, end 13 -> 18; seed 22 door1 35 -> 17, door2 2 -> 27, end 15 -> 13
-    const want = { 1: { door: 1, door1: 13, door2: 8, end: 14, spawn: 0, lit: 1 }, 7: { door: 1, door1: 6, door2: 21, end: 18, spawn: 0, lit: 1 }, 22: { door: 1, door1: 17, door2: 27, end: 13, spawn: 0, lit: 1 } };
+    // re-pinned when the second level went DOWN (tools/viewport.mjs picks the doorways whose near / far lit patches both frame: the stair's patch moved to the host end of the hall, so the stair hall is now the door1 room and the old door1 became door2): seed 1 door1 13 -> 27 (the stair), door2 8 -> 13; seed 7 door1 6 -> 30 (the stair), door2 21 -> 6; seed 22 door1 17 -> 25 (the stair), door2 27 -> 17
+    const want = { 1: { door: 1, door1: 27, door2: 13, end: 14, spawn: 0, lit: 1 }, 7: { door: 1, door1: 30, door2: 6, end: 18, spawn: 0, lit: 1 }, 22: { door: 1, door1: 25, door2: 17, end: 13, spawn: 0, lit: 1 } };
     for (const s of [1, 7, 22]) { const { m, V } = cap(s); for (const [n, id] of Object.entries(want[s])) assert.equal(V[n].room, id, `seed ${s} ${n}`); }
-    assert.equal(lvOf(cap(1).m, 13), 0, 'seed 1 door1 is level 0'); assert.equal(lvOf(cap(7).m, 6), 0); assert.equal(lvOf(cap(22).m, 17), 0);
+    assert.equal(lvOf(cap(1).m, 13), 0, 'seed 1 door2 is level 0'); assert.equal(lvOf(cap(7).m, 6), 0); assert.equal(lvOf(cap(22).m, 17), 0); // the stair itself is level 0 (in both)
+    for (const [s, id] of [[1, 27], [7, 30], [22, 25]]) assert.equal(cap(s).m.rooms[id].arch, 'stair', `seed ${s} door1 is the stair hall`);
   });
 };
 export default run;

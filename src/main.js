@@ -1,6 +1,6 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
-import { gen, GRID, LH } from './gen.js';
+import { gen, GRID } from './gen.js';
 import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf } from './rooms.js';
 import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, unit, partBox, coreOf, plugsOf, gateQuad, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';

@@ -1,4 +1,3 @@
-import { LH } from './gen.js';
 import { HALL_PEN } from './light.js';
 // Shared by the density and solid passes (identical SDF code, same P binding).
 const SDF = `
@@ -368,7 +367,7 @@ if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sk
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
 let nw=normalize(vec3(rp.x*.09,1.,rp.y*.09));let rf=reflect(r0,nw);
 var tq=.15;var cl=9.;for(var k=0;k<18;k=k+1){let dv=-dd(p+rf*tq);cl=min(cl,dv/tq);tq=tq+max(dv,.3);} // march the reflected ray through the hall: does it leave through the breach?
-let rr=rt(p);let lo=${LH}.*step(rr+.25,p.y);let vis=ss(0.,.03,cl)*ss(rr+lo-1.2,rr+lo,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
+let rr=rt(p);let vis=ss(0.,.03,cl)*ss(rr-1.2,rr,p.y+rf.y*tq)*ss(-.02,.15,rf.y);
 let gz=pow(1.-clamp(dot(nw,-r0),0.,1.),3.);let fr=min(1.,(.12+.88*gz));
 let ha=mix(u.amb.rgb,vec3(.11,.19,.29),hb);let rs=(sky(rf,u.F.w)+ha*.5)*vis+(ha*1.1*(.4+.6*oc.y)+vec3(.03,.05,.08)*(.4+gz))*(1.-vis); // ha: the pool takes the hall's ambient too
 col=mix(col,(rs+glc(GL)*.8)*fr+col*(1.-fr)*.6,wa);}
@@ -507,7 +506,7 @@ let B=1u+u32(RP[0].y)*9u;let c=RP[B+6u];return k*(1.-step(.5,RP[B+2u].w)*step(c.
 let q=vec2<i32>(p.xy);let fs=V2(textureDimensions(D));let dm=vec2<i32>(fs)-1;var d=120.;
 for(var i=0;i<4;i=i+1){d=min(d,dd(min(q*2+vec2(i&1,i>>1),dm)));}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
-let hB=1u+u32(RP[0].y)*9u;let hu=step(u.hf.x,u.hf.z);let pm=RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y);let rh=RP[hB+2u].x+14.25+.25; // hu: the hall is drawn (u.hf non-empty) and has its own shadow map; pm =the maze's roof plane at the camera's level (level 1 = +LH m, gen.js LH), rh = the hall's
+let hB=1u+u32(RP[0].y)*9u;let hu=step(u.hf.x,u.hf.z);let pm=RP[0].x+.25;let rh=RP[hB+2u].x+14.25+.25; // hu: the hall is drawn (u.hf non-empty) and has its own shadow map; pm =the maze's roof plane (the second level is BELOW it: no camera above the plane needs another one), rh = the hall's
 let ie=1./vec2(select(e.x,1e-6,abs(e.x)<1e-6),select(e.z,1e-6,abs(e.z)<1e-6));let t0=(u.hf.xy-O.xz)*ie;let t1=(u.hf.zw-O.xz)*ie;let hs=hu*step(max(max(min(t0.x,t1.x),min(t0.y,t1.y)),0.),min(min(max(t0.x,t1.x),max(t0.y,t1.y)),tm))*max(step(u.hf.x,O.x)*step(O.x,u.hf.z)*step(u.hf.y,O.z)*step(O.z,u.hf.w),step(0.,e.x)*step(0.,t0.x)*step(t0.x,tm)*step(abs(O.z+e.z*t0.x-(u.hf.y+u.hf.w)*.5),2.2)*step(O.y+e.y*t0.x-RP[hB+2u].x,3.5)); // hs: the hall is drawn AND this ray's horizontal path crosses its footprint box before tm (slab test) AND the ray starts inside the footprint (the camera inside) or enters it through the door (crosses the seam plane x = u.hf.x going east before tm, within 2.2 m of the hall's centre z and below 3.5 m above its floor: the door is 4 m wide, its top 3 or 3.25 + .25; the literal, the hall block carries no door top): any other ray is marched exactly as before the hall existed
 if e.y>.01{let cm=(pm-O.y)/e.y;tm=min(tm,select(cm,max(cm,(rh-O.y)/e.y),hs>.5));} // the march reaches the farther of the two planes when the hall is in the window (the per-position cut is in the loop); above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
@@ -538,7 +537,7 @@ return s/ws;}
 // scene colour in -> fog, shafts, bloom out (linear HDR). view distance a (dd) in m, 120 = sky; the colour has no alpha.
 fn hook(c:V3,h:V4,px:vec2<i32>)->V3{
 let fs=V2(textureDimensions(H));let a=dd(px);let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=a;let hk=hkf();
-if a>100.{t=70.;if e.y>.01{let rc=rt(u.cam.xyz);t=clamp((rc+1.+${LH}.*step(rc+.25,y0)-y0)/e.y,0.,t);t=mix(t,clamp((RP[1u+u32(RP[0].y)*9u+2u].y-.1-y0)/e.y,0.,70.),hk);}}
+if a>100.{t=70.;if e.y>.01{let rc=rt(u.cam.xyz);t=clamp((rc+1.-y0)/e.y,0.,t);t=mix(t,clamp((RP[1u+u32(RP[0].y)*9u+2u].y-.1-y0)/e.y,0.,70.),hk);}}
 let ke=max(endk(u.cam.xyz),endk(u.cam.xyz+e*t*.5));let tr=exp(-ftau(y0,e.y,t,mix(.011,.03,hk))*(1.-.3*ss(.3,.8,e.y)*step(100.,a))*(1.-.7*ke));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(mix(vec3(.014,.034,.056),vec3(.022,.05,.08),hk),vec3(.09,.15,.24),m*.3);
 let sh=shf(px,a)*(1.-.55*plg(u.cam.xyz+e*a,.1+a*a*1e-4)*step(a,100.));return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*mix(.06,.05,hk)*(1.-.7*step(100.,a)),vec3(.0035,.009,.012),step(100.,a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void

@@ -62,7 +62,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   },
   // light well: staircase of carve boxes along the moon ray from the floor patch at height fy through the heights Y
   CH = (Y, fy, x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; }),
-  // the shared tail of every recipe: own records, hash and the descriptor (i = the recipe's own fields; a level-1 door sits LH higher)
+  // the shared tail of every recipe: own records, hash and the descriptor (i = the recipe's own fields; a level-1 door sits LH (8 m) lower)
   fin = (o, ms, L, T, i) => {
     const own = new F([...T, ...L.flat()].flat()), d0 = o.doors[0], [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0, sk = (47406 + 7971 * (ms + o.id & 255)) % 65521;
     let hs = 2166136261;
@@ -75,32 +75,33 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
     } };
   };
 
-// STAIR HALL (arch 'stair', the generator's second-level option): one tall volume (rock tower, level-0 floor to the roof 3.5 m over the level-1 floor y LH) over the 2 x 1 cells; u = metres along the climb from the lower edge of the footprint.
-// Hall u .75 .. 15.25, 5.5-6 m wide, ceiling LH + 3.5; flight on a 3 m lane (against either wall or centred, seeded): 12 risers (u 1.5 .. 5.9), landing u 5.9 .. 7.5, 13 risers (u 7.5 .. 12.3), top landing u 12.3 .. 15.25 the full hall width at y LH.
-// Riser .32 m (25 of them), tread .4 m (= the walker's ledge probe), headroom >= 3.5 m. The lane's sides are open to the lower floor (a walkable aisle: every fall lands on it); the top landing's front edge beside the flight mouth has a 1.4 m parapet (a seeded
-// 1 m block missing on one side). The moon patch lies on the top landing; its well runs over the flight to a breach in the roof. Growth: vines.
+// STAIR HALL (arch 'stair', the generator's second-level option): one deep volume (the level-0 ceiling 3.5 m over the host's floor, down to the lower floor y LH = -8) over the 2 x 1 cells; nothing rises above the roof plane; u = metres along the climb (the way UP, toward the host: side rot ^ 2) from the lower edge of the footprint.
+// Hall u .75 .. 15.25, 5.5-6 m wide, ceiling 3.5 over the top landing; flight on a 3 m lane (against either wall or centred, seeded): 12 risers (u 1.5 .. 5.9), landing u 5.9 .. 7.5, 13 risers (u 7.5 .. 12.3), top landing u 12.3 .. 15.25 the full hall width at y 0 (the host's floor).
+// Riser .32 m (25 of them), tread .4 m (= the walker's ledge probe), headroom >= 3.5 m. The lane's sides are open to the low floor y LH (a walkable aisle: every fall lands on it); the top landing's front edge beside the flight mouth has a 1.4 m parapet (a seeded
+// 1 m block missing on one side). The moon patch lies on the top landing; its well is a ground-level room's (to a breach in the roof; dropped when it would leave the footprint: a climb toward the east, into the host). Growth: vines.
 const mkS = (o, ms) => {
-  const L = [[], [], []], [A, B, C] = L, T = [], R = mb(o.seed ^ 0x5bd1e995), r = (n) => R() % n, s = o.rot, X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, TL = LH, CH_ = LH + 3.5, TT = TOP + LH, hw = 2.75 + 0.25 * r(2),
+  const L = [[], [], []], [A, B, C] = L, T = [], R = mb(o.seed ^ 0x5bd1e995), r = (n) => R() % n, s = o.rot ^ 2, X = o.x * CELL, Z = o.z * CELL, E = X + o.w * CELL, S = Z + o.d * CELL, TL = 0, FL = LH, CH_ = 3.5, hw = 2.75 + 0.25 * r(2),
     P = [(X + E) / 2 - 8 * DX[s], (Z + S) / 2 - 8 * DZ[s]], Q = (a, b, l0, l1) => rp(P[0], P[1], s, a, b, l0, l1), bq = (Li, op, a, b, l0, l1, y0, y1, g, kk) => { const q = Q(a, b, l0, l1); bx(Li, op, q[0], q[1], y0, y1, q[2], q[3], g, kk); },
     W = (u, l, y) => { const q = Q(u, u, l, l); return [q[0], y, q[2]]; }, fa = [-hw, -1.5, hw - 3][r(3)], rb = [], an = [];
-  bx(A, 1, X - 1.5, E + 12, TT, TT + 10, Z - 1.5, S + 3, 0, 0);
-  bx(T, 0, X, E, TOP - 0.5, TT, Z, S);
-  bq(A, 1, 0.75, 15.25, -hw, hw, 0, CH_);
+  bx(A, 1, X - 1.5, E + 12, TOP, TOP + 10, Z - 1.5, S + 3, 0, 0);
+  bq(A, 1, 0.75, 15.25, -hw, hw, FL, CH_);
   for (const d of o.doors) dr(A, B, d, 0, d.lv ? LH : 0);
   for (let i = 0, f, e; i < 25; i++) { // nested boxes (each runs on to the end of its flight): no zero-thickness seams
     f = i < 12; e = i < 24;
-    bq(B, 0, (f ? 1.5 : 7.5) + 0.4 * (f ? i : i - 12), f ? 7.5 : e ? 12.7 : 15.25, e ? fa : -hw, e ? fa + 3 : hw, -0.3, e ? (i + 1) * 0.32 : TL, 0.03, 0.02);
+    bq(B, 0, (f ? 1.5 : 7.5) + 0.4 * (f ? i : i - 12), f ? 7.5 : e ? 12.7 : 15.25, e ? fa : -hw, e ? fa + 3 : hw, FL - 0.3, e ? FL + (i + 1) * 0.32 : TL, 0.03, 0.02);
   }
   const pk = [[-hw, fa], [fa + 3, hw]].filter(([a, b]) => b - a > 0.1), gp = r(3) ? -1 : r(pk.length || 1); // a seeded 1 m of the parapet is missing on one side (the drop lands on the aisle)
   pk.forEach(([a, b], i) => { if (i == gp) { if (b - a > 1.5) i ? (b -= 1) : (a += 1); else return; } bq(B, 0, 12.3, 12.7, a, b, TL - 0.1, TL + 1.4, 0.04, 0.03); });
   const pc = s & 1 ? fa + 1.5 : -hw + 0.8, hz = (s & 1 && pc > 0 ? -1 : 1) * (hw - 0.8), q = Q(13.5, 14.9, pc - 0.55, pc + 0.55), [lx0, lz0, lx1, lz1] = [q[0], q[2], q[1], q[3]], lcx = (lx0 + lx1) / 2, lcz = (lz0 + lz1) / 2, // the patch: over the flight mouth along x (the beam runs down the hall), at the west wall across it
-    cv = CH([TL + 0.75, TL + 2, 11, 11.8, TT + 0.25], TL, lx0, lx1, lz0, lz1), hl = (u, l, y, a, b) => { const p = W(u, l, y); el(B, 0, [p[0], y + 0.05, p[2]], [a, b, a], 0.2); rb.push([...p, a]); };
-  cv.forEach((b) => bx(C, 1, ...b, 0.1, 0.1));
-  el(C, 1, [lcx + MX * (12.2 - TL), 12.2, lcz + MZ * (12.2 - TL)], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]); // the breach
-  hl(6.7, fa + 2.3, 3.84, 0.5 + 0.1 * r(3), 0.3); // heaps: on the landing's edge side (a lane of >= 1.6 m stays free), on the top landing's far corner
+    cv = CH([0.75, 2, 3, 3.8, TOP + 0.25], TL, lx0, lx1, lz0, lz1), hl = (u, l, y, a, b) => { const p = W(u, l, y); el(B, 0, [p[0], y + 0.05, p[2]], [a, b, a], 0.2); rb.push([...p, a]); };
+  if (cv.slice(0, 3).every((b) => b[1] <= E + 0.75 && b[5] <= S + 0.75)) { // the moon well of a ground-level room: its first three boxes stay inside the cells + .75 m (a climb toward the east ends at the host, and the well would cut the host's walls and ceiling: no well then)
+    cv.forEach((b) => bx(C, 1, ...b, 0.1, 0.1));
+    el(C, 1, [lcx + MX * 4.2, 4.2, lcz + MZ * 4.2], [(lx1 - lx0) / 2 + 1.1, 0.8, (lz1 - lz0) / 2 + 0.9]); // the breach
+  }
+  hl(6.7, fa + 2.3, FL + 3.84, 0.5 + 0.1 * r(3), 0.3); // heaps: on the landing's edge side (a lane of >= 1.6 m stays free), on the top landing's far corner
   hl(14.4, hz, TL, 0.6 + 0.1 * r(3), 0.35);
-  an.push(W(3, fa + 3 < hw - 1 ? (fa + 3 + hw) / 2 : (fa - hw) / 2, 0), W(6.7, fa + 1.5, 3.84), W(14.4, hz, TL));
-  return fin(o, ms, L, T, { fy: 0, ch: CH_, ce: 7, lk: 4, hw: 0, hd: 0, lit: [lcx, TL, lcz], litBox: [lx0, lz0, lx1, lz1], open: [lcx + MX * (TT - TL), TT, lcz + MZ * (TT - TL)], rubble: rb, growth: { kind: 2, density: 1, anchors: an }, flies: [] });
+  an.push(W(3, fa + 3 < hw - 1 ? (fa + 3 + hw) / 2 : (fa - hw) / 2, FL), W(6.7, fa + 1.5, FL + 3.84), W(14.4, hz, TL));
+  return fin(o, ms, L, T, { fy: 0, ch: CH_, ce: 7, lk: 4, hw: 0, hd: 0, lit: [lcx, TL, lcz], litBox: [lx0, lz0, lx1, lz1], open: [lcx + MX * (TOP - TL), TOP, lcz + MZ * (TOP - TL)], rubble: rb, growth: { kind: 2, density: 1, anchors: an }, flies: [] });
 };
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k, ms, fn) => {
@@ -250,7 +251,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     for (let i = 0, n = 2 + r(2); i < n; i++) { const x = cx + (r(2) * 2 - 1) * 5.2, z = cz + (r(11) - 5) * 0.8; if (Math.hypot(x - ex, z - ez) > 4 && Math.hypot(x - rc[0], z - rc[1]) > 4.4 && !(x > cx + 3 && Math.abs(z - cz) < 3.2) && Math.hypot(x - E, z - fn.z) > 4 &&!hit([x - 0.9, x + 0.9, z - 0.9, z + 0.9], ZN)) mound(x, z, 0.8, 0.45); }
   }
   const dy = o.lv ? LH : 0, T = [];
-  if (dy) { L.forEach((l) => l.forEach((q) => { q[5] += dy; })); bx(T, 0, X, E, TOP - 0.5, TOP + LH, Z, S); } // level 1: the whole recipe lifted by LH, on a rock tower that restores the walls the level-0 rooms' sky carves cut
+  if (dy) { A.shift(); C.length = 0; L.forEach((l) => l.forEach((q) => { q[5] += dy; })); } // level 1: the whole recipe lowered by LH (8 m down), roofed by the rock under level 0: no sky box (the first carve), no moon well
   const sg = o.seed >>> 0, sk = (25530 + 13104 * (ms & 127)) % 65521; // sigil seeds from pre-verified progressions (scripts/sigil.test.mjs checks every member): a wall room takes slot maze seed + id; the END ring takes 8 consecutive seeds from a second one
   for (let i = 0; i < 3; i++) an.push(hub || o.end ? [cx + (i & 1 ? 1 : -1) * (hw - 0.5 > 5 ? 5 : hw - 0.5), fy, cz + (i & 2 ? 1 : -1) * (hd - 0.5 > 5 ? 5 : hd - 0.5)] : [ax ? cx + (i - 1) * 2 : cx + (aw0 - 0.3), fy, ax ? cz + (aw0 - 0.3) : cz + (i - 1) * 2]);
   const OT = o.end ? 6.1 : TOP, info = {
@@ -264,6 +265,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
   if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };
   const f = fin(o, ms, L, T, info), I = f.info;
   if (o.end) I.gd.t = [fn.x, fy, fn.z];
+  I.dy = dy;
   if (dy) { I.fy += dy; I.ch += dy; [I.lit, I.open, ...I.rubble, ...I.growth.anchors, ...I.flies].forEach((p) => { p[1] += dy; }); }
   return f;
 };
@@ -289,15 +291,15 @@ export const roomRecs = (m, id) => roomsOf(m).own[id];
 export const hallD = (m) => [m.fin.D[0], roomsOf(m).info[m.end].fy, m.fin.D[1]]; // the hall's world offset [Dx, Dy, Dz]: Dy = the END court's floor height (its look), so the floor is flat through the door; all three are .25 m lattice multiples
 export const worldBox = (m) => { // the walker's respawn box: the union of the maze extent and the hall footprint (hallD + HALL), 2 m margin; y range fixed
   const D = hallD(m);
-  return [[-2, -3, mn(-2, D[2] + HALL.z0 - 2)], [mx(m.W * CELL + 2, D[0] + HALL.x1 + 2), 9 + LH, mx(m.H * CELL + 2, D[2] + HALL.z1 + 2)]];
+  return [[-2, m.lv ? -3 + LH : -3, mn(-2, D[2] + HALL.z0 - 2)], [mx(m.W * CELL + 2, D[0] + HALL.x1 + 2), 9, mx(m.H * CELL + 2, D[2] + HALL.z1 + 2)]]; // a second level (m.lv) reaches |LH| m lower: the walker is not respawned in it
 };
 // THE GREAT HALL AS A STREAMED UNIT. Its id is m.rooms.length (one past the last room: the maze records, their doors and hash() do not know it). hallRec(m) = a room-like record {id, hall: 1, x, z, w, d (cell units of its footprint: the seam plane to HALL.x1, door row +- HALL.z1),
 // doors: [the west door to the END], gate: the END's east door seen from the END (to: the hall)}; it is the END <-> hall ring-1 relation, used by stream.js only while its gate is on. roomInfo(m, hall) = a minimal descriptor (the light / lit-patch descriptor is a later slice).
 // roomSector(m, hall) = the v1 hall grid (hall.js, apse depth 0 = the closed v1 apse) with every record translated by D = hallD(m) and the origin moved by D (so samples are taken at world p, as the END's are), core from sample column 13 (the seam plane), whole height / depth.
 export const hallId = (m) => m.rooms.length;
 // THE ROOF LID (sdf.js sdfLid, collision only): the walker's field is capped at the roof plane TOP over the maze footprint (x up to the seam + 1 m, any z), so no part of the capsule can pass the roof plane and nobody stands on a wall rim or a roof.
-// TEMPORARY exclusion (delete `st` when the level goes down): the cells of the stair and of the level-1 rooms stay open (m.cell1 >= 0, or the level-0 stair room).
-export const lidOf = (m) => { const st = (i) => m.cell1 && (m.cell1[i] >= 0 || m.rooms[m.cell[i]]?.arch == 'stair'); return (x, z) => x < m.W * CELL + 1 && !(x >= 0 && z >= 0 && x < m.W * CELL && z < m.H * CELL && st((z / CELL | 0) * m.W + (x / CELL | 0))); };
+// The second level is BELOW the roof plane (nothing rises above it), so the lid covers every maze cell, the stair's and the lower rooms' included.
+export const lidOf = (m) => (x) => x < m.W * CELL + 1;
 const hc = new WeakMap();
 export const hallRec = (m) => {
   let h = hc.get(m);
@@ -314,7 +316,7 @@ export const roomSector = (m, id) => {
     for (let i = 0; i < H.n; i++) for (let a = 0; a < 3; a++) prims[i * 12 + 4 + a] += D[a];
     return c.sec[id] = { origin: H.origin.map((v, a) => v + D[a]), dims: H.dims, vox: VOX, prims, n: H.n, own: H.n, core: H.core, hall: 1 };
   }
-  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv || o.arch == 'stair' ? LH : 0), (o.z + o.d) * CELL + 1],
+  const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv || o.arch == 'stair' ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv ? LH : 0), (o.z + o.d) * CELL + 1], // a lower room: the same box lowered by |LH|; the stair: both levels
     k = lo.map((v, a) => Math.floor((v - ORG[a]) / VOX + 1e-9)), dims = hi.map((v, a) => Math.ceil((v - ORG[a]) / VOX - 1e-9) - k[a] + 1), origin = k.map((v, a) => ORG[a] + v * VOX),
     box = [origin, origin.map((v, a) => v + dims[a] * VOX)], L = [];
   for (let i = 0; i < c.n; i++) {

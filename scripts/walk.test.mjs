@@ -186,7 +186,7 @@ export default async (t) => {
   });
   await t('walk: 60 s random walk from the maze spawn (first three rooms) stays inside the map bounds and never ends inside rock', () => {
     all(); respawn();
-    // bd = the shipped respawn box taken from src/main.js (y-max 9 + LH holds the upper level)
+    // bd = the shipped respawn box taken from src/main.js (y 9 + the second level's -3 + LH reach down: it is 8 m below)
     const r = rng(5), mz = fix().m, bd = new Function('maze', 'worldBox', 'return ' + /bnd = (worldBox\(maze\))/.exec(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'))[1])(mz, worldBox); let fw = 1, rt = 0, yaw = roomInfo(mz, mz.spawn).spawn.yaw, jump = 0, sp = 0, m = 9, last = [...P];
     run(60, (s) => {
       if (Math.abs(s % 0.5) < 1 / 60) { fw = r() < 0.8 ? 1 : -1; rt = r() < 0.5 ? 0 : r() * 2 - 1; yaw += (r() - 0.5) * 2.5; sp = r() < 0.4 ? 1 : 0; }

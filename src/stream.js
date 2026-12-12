@@ -18,12 +18,12 @@ const ps = (m) => gate.hall ? unit.parts(m) : [];
 const hid = (m) => ps(m)[0]?.id ?? -1; // the hall's id (the first part) while the gate is on, else -1 (no id equals it)
 const rm = (m, id) => m.rooms[id] ?? unit.parts(m)[id - m.rooms.length]; // the record of a room id, or of the part
 const doorsOf = (m, id) => id >= m.rooms.length ? rm(m, id).doors : gate.hall && id == m.end ? [...m.rooms[id].doors, ...ps(m).filter((p) => p.gate).map((p) => p.gate)] : m.rooms[id].doors; // gate on: the END also has the east door to each part that has one (last, so the maze's own door order is unchanged)
-// Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side. Second level (maze.cell1, only with the generator's option): y >= 6 reads level 1 (the stair is in both maps); y defaults to level 0.
+// Room id at a world position (cell map), -1 outside the grid. A point exactly on a cell edge belongs to the cell on its +x / +z side. Second level (maze.cell1, only with the generator's option): y below the level-0 grid (y < BOT = -1.13; the lowered grids span BOT + LH .. BOT + LH + 7.25) reads level 1 (the stair is in both maps); y defaults to level 0.
 // Gate on: x from the seam plane (W*CELL) to the hall's far wall (fin.D[0] + HALL.x1) and z in [fin.z + HALL.z0, fin.z + HALL.z1) is the hall (any y); east of the seam outside that footprint stays -1 (the caller keeps its current room).
 export const roomAt = (m, x, z, y = 0) => {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   for (const { id, box: b } of ps(m)) if (x >= b[0] && x < b[1] && z >= b[2] && z < b[3]) return id;
-  return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : (y >= 6 && m.cell1 || m.cell)[cz * m.W + cx];
+  return cx < 0 || cz < 0 || cx >= m.W || cz >= m.H ? -1 : (y < BOT && m.cell1 || m.cell)[cz * m.W + cx];
 };
 export const nbrs = (m, id) => [...new Set(doorsOf(m, id).map((d) => d.to))];
 // World centre of a door's edge (x, z), and of a room (x, z).
@@ -91,7 +91,7 @@ export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
   for (const id of ids) { const r = m.rooms[id]; x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
-  return [[(x0 - 1) * CELL, SHADOW_Y[0], (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1] +(ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z1 + 1) * CELL]]; // a level-1 room or the stair in the window: both levels inside the box
+  return [[(x0 - 1) * CELL, SHADOW_Y[0] + (ids.some((id) => m.rooms[id].lv || m.rooms[id].arch == 'stair') ? LH : 0), (z0 - 1) * CELL], [(x1 + 1) * CELL, SHADOW_Y[1], (z1 + 1) * CELL]]; // a lower room or the stair in the window: the box reaches |LH| m down (both levels inside), never up
 };
 // Sample range [[i0, j0, k0], [i1, j1, k1]] (half-open sample edges, mesh.js `core`) of room o inside its sector sec: its own cell box on the shared lattice, whole height. Neighbours get complementary ranges, so every edge is meshed once.
 // The hall owns everything east of the seam plane: its core is the sector's own (sample column 13 on), the END's core ends on the same sample plane.
@@ -134,8 +134,8 @@ export const shellsOf = (m, live, reach = 6, x, z) => {
 // No decor, flora or collision. {id, vbuf, vcount, idx, cells} = the mesh.js result (16 B vertices: f32x3 + snorm8x4 normal, material 0; draw it like a room mesh, skipping the GPU proj pass), D / dims / origin / vox = the density grid (negative = air),
 // min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft.
 export const shellOf = (m, id) => {
-  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv ? LH : 0, up = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3, 8 + up - lo, o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a level-1 room: the same box lifted by LH; the stair: both levels (16 samples tall)
-  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL, TOP + up, (o.z + o.d) * CELL],
+  const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3, 8 - (o.arch == 'stair' ? LH : 0), o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a lower room: the same box lowered by |LH|; the stair: both levels (16 samples tall)
+  return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL, TOP + (o.lv ? LH : 0), (o.z + o.d) * CELL],
     well: { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } };
 };
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).

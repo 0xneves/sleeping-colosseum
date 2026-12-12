@@ -48,12 +48,11 @@ export const extras = (seed) => {
     for (const s of [-1, 1]) for (const d of [5.2, 4.4, 6]) for (const v of [0.9, -0.9]) if (Math.abs(u0 + s * d) < 6) C.push(lg ? [cx + u0 + s * d, f.fy + E, cz + v] : [cx + v, f.fy + E, cz + u0 + s * d]);
     out.hall1 = { room: nv.id, cam: cam(spot(f, T, C), T, 0.85) };
   }
-  const st = m.rooms.find((o) => o.arch == 'stair'); // the shipped maze has a stair hall unless no stair fits (~3.8% of seeds: then no stair views). stair: at the foot, looking up the flight; stair1: on the top landing at the upper door, looking out into the lit upper room
+  const st = m.rooms.find((o) => o.arch == 'stair'); // the shipped maze has a stair hall unless no stair fits (~3.8% of seeds: then no stair views). The second level is 8 m BELOW (LH = -8). stair: at the foot (y LH, at the lower rooms' door), looking up the flight; stair1: on the top landing (y 0, at the host's door), looking down the flight
   if (st) {
-    const f = I(st.id), [dx, dz] = [DX[st.rot], DZ[st.rot]], o0 = [(st.x + st.w / 2) * CELL - 8 * dx, (st.z + st.d / 2) * CELL - 8 * dz], at = (u, l, y) => [o0[0] + u * dx - l * dz, y, o0[1] + u * dz + l * dx], Ls = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4];
-    for (const u of [1.2, 1.8, 2.4]) for (const l of Ls) { const p = at(u, l, E), T = at(10, l, 5.6); if (!out.stair && air(...p) && air(p[0], 0.4, p[2]) && clear(p, T)) out.stair = { room: st.id, cam: cam(p, T, 0.9) }; }
-    const D = f.doors.find((d) => d.to != st.doors.find((q) => !q.lv).to), [ox, oz] = OUT[D.side], L = I(D.to).lit, T = [L[0], L[1] + 0.3, L[2]];
-    for (const k of [3, 3.5, 4, 2.5, 4.5, 5]) for (const l of [0, 0.4, -0.4, 0.8, -0.8]) { const p = [D.p[0] - ox * k - oz * l, LH + E, D.p[2] - oz * k + ox * l]; if (!out.stair1 && air(...p) && air(p[0], LH + 0.4, p[2]) && clear(p, T, -0.05)) out.stair1 = { room: st.id, cam: cam(p, T, 0.85) }; }
+    const f = I(st.id), [dx, dz] = [DX[st.rot ^ 2], DZ[st.rot ^ 2]], o0 = [(st.x + st.w / 2) * CELL - 8 * dx, (st.z + st.d / 2) * CELL - 8 * dz], at = (u, l, y) => [o0[0] + u * dx - l * dz, y, o0[1] + u * dz + l * dx], Ls = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4];
+    for (const u of [1.2, 1.8, 2.4]) for (const l of Ls) { const p = at(u, l, LH + E), T = at(10, l, LH + 5.6); if (!out.stair && air(...p) && air(p[0], LH + 0.4, p[2]) && clear(p, T)) out.stair = { room: st.id, cam: cam(p, T, 0.9) }; }
+    for (const u of [14.5, 14, 13.5]) for (const l of Ls) { const p = at(u, l, E), T = at(2.5, l, LH + 2); if (!out.stair1 && air(...p) && air(p[0], 0.4, p[2]) && clear(p, T, -0.05)) out.stair1 = { room: st.id, cam: cam(p, T, 0.85) }; }
   }
   return { m, out };
 };

@@ -118,8 +118,8 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     n = out.reduce((a, c, k) => a + (k < 3 && c.length >= tg[k]), 0);
   }
   // hanging growth: vines from the ceiling underside around the roof-opening rim (the well, projected onto the ceiling) and along walls
-  const ceil = (x, z) => {
-    for (let y = fy + 1.9, a = 0; y < 6; y += 0.2) {
+  const dy = o.dy | 0, ceil = (x, z) => { // dy: a lower room's offset (-8): every absolute height below is that of its own level, the scan never leaves its own grid
+    for (let y = fy + 1.9, a = 0; y < 6 + dy; y += 0.2) {
       if (dens(x, y, z) <= 0) a = 1;
       else if (a) { let lo = y - 0.2, hi = y; for (let i = 0; i < 5; i++) { const m = (lo + hi) / 2; dens(x, m, z) > 0 ? (hi = m) : (lo = m); } return hi; }
     }
@@ -129,7 +129,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
   for (let i = 0; i < 320 && out[3].length + sites.length < tg[3]; i++) {
     if (i % 60 == 59) yield;
     const rim = r() < 0.7, [x, z] = rim ? at(cc[0], cc[1], 2.2) : [U(X0, X1), U(Z0, Z1)], y = ceil(x, z);
-    if (!(y === y) || y > 4.2 || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z, 0.3) || sites.some((q) => M.hypot(q[0] - x, q[1] - z) < 0.7) || ![0, 1, 2, 3, 4, 5].some((j) => !(ceil(x + C(j * 1.05) * 0.9, z + S(j * 1.05) * 0.9) < 4.2) || (!rim && dens(x + C(j * 1.05) * 0.5, fy + 0.5, z + S(j * 1.05) * 0.5) > 0))) continue; // rim: a neighbour with no ceiling (the well; the grid's top reads as rock above y 5.1, so >= 4.2 counts as open); else: next to a wall
+    if (!(y === y) || y > 4.2 + dy || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z, 0.3) || sites.some((q) => M.hypot(q[0] - x, q[1] - z) < 0.7) || ![0, 1, 2, 3, 4, 5].some((j) => !(ceil(x + C(j * 1.05) * 0.9, z + S(j * 1.05) * 0.9) < 4.2 + dy) || (!rim && dens(x + C(j * 1.05) * 0.5, fy + 0.5, z + S(j * 1.05) * 0.5) > 0))) continue; // rim: a neighbour with no ceiling (the well; the grid's top reads as rock above y 5.1, so >= 4.2 counts as open); else: next to a wall
     let e = y - 0.3;
     while (e > fy - 0.1 && dens(x, e, z) <= 0) e -= 0.2;
     const L = M.min(U(0.8, 1.7), y - e - 0.3);

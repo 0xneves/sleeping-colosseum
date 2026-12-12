@@ -75,15 +75,13 @@ const run = async (t) => {
     assert.match(POST_WGSL, /exp\(-w\.y\*\.09-\.012\*t\)\*\(\.35\+\.65\*ss\(\.5,4\.,t\)\)/);
     assert.match(SOLID_WGSL, /fn fi\([^]*?\+vec4\(u\.amb\.rgb\*\.12\*/);
   });
-  await t('light: level-1 views: the shaft march, the sky-path clamp and the water-mirror visibility add the camera/hit level offset LH (gen.js), no bare level height', () => {
-    assert.ok(LH > 0);
-    // the roof plane is per position now (rt: the hall's inside its footprint, else the header's); the level lift sits on that plane
-    assert.ok(POST_WGSL.includes(`let pm=RP[0].x+.25+${LH}.*step(RP[0].x+.25,O.y);`) && POST_WGSL.includes('(pm-O.y)/e.y'), 'shaft march');
-    assert.ok(POST_WGSL.includes(`let rc=rt(u.cam.xyz);t=clamp((rc+1.+${LH}.*step(rc+.25,y0)-y0)/e.y`), 'sky-path clamp');
-    assert.ok(SOLID_WGSL.includes(`let rr=rt(p);let lo=${LH}.*step(rr+.25,p.y);`) && SOLID_WGSL.includes('ss(rr+lo-1.2,rr+lo,p.y+rf.y*tq)'), 'water visibility');
+  await t('light: the second level is BELOW the roof plane: the shaft march, the sky-path clamp and the water-mirror visibility carry no level offset (the three LH ties are gone: the step on the camera / hit height above the plane was 0 for every camera and water surface below it)', () => {
+    assert.ok(LH < 0);
+    assert.ok(POST_WGSL.includes('let pm=RP[0].x+.25;') && POST_WGSL.includes('(pm-O.y)/e.y'), 'shaft march');
+    assert.ok(POST_WGSL.includes('let rc=rt(u.cam.xyz);t=clamp((rc+1.-y0)/e.y'), 'sky-path clamp');
+    assert.ok(SOLID_WGSL.includes('let rr=rt(p);let vis=ss(0.,.03,cl)*ss(rr-1.2,rr,p.y+rf.y*tq)'), 'water visibility');
     const src = readFileSync(new URL('../src/shaders.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /\d\.\*step\((RP\[0\]\.x|rc|rr)\+\.25,/, 'a bare number before the level step');
-    assert.equal(src.split('${LH}.*step(').length - 1, 3, 'three LH ties in the source');
+    assert.doesNotMatch(src, /\$\{LH\}|\d\.\*step\((RP\[0\]\.x|rc|rr)\+\.25,/, 'a level step / LH tie left in the source');
   });
 };
 export default run;
