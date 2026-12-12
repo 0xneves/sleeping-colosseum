@@ -295,6 +295,9 @@ export const worldBox = (m) => { // the walker's respawn box: the union of the m
 // doors: [the west door to the END], gate: the END's east door seen from the END (to: the hall)}; it is the END <-> hall ring-1 relation, used by stream.js only while its gate is on. roomInfo(m, hall) = a minimal descriptor (the light / lit-patch descriptor is a later slice).
 // roomSector(m, hall) = the v1 hall grid (hall.js, apse depth 0 = the closed v1 apse) with every record translated by D = hallD(m) and the origin moved by D (so samples are taken at world p, as the END's are), core from sample column 13 (the seam plane), whole height / depth.
 export const hallId = (m) => m.rooms.length;
+// THE ROOF LID (sdf.js sdfLid, collision only): the walker's field is capped at the roof plane TOP over the maze footprint (x up to the seam + 1 m, any z), so no part of the capsule can pass the roof plane and nobody stands on a wall rim or a roof.
+// TEMPORARY exclusion (delete `st` when the level goes down): the cells of the stair and of the level-1 rooms stay open (m.cell1 >= 0, or the level-0 stair room).
+export const lidOf = (m) => { const st = (i) => m.cell1 && (m.cell1[i] >= 0 || m.rooms[m.cell[i]]?.arch == 'stair'); return (x, z) => x < m.W * CELL + 1 && !(x >= 0 && z >= 0 && x < m.W * CELL && z < m.H * CELL && st((z / CELL | 0) * m.W + (x / CELL | 0))); };
 const hc = new WeakMap();
 export const hallRec = (m) => {
   let h = hc.get(m);

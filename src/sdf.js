@@ -10,6 +10,8 @@ const ok = (g, v, a) => v >= g.o[a] + g.c[0][a] * g.V && (g.c[1][a] >= g.n[a] ? 
 export const sdfDel = (D) => { GR = GR.filter((g) => g.D !== D); }; // streaming: a room's grid leaves the field (its box is solid again)
 let PL = []; // door plugs [cx, cy, cz, hx, hy, hz] boxes: solid, laid over the grids (a doorway to a room that is not built yet)
 export const sdfPlugs = (l) => { PL = l; };
+let LT, LF; // the roof lid (collision only): where LF(x, z) holds, nothing of the walker may pass y = LT
+export const sdfLid = (t, f) => { LT = t; LF = f; };
 const cl = (u, n) => mmin(mmax(u, 0), n - 1);
 // Clearance in metres (> 0 free, < 0 inside rock), trilinear; outside the grid it is solid and falls with distance (E = that distance).
 const at = ({ D, n: [nx, ny, nz], o: [ox, oy, oz], V }, x, y, z) => {
@@ -29,7 +31,7 @@ export const sdf = (x, y, z) => {
     const u = mabs(x - a) - h, v = mabs(y - c) - i, w = mabs(z - e) - j;
     r = mmin(r, mhypot(mmax(u, 0), mmax(v, 0), mmax(w, 0)) + mmin(mmax(u, v, w), 0));
   }
-  return r;
+  return LF && LF(x, z) ? mmin(r, LT - y) : r;
 };
 // Unit normal of the clearance (points into free space), central differences. Returns a shared array: read it before the next call.
 const G = [0, 0, 0];

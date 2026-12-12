@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, GRID, LH } from './gen.js';
-import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD } from './rooms.js';
+import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf } from './rooms.js';
 import { gate, mk, update, nbrs, roomAt, shadowBox, hallWin, unit, partBox, coreOf, plugsOf, gateQuad, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
@@ -10,7 +10,7 @@ import { gridDens, gridDensN, rubbleG } from './decor.js';
 import { growG, growKinds, growHall } from './flora.js';
 import { bakeGlow, V1 } from './light.js';
 import { makeRenderer } from './render.js';
-import { collideG, collideAdd, sdfDel, sdfPlugs } from './sdf.js';
+import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, lp, bobT, bob } from './player.js';
 import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
@@ -30,7 +30,7 @@ async function main() {
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox)
-  setWorld(bnd, SPW);
+  setWorld(bnd, SPW); sdfLid(TOP, lidOf(maze)); // collision only: nothing of the walker passes the roof plane
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
