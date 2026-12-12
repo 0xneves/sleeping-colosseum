@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { growG, growKinds, plantGeo, GCAP, roomCap } from '../src/flora.js';
-import { inDoor } from '../src/decor.js';
-import { gen } from '../src/gen.js';
+import { inDoor, floorY } from '../src/decor.js';
+import { gen, LH } from '../src/gen.js';
 import { roomsOf, roomSector } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { rng } from '../src/util.js';
@@ -26,6 +26,31 @@ export default async (t) => {
   // ---- per-room growth (streamed rooms), through the CPU twin of the room's own density
   const PGV = plantGeo().v, drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, sha = (a) => createHash('sha1').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
   const room = (m, id, qf = 1) => { const c = roomsOf(m), sec = roomSector(m, id), dn = (x, y, z) => evalDensityCPU(sec.prims, sec.n, x, y, z), o = c.info[id]; return { o, dn, g: drain(growG(o, growKinds(c.info)[id], dn, qf, PGV)) }; };
+  const SEEDS = [1, 3, 7, 22, 42, 5, 9, 11], lvm = (s) => gen(s, 10, 10, 1), fungi = (g) => g.draws[4][2];
+  await t('flora.stair: no grass, fern or flower roots on the flight (floor between the aisle and the top landing) or within 1 m of the top riser; the plants of the stair still grow elsewhere', () => {
+    let n = 0, ns = 0, other = 0;
+    for (let s = 1; s <= 30; s++) { const m = lvm(s); for (const r of m.rooms.filter((q) => q.arch == 'stair')) {
+      const { o, dn, g } = room(m, r.id); ns++;
+      assert.ok(o.clear && o.clear[2] > o.clear[0] && o.clear[3] > o.clear[1], 'the stair publishes its clear band');
+      const gr = (x, z) => floorY(dn, x, z, 1.7, LH - 1);
+      for (let k = 0; k < 3; k++) { const [, , c, f] = g.draws[k]; for (let i = f; i < f + c; i++, n++) {
+        const x = g.inst[i * 12], z = g.inst[i * 12 + 2], y = gr(x, z);
+        assert.ok(!(x > o.clear[0] && x < o.clear[2] && z > o.clear[1] && z < o.clear[3]), `seed ${s} stair ${r.id}: kind ${k} root in the flight's band at ${x.toFixed(2)},${z.toFixed(2)} (floor ${y.toFixed(2)})`); // the band = the lane + 1 m each side, from the foot to 1 m past the top riser
+      } }
+      other += g.draws[3][2] + g.draws[4][2];
+    } }
+    assert.ok(ns >= 5 && n > 20 && other > 10, `stairs ${ns}, tall plants ${n}, vines + fungi ${other}`);
+  });
+  await t('flora.glow: every lower room has >= 4 firefly anchors (the dead-end list, now for every lower room) and >= 3 glowing fungi (one cluster: a cluster needs >= 3 members, and the recipe keeps trying up to 500 times for 5-7 clusters); every stair has >= 3 glow sources (firefly anchors) in each third of its 8 m descent, with or without a top-landing well', () => {
+    let nl = 0, ns = 0, wl = 0, fl = 0, ff = 0;
+    for (const s of SEEDS.concat(12, 13, 14, 15, 16, 17)) { const m = lvm(s); for (const r of m.rooms.filter((q) => q.lv || q.arch == 'stair')) {
+      const { o, g } = room(m, r.id);
+      if (r.lv) { nl++; assert.ok(o.flies.length >= 4, `seed ${s} lower room ${r.id}: ${o.flies.length} firefly anchors`); assert.ok(fungi(g) >= 3, `seed ${s} lower room ${r.id}: ${fungi(g)} fungi`); fl += g.fg.length; ff += fungi(g); }
+      else { ns++; if (!o.nl) wl++; const third = (y) => Math.min(2, Math.max(0, Math.floor((y - LH) / (-LH / 3) + 1e-6))); for (let q = 0; q < 3; q++) { const n = o.flies.filter((p) => third(p[1] - 1.2) == q).length + g.fg.filter((p) => third(p[1]) == q).length; assert.ok(n >= 3, `seed ${s} stair ${r.id}: ${n} glow sources in third ${q}`); } }
+    } }
+    console.log(`     lower rooms ${nl}: ${(fl / nl).toFixed(1)} fungi clusters, ${(ff / nl).toFixed(1)} fungi each; ${ns} stairs (${wl} with no well)`);
+    assert.ok(nl > 20 && ns > 4 && wl > 0, `lower ${nl}, stairs ${ns}, no-well stairs ${wl}`);
+  });
   const set12 = (m) => { const I = roomsOf(m).info, e = I.findIndex((o) => o.sigil.ring); return [...I.keys()].filter((i) => i != e).slice(0, 11).concat(e); }; // 11 rooms + the END court = the worst live set of 12
   await t('flora.rooms: per-room growth is deterministic per (seed, room); an eviction + rebuild gives the identical instance buffer; rooms differ', () => {
     const m = gen(42), a = room(m, 0), b = room(m, 0), c = room(m, 1);

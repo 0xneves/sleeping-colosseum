@@ -95,14 +95,15 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
   tg[3] = M.min(cap[3], M.max(tg[3], 8)); // wall ivy / vines in every room (corridors were bare slab tunnels)
   const sb = o.arch == 'stair' ? LH - 1 : undefined, ground = (x, z) => floorY(dens, x, z, fy + 1.7, sb), ss = (a, b, x) => { const t = M.min(1, M.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const lw = (x, z) => 1 - ss(0, 2.2, M.hypot(M.max(lx0 - x, 0, x - lx1), M.max(lz0 - z, 0, z - lz1))); // 1 on the moonlit patch, fading over 2.2 m
-  const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, fy + 0.5, z + S(i * 1.05) * 0.8) > 0);
+  const near = (x, z, y = fy + 0.5) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, y, z + S(i * 1.05) * 0.8) > 0), low = (o.dy | 0) < 0, st = o.arch == 'stair'; // low: a lower room; st: the stair hall (both lie in the dark: their own glow below)
   const put = (k, x, z, s, tint) => {
+    if (o.clear && k < 3 && x > o.clear[0] && x < o.clear[2] && z > o.clear[1] && z < o.clear[3]) return 0; // the stair's flight lane and 1 m past its top riser: no grass, ferns or flowers (the steps stay readable; fungi and vines are not 'tall plants')
     if (end && (M.hypot(x - lc[0], z - lc[1]) < 3.05 || (x > (X0 + X1) / 2 + 3 && M.abs(z - (Z0 + Z1) / 2) < 3))) return 0; // END: the ring interior and the camera's lane stay bare
     if (end && x > lc[0] + 2.5 && r() < 0.7) return 0; // and the east foreground (the camera's side) stays sparse
     if (k == 1 && lw(x, z) > 0.99 && r() < 0.7) return 0; // ferns thin out on the moonlit patch itself (they hid it)
     if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
     const g = ground(x, z);
-    if (!(g === g) || g < (sb ?? fy - 0.1) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
+    if (!(g === g) || (st && inDoor(o, x, z, 1.1)) || g < (sb ?? fy - 0.1) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
     out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
@@ -143,10 +144,10 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     for (let t = 0.06; t < mx; t += 0.06) if (dens(p[0], p[1] - t, p[2]) > 0) { let lo = t - 0.06, hi = t; for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; dens(p[0], p[1] - m, p[2]) > 0 ? (hi = m) : (lo = m); } const q = [p[0], p[1] - hi, p[2]]; return [q, gr(...q)]; }
     return 0;
   };
-  if (dead && (w[4] || (o.growth.seed >>> 7) % 3 == 0) || end) for (let i = 0, k = 0, want = end ? 3 : 2 + (o.growth.seed >>> 7) % 3; i < 120 && k < want; i++) {
+  if (dead && (w[4] || (o.growth.seed >>> 7) % 3 == 0) || end || low || st) for (let i = 0, k = 0, want = end ? 3 : low ? 5 + (o.growth.seed >>> 7) % 3 : st ? 8 : 2 + (o.growth.seed >>> 7) % 3; i < (low || st ? 500 : 120) && k < want; i++) { // a lower room and the stair hall: their only light, so 5-7 clusters (the stair 8) over every floor instead of a few dead ends
     if (i % 30 == 29) yield;
-    const x = U(X0 + 0.5, X1 - 0.5), z = U(Z0 + 0.5, Z1 - 0.5), h = lw(x, z) < 0.1 && !inDoor(o, x, z, 2) && ground(x, z) === ground(x, z) && hit([x, fy + 1.4, z], 3);
-    if (!h || h[1][1] < 0.6 || fg.some((f) => M.hypot(f[0] - x, f[2] - z) < 2.4) || (!end && !near(x, z))) continue;
+    const x = U(X0 + 0.5, X1 - 0.5), z = U(Z0 + 0.5, Z1 - 0.5), g0 = st ? ground(x, z) : fy, h = (low || lw(x, z) < 0.1) && !inDoor(o, x, z, low || st ? 0.6 : 2) && ground(x, z) === ground(x, z) && hit([x, g0 + 1.4, z], 3);
+    if (!h || h[1][1] < 0.6 || fg.some((f) => M.hypot(f[0] - x, f[2] - z) < 2.4) || (!end && !near(x, z, st ? g0 + 0.5 : undefined))) continue;
     const [c0, n0] = h, N = U(6, 16) | 0, tt = norm(cross(n0, [0.3, 1, 0.2])), t2 = cross(n0, tt), sp = k & 1, hs = r(), cl = [];
     for (let j = 0; j < N; j++) {
       const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), q = hit(add(add(c0, scale(n0, 0.35)), add(scale(tt, C(a) * d), scale(t2, S(a) * d))), 0.7);

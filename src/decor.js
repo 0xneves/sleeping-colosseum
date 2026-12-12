@@ -71,7 +71,7 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
   const sb = o.arch == 'stair' ? LH - 1 : undefined; // the stair hall keeps info fy 0 over its flights: its scans reach the real floor (tread, landing, the aisle at LH), every other room keeps the default bound
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
   const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {
-    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || lane(x, z, s * 0.5)) return 0;
+    if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, sb ? 1.1 : 0.6) || lane(x, z, s * 0.5)) return 0;
     const g = floorY(dens, x, z, fy + 1.7, sb);
     if (!(g === g) || dens(x, g + s * 0.6 + 0.12, z) > 0) return 0;
     const sc = k == 5 ? [U(0.9, 1.5), s, s] : [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];

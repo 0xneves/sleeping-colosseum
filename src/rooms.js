@@ -101,7 +101,9 @@ const mkS = (o, ms) => {
   hl(6.7, fa + 2.3, FL + 3.84, 0.5 + 0.1 * r(3), 0.3); // heaps: on the landing's edge side (a lane of >= 1.6 m stays free), on the top landing's far corner
   hl(14.4, hz, TL, 0.6 + 0.1 * r(3), 0.35);
   an.push(W(3, fa + 3 < hw - 1 ? (fa + 3 + hw) / 2 : (fa - hw) / 2, FL), W(6.7, fa + 1.5, FL + 3.84), W(14.4, hz, TL));
-  return fin(o, ms, L, T, { fy: 0, ch: CH_, ce: 7, lk: 4, hw: 0, hd: 0, lit: [lcx, TL, lcz], litBox: [lx0, lz0, lx1, lz1], open: [lcx + MX * (TOP - TL), TOP, lcz + MZ * (TOP - TL)], rubble: rb, growth: { kind: 2, density: 1, anchors: an }, flies: [] });
+  // the stair's own light: 9 firefly anchors 1.2 m over the treads along the whole descent (u 1 .. 14.4: three in each third of the 8 m, by tread height: y -8 .. -5.33, -5.33 .. -2.67, -2.67 .. 0), the same whether or not the top landing has a well; clear = the flight's lane (+ 1 m each side) from 1 m before its foot to 1 m past the top riser (no tall plants there: the steps stay readable)
+  const ty = (u) => u < 1.5 ? FL : u < 5.9 ? FL + (((u - 1.5) / 0.4 | 0) + 1) * 0.32 : u < 7.5 ? FL + 3.84 : u < 12.7 ? FL + (12 + ((u - 7.5) / 0.4 | 0) + 1) * 0.32 : TL, cq = Q(0.5, 13.7, fa - 1, fa + 4);
+  return fin(o, ms, L, T, { fy: 0, ch: CH_, ce: 7, lk: 4, hw: 0, hd: 0, lit: [lcx, TL, lcz], litBox: [lx0, lz0, lx1, lz1], open: [lcx + MX * (TOP - TL), TOP, lcz + MZ * (TOP - TL)], rubble: rb, growth: { kind: 2, density: 1, anchors: an }, flies: [1, 2.2, 3.5, 5, 6.7, 8, 9.5, 11.5, 14.4].map((u) => W(u, u > 12.5 ? hz : fa + 1.5, ty(u) + 1.2)), clear: [cq[0], cq[2], cq[1], cq[3]] });
 };
 
 const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(looks[d.to], k)), mk = (o, k, ms, fn) => {
@@ -260,7 +262,7 @@ const differ0 = (o, looks, k) => o.doors.every((d) => d.to > o.id || differ(look
     open: [lcx + MX * (OT - fy), OT, lcz + MZ * (OT - fy)],
     ...o.end && { sigil: { pos: [rc[0] + SX[0].p[0], fy + 1.05, rc[1]], n: [-1, 0, 0], seed: sk, ring: SX.map(({ p }, i) => [rc[0] + p[0], fy + (i == 6 ? 0.55 : 1.05), rc[1] + p[1], sk + i]) } },
     rubble: rb, growth: { kind: cis ? 4 : nv ? 1 : (sg >>> 5) % 5, density: nv ? 1 : o.spawn ? 0.9 : cis ? 0.7 : 0.25 + 0.25 * ((sg >>> 9) & 3), anchors: an },
-    flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
+    flies: o.end ? [[rc[0], fy + 1.6, cz - 3], [cx + 2, fy + 1.4, cz + 2], [cx - 4, fy + 1.8, cz + 3]] : o.doors.length == 1 || o.lv ? [[lcx, fy + 1.4, lcz], [lcx + 0.8, fy + 1.9, lcz - 0.6], [lcx - 0.7, fy + 1.2, lcz + 0.8], [lcx, fy + 2.2, lcz + 0.3]] : (sg >>> 13) % 5 == 0 ? [[lcx, fy + 1.4, lcz]] : [],
   };
   if (o.spawn) info.spawn = { pos: [sp[0], fy, sp[1]], yaw: YAW[d0.side] };
   const f = fin(o, ms, L, T, info), I = f.info;
