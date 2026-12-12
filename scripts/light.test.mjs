@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { MOON, EL, lightMatrix, occ, bakeOpen, bakeGlow } from '../src/light.js';
 import { fix } from './fixture.mjs';
 import { gen, LH } from '../src/gen.js';
-import { roomSector, roomInfo, TOP } from '../src/rooms.js';
+import * as LIGHT from '../src/light.js';
+import { roomSector, roomInfo, TOP, BOT } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 
@@ -43,6 +44,20 @@ const run = async (t) => {
     const o = [-1.25, 0.25, -1.25], sz = [10, 2, 3], c = bakeGlow(bakeOpen(open, o, sz, 0.5), open, o, sz, 0.5, [[-3.2 + 6.4, 0.05, 0.25, 0, 1, 0, 0, 0.5]]), at = (x) => c[4 * (Math.floor((x - o[0]) / 0.5) + 20 * (1 + 6 * 2)) + 2];
     assert.ok(at(3.25) > 40 && at(3.25) > at(8.2) + 30, `glow ${at(3.25)} vs ${at(8.2)}`);
     assert.ok(c.every((v, i) => i % 4 != 3 || v == 0), 'violet channel untouched');
+  });
+  await t('light: LOWER LEVEL glow: one factor LOW_GLOW (and LOW_AMB), defined once; a cluster below BOT is baked K times brighter, a ground-level one is byte-identical; main.js applies it per cluster, the hall never', () => {
+    const rd = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8'), L = LIGHT;
+    assert.equal(typeof L.LOW_GLOW, 'number'); assert.equal(typeof L.LOW_AMB, 'number'); assert.equal(typeof L.lowK, 'function');
+    assert.equal(rd('light.js').split('LOW_GLOW =').length, 2); assert.equal(rd('light.js').split('LOW_AMB =').length, 2);
+    for (const f of ['main.js', 'shaders.js', 'stream.js', 'rooms.js', 'flora.js', 'render.js']) assert.ok(!/LOW_(GLOW|AMB) =/.test(rd(f)), f + ' does not redefine the constants');
+    assert.ok(/bakeGlow\(op, dens, origin, dims\.map\(\(d\) => d \* vox\), OPEN_STEP, \[c\], pd \? pd\.glow : undefined, pd \? 1 : lowK\(c\[1\]\)\)/.test(rd('main.js')), 'main.js: the lowK of the cluster height, 1 for the hall');
+    assert.equal(L.lowK(BOT + 0.01), 1); assert.equal(L.lowK(0), 1); assert.equal(L.lowK(-0.25), 1); assert.equal(L.lowK(BOT - 0.01), L.LOW_GLOW); assert.equal(L.lowK(-8), L.LOW_GLOW);
+    const o = [-1.25, 0.25, -1.25], sz = [10, 2, 3], cl = [[3.2, 0.05, 0.25, 0, 1, 0, 0, 0.1]], bake = (k) => bakeGlow(bakeOpen(open, o, sz, 0.5), open, o, sz, 0.5, cl, undefined, k);
+    const a = bake(undefined), b = bake(1), c = bake(L.LOW_GLOW);
+    assert.equal(a.join(), b.join(), 'K absent = K 1 = the old bake, byte for byte');
+    let n = 0; for (let i = 2; i < a.length; i += 4) if (a[i] > 0) { n++; assert.ok(Math.abs(c[i] - Math.min(255, a[i] * L.LOW_GLOW)) <= L.LOW_GLOW, 'cell ' + i); }
+    assert.ok(n > 10, 'cells lit');
+    assert.ok(SOLID_WGSL.includes(`const AMBK=${L.LOW_AMB};`) && SOLID_WGSL.includes('let kl=mix(AMBK,1.,lw(p.y));') && SOLID_WGSL.includes('al*(amb*kl+gc+'), 'the below-ground ambient factor (no-op while LOW_AMB is 1)');
   });
   await t('light: sky ambient bake: under a roof opening the zenith openness is non-zero, in a far corner ~0 (samples above the rock top are air; the sector box reads rock beyond itself)', () => {
     const probe = (m, id) => { // the room's zenith openness under the opening (under / oldMax) and far from it (far over fd cells)

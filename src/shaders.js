@@ -1,4 +1,6 @@
-import { HALL_PEN } from './light.js';
+import { HALL_PEN, LOW_AMB } from './light.js';
+import { BOT } from './rooms.js';
+import { LH } from './gen.js';
 // Shared by the density and solid passes (identical SDF code, same P binding).
 const SDF = `
 alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
@@ -132,7 +134,10 @@ fn gp(p:V3)->V3{return (p-sg.o.xyz)/sg.s.xyz;}
 const FG = `
 const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off per metre of height
 fn ss(a:f32,b:f32,x:f32)->f32{return smoothstep(a,b,x);} // scalar alias (saves bytes)
-fn ftau(y0:f32,ey:f32,t:f32,dn:f32)->f32{let k=FB*ey*t;return dn*exp(-FB*y0)*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
+const LB=${+BOT.toFixed(2)}; // rooms.js BOT: the bottom of the ground level's grid (its rock). Below it is the LOWER level
+fn lw(y:f32)->f32{return ss(LB,LB+.5,y);} // moon weight by height: 0 at and below LB (no moon under the rock: the shadow map holds no roof over a lower room), 1 from LB + .5 (the lowest ground floor is -.25)
+fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + 3.75},LB,y));} // fog height: y itself from LB up (the ground level, bit for bit); below, the height above the lower level's own floor datum (+|LH| from the lower ceiling down, a ramp up the stair)
+fn ftau(y0:f32,ey:f32,t:f32,dn:f32)->f32{let k=FB*ey*t;return dn*exp(-FB*fgy(y0))*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
 fn hkf()->f32{let c=u.cam.xz;return step(u.hf.x,u.hf.z)*(1.-ss(0.,1.5,length(max(max(u.hf.xy-c,c-u.hf.zw),vec2(0.)))));} // the camera-in-hall factor (shared by the sky and the post pass): 1 inside the drawn hall's footprint, falling to exactly 0 over 1.5 m outside it (light.js HALL_BLEND); screen-space terms blend to v1's hall values by it
 `;
 export const SOLID_WGSL = SDF + UD + FG + `
@@ -181,6 +186,7 @@ if d<d1{d2=d1;d1=d;id=hr(c.x,c.y,c.z+11.);}else if d<d2{d2=d;}}}}
 return vec2((sqrt(d2)-sqrt(d1))*.5,id);}
 // Detail volume tap at scale s; the LOD comes from the world-position footprint (geometric mean of both screen axes: no grazing smear, continuous across prim seams).
 var<private> G:f32;
+const AMBK=${LOW_AMB}; // sky ambient factor below the ground level (light.js LOW_AMB; lw ramps it in over the stair top); 1 = unchanged
 const GLOWK=1.6; // fungi light on stone and plants
 // Trilinear is only C0: where a texel spans several pixels the slope (dpdx of a height read here) jumps at every texel edge and the bump shading stairs. Smoothstepping the fraction makes the field C1.
 fn tx(p:V3,s:f32)->V4{let lv=clamp(G+log2(s),0.,6.);let n=64./exp2(floor(lv));let q=p*s*n+.5;let i=floor(q);let f=q-i;return textureSampleLevel(T,S,(i+f*f*(3.-2.*f)-.5)/n,lv);}
@@ -215,7 +221,7 @@ fn msb(q:V3,b:f32)->f32{
 let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);var kr=vec2(1.);if h{kr=vec2(${HALL_PEN[0]},${HALL_PEN[1]})*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);} // the hall's kernel: v1's world-space radius (light.js HALL_PEN, metres along the two map axes) on the hall's own map scale; the maze keeps .0052 (x1)
 let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+sx(h,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052*kr,c.z-.0009-b);}
-return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.);} // 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
+return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.)*lw(q.y);} // lw: no moon below the ground level's rock (a lower room has no roof in the map); 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
 // Density field (r16f copy of the room's field): negative = air, magnitude ~ distance to rock.
 fn dd(q:V3)->f32{return textureSampleLevel(DT,SC,gp(q)+sg.h.xyz,0.).r;}
 var<private> GL:V4; // the last occ() texel: zenith, moon, teal glow, violet glow
@@ -360,8 +366,8 @@ let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*(mix(1.4+.9*oc.y,1.85+.5*oc.y,hb)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
 let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*mix(vec3(1.,.96,.88),vec3(.82,.9,1.),hb)*mix(u.fog.w,.4,hb)*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*mix(.6,.004,hb))*oc.x;
 let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(mix(.022,.05,hb),mix(.12,.14,hb),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
-let gc=glc(GL)*mix(GLOWK,3.3,hb)*oc.x;
-al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),mix(.55,0.,hb))+al*(amb+gc+sg.h.w*ab*mix(.55+.45*oc.x,.4+.6*oc.x,hb)*(.8+.4*n.y))+kc*sp;
+let gc=glc(GL)*mix(GLOWK,3.3,hb)*oc.x;let kl=mix(AMBK,1.,lw(p.y));
+al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),mix(.55,0.,hb))+al*(amb*kl+gc+sg.h.w*ab*mix(.55+.45*oc.x,.4+.6*oc.x,hb)*(.8+.4*n.y))+kc*sp;
 let wa=ss(.12,.9,wt.x)*select(1.,hb,hl); // the hall's sky mirror fades in along its entrance passage with hb (0 at the seam, 1 in the nave); a maze fragment multiplies by 1
 if wa>.002{ // still water: slow ripples, Fresnel sky mirror (vault where the sky is not above), moon glint, fungi tint; dark wet stone shows through at the shallow edge
 let tt=u.amb.w;let r0=d/dist;let rp=tx(vec3(p.x+tt*.03,tt*.02,p.z-tt*.025),2.7).rg-.5;
@@ -513,7 +519,7 @@ let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&
 var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
 let dt=tm/f32(STEPS);let j=(f32(bi)+.5)/16.;var s=0.;var sH=0.; // sH: the samples inside the hall's footprint, v1's beam (light.js V1)
 for(var i=0;i<STEPS;i=i+1){let t=(f32(i)+j)*dt;let w=O+e*t;let ih=inh(w);var M=u.lm;if ih{M=u.lh;}let c=M*vec4(w,1.);
-let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=select((sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)),sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.); // inside the hall one tap (v1 shaders.js:453; the 3-tap blur is +-.4 m on the hall map, a wider softer edge) // the map BY POSITION: inside the hall's footprint the hall's own map (u.lh), elsewhere the sliding maze map (u.lm): lit air = the beams (and the open sky above the rock top)
+let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=select((sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002)),sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.)*lw(w.y); // lw: no in-scatter below the ground level's rock // inside the hall one tap (v1 shaders.js:453; the 3-tap blur is +-.4 m on the hall map, a wider softer edge) // the map BY POSITION: inside the hall's footprint the hall's own map (u.lh), elsewhere the sliding maze map (u.lm): lit air = the beams (and the open sky above the rock top)
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 let pl=select(pm,rh,ih); // roof plane PER POSITION: inside the hall's footprint the hall's, elsewhere the maze's; the cut only acts while the hall is drawn, so a hall-less march is exactly as before
 let kx=(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));let ky=(1.-hs*(1.-step(w.y,pl)));

@@ -2,6 +2,9 @@
 import { cross, norm, dot } from './util.js';
 import { mceil, mfloor, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
 import { HALL } from './gen.js';
+import { BOT } from './rooms.js';
+export const LOW_GLOW = 2.5, LOW_AMB = 1; // the two retune knobs of the LOWER level (below BOT, the ground grid's floor: the lower rooms and the stair's deep part): fungi glow baked x LOW_GLOW (lowK), sky ambient x LOW_AMB (shaders.js AMBK)
+export const lowK = (y) => y < BOT ? LOW_GLOW : 1; // the glow factor of a cluster at height y: ground level (y >= BOT) is 1, so its bake is the old one
 export const EL = 38 * Math.PI / 180, AZ = 12 * Math.PI / 180; // moon elevation / azimuth (from +x toward +z)
 export const MOON = [mcos(AZ) * mcos(EL), msin(EL), msin(AZ) * mcos(EL)]; // unit vector toward the moon
 // Orthographic moon view of a box. m: column-major 4x4, world -> (x,y in [-1,1], z in [0,1] with 0 nearest the moon).
@@ -106,7 +109,7 @@ export function bakeOpen(dens, origin, size, step, top = 1e9) { // top: the rock
 // Splat fungi light into channels b (teal) / a (violet) of the bakeOpen data: rows [x, y, z, nx, ny, nz, species 0|1, amount]; a cell within 5 m of a cluster
 // gains amount / (1 + (d / .9)^2) * (1 - d / 5)^2 when the 6-tap segment to the source (just above the surface) is clear of rock.
 export const GLOW_R = 4;
-export function bakeGlow(O, dens, origin, size, step, cl, GR = GLOW_R) { // GR: the splat radius (the hall bakes v1's 5 m, V1.GLOW_R; every room keeps GLOW_R)
+export function bakeGlow(O, dens, origin, size, step, cl, GR = GLOW_R, K = 1) { // GR: the splat radius (the hall bakes v1's 5 m, V1.GLOW_R; every room keeps GLOW_R); K: the amount factor (lowK of the cluster)
   const n = size.map((s) => mround(s / step)), R = mceil(GR / step);
   for (const [x, y, z, nx, ny, nz, sp, am] of cl) {
     const s = [x + nx * 0.2, y + ny * 0.2, z + nz * 0.2], c = [s[0], s[1], s[2]].map((v, i) => mfloor((v - origin[i]) / step));
@@ -117,7 +120,7 @@ export function bakeGlow(O, dens, origin, size, step, cl, GR = GLOW_R) { // GR: 
       for (let m = 1; m < 6 && ok; m++) ok = dens(s[0] + (q[0] - s[0]) * m / 6, s[1] + (q[1] - s[1]) * m / 6, s[2] + (q[2] - s[2]) * m / 6) <= 0;
       if (!ok) continue;
       const i = 4 * (h + n[0] * (j + n[1] * k)) + 2 + sp;
-      O[i] = mmin(255, O[i] + 255 * am * (1 - d / GR) ** 2 / (1 + (d / 0.9) ** 2));
+      O[i] = mmin(255, O[i] + 255 * am * K * (1 - d / GR) ** 2 / (1 + (d / 0.9) ** 2));
     }
   }
   return O;

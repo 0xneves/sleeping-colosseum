@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gen as gen0, CELL, LH, HALL } from '../src/gen.js';
-import { roomSector, roomInfo, hallD, hallRec } from '../src/rooms.js';
+import { roomSector, roomInfo, hallD, hallRec, BOT } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
 import { MOON, lightMatrix, hallBlock, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
@@ -117,7 +117,7 @@ const run = async (t) => {
     assert.match(SOLID_WGSL, /let nf=u32\(H\.y\*H\.z\)/);
   });
   await t('hall light: the moon lookup is 0 outside its window (msb), the END court tint fades into the entrance passage (flag 16), the fog tail is the maze\'s', () => {
-    assert.match(SOLID_WGSL, /return s\/6\.\*step\(abs\(c\.x\),1\.\)\*step\(abs\(c\.y\),1\.\)\*step\(0\.,c\.z\)\*step\(c\.z,1\.\);\}/);
+    assert.match(SOLID_WGSL, /return s\/6\.\*step\(abs\(c\.x\),1\.\)\*step\(abs\(c\.y\),1\.\)\*step\(0\.,c\.z\)\*step\(c\.z,1\.\)\*lw\(q\.y\);\}/); // lw(q.y): the lower level's cut (the lower-level test below pins it)
     assert.match(SOLID_WGSL, /al=al\*mix\(vec3\(1\.\),vec3\(\.6,\.7,\.88\),max\(select\(0\.,1\.,\(fg&2u\)>0u\),select\(0\.,1\.-ss\(hx\+\.3,hx\+3\.7,p\.x\),\(fg&16u\)>0u\)\)\)/);
     assert.ok(SOLID_WGSL.includes('let hx=RP[rb()+6u].x;'), 'the ramp starts at the hall cell box x0 = the seam plane');
     assert.ok(!/\bhq\b/.test(POST_WGSL + SOLID_WGSL), 'the frame-wide hq switch is gone');
@@ -178,7 +178,7 @@ const run = async (t) => {
       } }
     const r = src('render.js'); assert.ok(/const smh = device\.createTexture\(\{ size: \[SMS, SMS\], format: 'depth16unorm'/.test(r), 'the hall map keeps Q.sm: v1\'s world penumbra is reproduced by the kernel, not by a bigger map (no extra GPU memory)');
     const tap3 = '(sx(ih,sq,c.z-.002)*.5+.25*sx(ih,sq+vec2(.012,.008),c.z-.002)+.25*sx(ih,sq-vec2(.012,.008),c.z-.002))';
-    assert.ok(P.includes(`let l=select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.);`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');
+    assert.ok(P.includes(`let l=select(${tap3},sx(ih,sq,c.z-.002),ih)*step(abs(c.x),1.)*step(abs(c.y),1.)*lw(w.y);`), 'the maze keeps its 3 taps, the hall samples one (v1 shaders.js:453)');
     const m = src('main.js'); assert.ok(m.includes('pd ? pd.top(origin, ny, vox) : TOP, pd ? pd.step : 2);') && m.includes('top: (o, n, v) => o[1] + n * v, step: 1,'), 'F3a: the openness bake is untouched (v1\'s has no top plane but only differs above grid top - 11.6 m, where v2 is lighter, never darker)');
   });
   await t('hall fidelity F3a: the sky\'s milky band axis blends to v1\'s by the camera factor (hkf is in the shared block, so the sky pass and the post pass read the same)', () => {
@@ -281,7 +281,7 @@ const run = async (t) => {
     const W = norm(SOLID_WGSL), mn = src('main.js'), { bakeGlow, GLOW_R } = await import('../src/light.js');
     assert.equal(V1.GLOWK, 3.3); assert.equal(V1.GLOW_R, 5); assert.equal(GLOW_R, 4, 'the rooms keep their radius'); assert.ok(W.includes('const GLOWK=1.6;'), 'the rooms keep their GLOWK');
     assert.equal(W.split(`select(GLOWK,${V1.GLOWK},hl)`).length, 3, 'two glow terms (stone, plants), keyed on hl, with v1\'s 3.3'); assert.equal(W.split('GLOWK').length, 5, 'four mentions (constant, glc comment, the hall-keyed stone term, the plant term): nothing else took the hall constant');
-    assert.ok(mn.includes('OPEN_STEP, [c], pd ? pd.glow : undefined)') && mn.includes('step: 1, grow: growHall, glow: V1.GLOW_R,'), 'the hall bake takes v1\'s radius, rooms the default');
+    assert.ok(mn.includes('OPEN_STEP, [c], pd ? pd.glow : undefined, pd ? 1 : lowK(c[1]))') && mn.includes('step: 1, grow: growHall, glow: V1.GLOW_R,'), 'the hall bake takes v1\'s radius, rooms the default');
     const air = () => -1, c = [[0, 1, 0, 0, 1, 0, 0, 1]];
     const cnt = (GR) => bakeGlow(new Uint8Array(4 * 40 * 3 * 3), air, [-10, 0, -1.5], [20, 1.5, 1.5], 0.5, c, GR).reduce((n, v, i) => n + (i % 4 == 2 && v > 0), 0);
     assert.ok(cnt(V1.GLOW_R) > cnt(), 'radius 5 lights more cells than the default 4'); assert.equal(cnt(GLOW_R), cnt(), 'the default is the room radius');
@@ -379,6 +379,28 @@ const run = async (t) => {
   await t('hall mesh overlap: main.js hands the mesher the hall core minus one column; coreOf / hall.js keep CORE_X0 (END core hi = hall core lo)', () => {
     const mn = src('main.js'); assert.ok(mn.includes('surfaceNetsG(D, dims, origin, vox, 8, pd ? [[core[0][0] - pd.x0, core[0][1], core[0][2]], core[1]] : core)') && mn.includes('{ slab: 6, x0: 1,'), 'hall: one column earlier, rooms: their core');
     assert.ok(mn.includes('const core = coreOf(sc, o);') && src('hall.js').includes('core: [[CORE_X0, 0, 0], S1_DIMS]') && src('hall.js').includes('CORE_X0 = 13'), 'the ownership core is unchanged');
+  });
+  // LOWER LEVEL LIGHT: no moon below the ground grid's rock (BOT), the fog height datum of a lower room = its own floor's.
+  const ssj = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); }, num = (S, re) => { const m = S.match(re); assert.ok(m, 'shader text has ' + re); return +m[1]; };
+  await t('lower level light: the moon (shadow-map visibility in msb, shaft in-scatter in the march) is multiplied by lw(y), 0 below BOT, 1 from the lowest ground floor up; the shader number is rooms.js BOT', () => {
+    for (const S of [SOLID_WGSL, POST_WGSL]) {
+      assert.ok(Math.abs(num(S, /const LB=(-?[\d.]+);/) - BOT) < 1e-9, 'the shader LB is rooms.js BOT');
+      assert.ok(S.includes('fn lw(y:f32)->f32{return ss(LB,LB+.5,y);}'), 'lw: 0 at and below LB, 1 from LB + .5 (= -.63) up');
+    }
+    assert.ok(SOLID_WGSL.includes('*step(0.,c.z)*step(c.z,1.)*lw(q.y);}'), 'msb (every scene moon term: surfaces, pool, glints) is cut by the receiver height');
+    assert.ok(POST_WGSL.includes('*step(abs(c.x),1.)*step(abs(c.y),1.)*lw(w.y);'), 'the shaft march: the in-scatter at a sample is cut by its height (both the maze and the hall branch use l)');
+    const lw = (y) => ssj(BOT, BOT + 0.5, y);
+    assert.equal(lw(BOT), 0); assert.equal(lw(BOT - 5), 0); assert.equal(lw(-8), 0);
+    const lowest = Math.min(...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((s) => { const m = gen(s); return m.rooms.filter((o) => !o.lv && o.arch != 'stair').map((o) => roomInfo(m, o.id).fy - (o.arch == 'cistern' ? 0.25 : 0)); }));
+    assert.ok(lowest >= -0.25 - 1e-9 && lowest > BOT + 0.5, 'the lowest ground-level floor (sunk cistern) ' + lowest + ' is above the ramp top');
+    for (const y of [lowest, -0.25, 0, 0.25, 1.8, 3.5, 4.75]) assert.equal(lw(y), 1, 'ground level unchanged at y ' + y);
+  });
+  await t('lower level light: the fog height term fh(y) = y above BOT (identical), and a lower room\'s floor and eye read like a ground room\'s', () => {
+    for (const S of [SOLID_WGSL, POST_WGSL]) assert.ok(S.includes(`fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + 3.75},LB,y));}`) && S.includes('exp(-FB*fgy(y0))'), 'ftau reads the height through fgy');
+    const fh = (y) => y + -LH * (1 - ssj(LH + 3.75, BOT, y));
+    for (let y = BOT; y <= 12; y += 0.37) assert.equal(fh(y), y, 'old term for y ' + y);
+    for (const f of [0, 0.25]) { assert.ok(Math.abs(fh(LH + f) - f) < 0.03, 'floor'); assert.ok(Math.abs(fh(LH + f + 1.6) - (f + 1.6)) < 1e-9, 'eye'); assert.ok(Math.abs(fh(LH + 3.5) - 3.5) < 1e-9, 'ceiling'); }
+    let prev = fh(BOT); for (let y = BOT; y >= LH; y -= 0.01) { assert.ok(Math.abs(fh(y) - prev) < 0.1, 'continuous at y ' + y); prev = fh(y); }
   });
 };
 export default run;
