@@ -150,6 +150,13 @@ export default async (t) => {
     const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     assert.match(main, /addEventListener\('pointerlockerror', \(\) => go\('idle'\)\)/, 'browsers without a lock promise');
   });
+  await t('menu.fps-visible: the #f readout is fixed with an explicit top-left, so it cannot fall below the full-height canvas; it paints after (above) #o and never takes clicks', () => {
+    const tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), css = tpl.match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
+    const f = rules.filter((r) => r[1].split(',').map((x) => x.trim()).includes('#f')).map((r) => r[2]).join(';');
+    assert.match(f, /position:fixed/); assert.match(f, /(^|;)top:0/, 'top'); assert.match(f, /(^|;)left:0/, 'left'); assert.match(f, /pointer-events:none/); assert.ok(!/display:/.test(f), 'the hidden attribute still hides it');
+    assert.ok(tpl.indexOf('<div id=f') > tpl.indexOf('<div id=o>'), 'DOM order: #f after #o, both fixed without z-index');
+    assert.ok(!/z-index/.test(css));
+  });
   await t('menu.lock-once: click, Enter and Space each request the pointer lock exactly once, button focused or not', () => {
     const o = { querySelectorAll: () => [] };
     for (const how of ['click', 'Enter', 'Space']) for (const focused of [0, 1]) {
