@@ -4,6 +4,7 @@ import { rng, norm, cross, add, sub, scale, len, dot } from './util.js';
 import { F32 } from './quality.js';
 import { floorY, inDoor, rubbleG, HPOSE } from './decor.js';
 import { POOL, RUBBLE, AISLE } from './light.js';
+import { LH } from './gen.js';
 
 const FGLOW = 0.27; // baked light amount per fungi cluster (x member count / 12)
 const M = Math, C = M.cos, S = M.sin;
@@ -92,7 +93,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
   const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, [lx0, lz0, lx1, lz1] = o.litBox, r = rng(o.growth.seed), U = (a, b) => a + (b - a) * r(), out = [[], [], [], [], []];
   const hall = X1 - X0 != Z1 - Z0, cap = roomCap(qf, end, hall), w = PW[kind], dn = o.growth.density, tg = cap.map((c, k) => k > 3 ? c : M.round(c * M.min(1, dn * w[k] * (end ? 1.1 : hall ? 2 : 1)))), lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2], dead = o.doors.length == 1;
   tg[3] = M.min(cap[3], M.max(tg[3], 8)); // wall ivy / vines in every room (corridors were bare slab tunnels)
-  const ground = (x, z) => floorY(dens, x, z, fy + 1.7), ss = (a, b, x) => { const t = M.min(1, M.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const sb = o.arch == 'stair' ? LH - 1 : undefined, ground = (x, z) => floorY(dens, x, z, fy + 1.7, sb), ss = (a, b, x) => { const t = M.min(1, M.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const lw = (x, z) => 1 - ss(0, 2.2, M.hypot(M.max(lx0 - x, 0, x - lx1), M.max(lz0 - z, 0, z - lz1))); // 1 on the moonlit patch, fading over 2.2 m
   const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, fy + 0.5, z + S(i * 1.05) * 0.8) > 0);
   const put = (k, x, z, s, tint) => {
@@ -101,7 +102,7 @@ export function* growG(o, kind, dens, qf = 1, V = []) {
     if (k == 1 && lw(x, z) > 0.99 && r() < 0.7) return 0; // ferns thin out on the moonlit patch itself (they hid it)
     if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
     const g = ground(x, z);
-    if (!(g === g) || g < fy - 0.1 || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
+    if (!(g === g) || g < (sb ?? fy - 0.1) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
     out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };

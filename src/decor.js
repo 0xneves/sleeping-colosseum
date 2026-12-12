@@ -1,7 +1,7 @@
 // Pure, deterministic rubble: block shapes (convex, flat faces, chipped corners), the CPU density sampler and the per-room rubble builder (rubbleG).
 import { rng, norm, dot, sub } from './util.js';
 import { mabs, mfloor, mhypot, mmin, mround, mcos, msin, F32 } from './quality.js';
-import { DX, DZ } from './gen.js';
+import { DX, DZ, LH } from './gen.js';
 
 const SPEC = [[0.5, 0.42, 0.5], [0.55, 0.17, 0.45], [0.55, 0.28, 0.22], [0.35, 0.3, 0.7], [0.62, 0.34, 0.36]]; // block, slab, shard, long chunk, wedge: half extents
 const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -36,9 +36,9 @@ export const gridDensN = (D, [nx, ny, nz], o, v) => (x, y, z) => {
   return a + (D[i + nx * (j + 1 + ny * k)] - a) * (f - j);
 };
 // Floor height under (x,z): scan down from y 3.6 to the first rock, bisected (stays on the rock side); NaN where rock already fills y 3.6.
-export const floorY = (dens, x, z, y = 3.6) => {
+export const floorY = (dens, x, z, y = 3.6, b) => {
   if (dens(x, y, z) > 0) return NaN;
-  for (const lo = y > 0 ? -1 : y - 4.6; y > lo && dens(x, y, z) <= 0;) y -= 0.2; // lower bound: y -1 for a start above the ground plane (as ever), 4.6 m below the start for a lower room (floor at -8)
+  for (const lo = b ?? (y > 0 ? -1 : y - 4.6); y > lo && dens(x, y, z) <= 0;) y -= 0.2; // lower bound: y -1 for a start above the ground plane (as ever), 4.6 m below the start for a lower room (floor at -8); b: an explicit lower bound (the stair hall: its aisle floor is LH, 8 m under its info fy 0)
   for (let i = 0, d = 0.1; i < 4; i++, d /= 2) y += dens(x, y + d, z) > 0 ? d : 0;
   return y;
 };
@@ -68,10 +68,11 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
   const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2];
   const ep = o.doors.map((d) => [d.p[0] - DX[d.side], d.p[2] - DZ[d.side]]), ctr = o.spawn ? [o.spawn.pos[0], o.spawn.pos[2]] : [(X0 + X1) / 2, (Z0 + Z1) / 2], seg = ep.length > 1 ? ep.flatMap((a, i) => ep.slice(i + 1).map((b) => [a, b])) : ep.map((a) => [a, ctr]);
   const lane = (x, z, m) => seg.some(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = mmin(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return mhypot(x - a[0] - dx * t, z - a[1] - dz * t) < 0.7 + m; });
+  const sb = o.arch == 'stair' ? LH - 1 : undefined; // the stair hall keeps info fy 0 over its flights: its scans reach the real floor (tread, landing, the aisle at LH), every other room keeps the default bound
   const n = () => out.reduce((a, c) => a + c.length, 0), sh = G.sh;
   const add = (x, z, s, k = r() * 5 | 0, t = 0.15, h = U(0, 3.14)) => {
     if (n() >= cap || (end && (mhypot(x - lc[0], z - lc[1]) < 3.05 || (x > ctr[0] + 3 && Math.abs(z - ctr[1]) < 3))) || x < X0 + 0.3 + s * 0.5 || x > X1 - 0.3 - s * 0.5 || z < Z0 + 0.3 + s * 0.5 || z > Z1 - 0.3 - s * 0.5 || inDoor(o, x, z, 0.6) || lane(x, z, s * 0.5)) return 0;
-    const g = floorY(dens, x, z, fy + 1.7);
+    const g = floorY(dens, x, z, fy + 1.7, sb);
     if (!(g === g) || dens(x, g + s * 0.6 + 0.12, z) > 0) return 0;
     const sc = k == 5 ? [U(0.9, 1.5), s, s] : [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
     const R0 = [1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - w1 * z1), 2 * (x1 * z1 + w1 * y1)], R2 = [2 * (x1 * z1 - w1 * y1), 2 * (y1 * z1 + w1 * x1), 1 - 2 * (x1 * x1 + y1 * y1)], W = [];
@@ -81,7 +82,7 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     const fs = [];
     let y0 = -9, fl = 0; // seat the piece on the floor under ITS OWN bottom corners (not the one under its centre: on a ledge, a step or a wall-base fillet that left corners hovering): the highest of (floor - corner height) lets no bottom corner sink, and a lowest corner left > 2 cm above its floor (rocking on a ledge) refuses the spot; corners inside a wall are ignored
     const seen = new Set(); // every corner appears in several facet triangles: seat each distinct low point once
-    for (const [wy, wx, wz] of W) if (wy < low + 0.12 && !seen.has(wy + ',' + wx + ',' + wz) && seen.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, g + 0.5); if (f === f) { wy < low + 0.01 && fs.push([wy, f]); if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
+    for (const [wy, wx, wz] of W) if (wy < low + 0.12 && !seen.has(wy + ',' + wx + ',' + wz) && seen.add(wy + ',' + wx + ',' + wz)) { const f = floorY(ex, wx, wz, g + 0.5, sb); if (f === f) { wy < low + 0.01 && fs.push([wy, f]); if (f - wy > y0) y0 = f - wy; if (wy == low) fl = f; } }
     if (y0 == -9) y0 = g - low; else if (fl && y0 + low - fl > 0.02) return 0;
     if (k == 5 && fs.some(([wy, f]) => y0 + wy - f > 0.07)) return 0; // a log over a dip or a step hovered at one end: refuse the spot
     const yp = y0 - Math.max(0.03, mmin(r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1), 0.2 * (hi - low)));

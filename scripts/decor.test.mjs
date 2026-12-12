@@ -60,6 +60,19 @@ export default async (t) => {
     } }
     assert.ok(n > 100 && nf > 20, `pieces ${n}, ground samples ${nf}`);
   });
+  await t('decor.stair: in a stair hall (info fy 0, the real floors at the tread, the landing and y -8) every rubble piece\'s floor slot is within 0.5 m above solid ground directly under it, and no piece centre hangs more than 0.5 m above the walking surface under it', () => {
+    let n = 0, ns = 0;
+    const below = (dn, x, y, z) => { let d = 0; while (d < 9 && dn(x, y - d, z) <= 0) d += 0.02; return d; }; // metres from y down to the first solid
+    for (let seed = 1; seed <= 30; seed++) { const m = gen(seed, 10, 10, 1); for (const r of m.rooms.filter((q) => q.arch == 'stair')) {
+      ns++; const { dn, g } = room(m, r.id);
+      for (const [, , c, f] of g.draws) for (let i = f; i < f + c; i++, n++) {
+        const [x, y, z] = [0, 1, 2].map((a) => g.inst[i * 12 + a]), slot = g.inst[i * 12 + 7];
+        assert.ok(below(dn, x, slot + 0.02, z) < 0.5, `seed ${seed} stair ${r.id}: floor slot ${slot} is ${below(dn, x, slot + 0.02, z)} m over the ground`);
+        assert.ok(below(dn, x, y, z) < 0.5, `seed ${seed} stair ${r.id}: piece centre ${y} hangs ${below(dn, x, y, z)} m over the ground`);
+      }
+    } }
+    assert.ok(ns >= 5 && n > 40, `stairs ${ns}, pieces ${n}`);
+  });
   await t('decor.seat: with the renderer\'s coarse grid sampler, every piece\'s lowest corner is within 2 cm above / a third of its height below the TRUE floor under that corner (CPU twin)', () => {
     let n = 0, worst = [0, 0];
     for (const seed of [1, 42]) for (const id of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
