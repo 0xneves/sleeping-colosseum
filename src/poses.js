@@ -15,12 +15,12 @@ export const views = (m, dens) => {
   };
   const r1 = m.path.length > 1 ? b : a, nx = m.path.length > 2 ? c : b;
   V.door = behind(r1, 6, Math.max(0, I(r1).doors.findIndex((d) => d.to == nx)), 0.45);
-  const seeLit = (id) => I(id).doors.findIndex((D) => { const [ox, oz] = OUT[D.side], L = I(D.to).lit, ax = (L[0] - D.p[0]) * ox + (L[2] - D.p[2]) * oz; return D.to != m.end && ax > 2.5 && ax < 12 && Math.abs((L[2] - D.p[2]) * ox - (L[0] - D.p[0]) * oz) < 1.8; }), // a doorway whose far room has its lit patch in the sightline
+  const seeLit = (id, dark) => I(id).doors.findIndex((D) => { const [ox, oz] = OUT[D.side], L = I(D.to).lit, ax = (L[0] - D.p[0]) * ox + (L[2] - D.p[2]) * oz; return D.to != m.end && (dark || I(D.to).nl) && ax > 2.5 && ax < 12 && Math.abs((L[2] - D.p[2]) * ox - (L[0] - D.p[0]) * oz) < 1.8; }), // a doorway whose far room has its lit patch in the sightline
     sl = [...m.path, ...m.rooms.map((r) => r.id)].filter((id, i, l) => id != null && id != m.end && l.indexOf(id) == i && seeLit(id) >= 0);
   V.door1 = sl[0] != null ? behind(sl[0], 6, seeLit(sl[0]), 0.45, 'door1') : { ...V.door, name: 'door1' };
   const r2 = [nx, ...m.path.slice(3), ...m.rooms.map((r) => r.id)].find((id) => id != null && id != r1 && id != m.end && I(id).doors.length > 1) ?? r1, n2 = m.path[m.path.indexOf(r2) + 1]; // door2: a second room, another doorway
   V.door2 = sl[1] != null ? behind(sl[1], 6, seeLit(sl[1]), 0.45, 'door2') : behind(r2, 6, Math.max(0, I(r2).doors.findIndex((d) => d.to == n2)), 0.45, 'door2');
-  for (const lv of [0, 1]) { const id = m.rooms.find((r) => (r.lv | 0) == lv && r.id != m.end && seeLit(r.id) >= 0)?.id; if (id != null) V['door-l' + lv] = behind(id, 6, seeLit(id), 0.45, 'door-l' + lv); } // door-l0 / door-l1: the lowest-id room of that level (eye 1.6 above its floor, which is LH or LH + .25 on level 1) with a doorway that sees a lit patch (absent when the maze has no such room, e.g. no second level)
+  for (const lv of [0, 1]) { const id = m.rooms.find((r) => (r.lv | 0) == lv && r.id != m.end && seeLit(r.id, lv) >= 0)?.id; if (id != null) V['door-l' + lv] = behind(id, 6, seeLit(id, lv), 0.45, 'door-l' + lv); } // door-l0 / door-l1: the lowest-id room of that level (eye 1.6 above its floor, which is LH = -8 or LH + .25 on level 1, 8 m below; the lower rooms' patches are dark: no moon reaches them) with a doorway that sees a lit patch (absent when the maze has no such room, e.g. no second level)
   let lr, L, tg, best;
   for (const id of [b, c, ...m.path.slice(3), ...m.rooms.map((r) => r.id)]) { // first room (path order, then any) with a standing spot that sees its patch
     if (id == null || id == m.end || !I(id).lit) continue;
