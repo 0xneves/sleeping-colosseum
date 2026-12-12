@@ -16,10 +16,12 @@ const route = (m) => { const P = m.path, pts = []; for (let i = 0; i < P.length 
 const steps = (pts) => { const o = []; for (let i = 0; i + 1 < pts.length; i++) { const [a, b] = pts[i], [c, d] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b))); for (let k = 0; k < n; k++) o.push([a + (c - a) * k / n, b + (d - b) * k / n]); } return o; };
 const fnv = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h; };
 const arr = (f) => Array.from(f, (v) => +v.toFixed ? +v.toFixed(6) : v);
-const golden = (s) => {
+// the same 60 seeds with the level OFF: identical at e8ca9c1 (the commit before the level went down) and at 3bdaccb (computed by running this golden() against both trees: 60 of 60 equal), so the hall unit's streaming is untouched by the level change; of the level-ON set above, only seed 32 (the one maze with no second level, m.lv false) kept its old hash
+const GOLD_OFF = [450697216,2422744612,426389186,208506143,3963662849,3696515522,3168594634,68181415,1578663825,2047170006,362926215,1299987591,2543481074,4105346066,4044709499,2602968968,1751419637,2867690478,142314825,2034850154,3619843130,3445283856,3218576730,2060881564,1368461053,1851210616,917656097,667062269,3595077884,3361299919,3098489622,2786217581,3839621566,2823037735,901399508,2495448834,103232253,3531392407,4087607474,168190421,3333858335,4281478546,697578243,1873630387,3318454327,2733644383,3366059262,3813629903,207007396,354341358,2747433174,4408949,1269201702,1353821386,533747369,1840125366,4062515929,748588871,932940085,2575497416];
+const golden = (s, lv = 1) => {
   const was = gate.hall; gate.hall = 1;
   try {
-    const m = gen0(seedOf(s), undefined, undefined, 1), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, o = [], info = (id) => roomInfo(m, id);
+    const m = gen0(seedOf(s), undefined, undefined, lv), E = m.end, F = m.fin, N = m.rooms.length, X = m.W * CELL, o = [], info = (id) => roomInfo(m, id);
     const P = route(m), fwd = P.slice(0, P.length / 2), pts = [...fwd, [X - 4, F.z], [X + 10, F.z], [X + 40, F.z], [X + 10, F.z], [X - 4, F.z], ...P.slice(P.length / 2)];
     const st = mk(), have = new Set(), q = [];
     steps(pts).forEach(([x, z], i) => {
@@ -54,6 +56,10 @@ const run = async (t) => {
     assert.equal(GOLD.length, 60);
     assert.deepEqual(unit.parts(gen0(1)).map((p) => p.hall), [1], 'the unit is the hall alone');
     for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s}`);
+  });
+  await t('setpiece: GOLDEN, level OFF: the same walk over the 60 mazes generated without the second level hashes exactly as at e8ca9c1 (the hall unit\'s streaming is untouched by the level change)', () => {
+    assert.equal(GOLD_OFF.length, 60);
+    for (let s = 0; s < 60; s++) assert.equal(golden(s, 0), GOLD_OFF[s], `seed ${s}`);
   });
   await t('setpiece: a SYNTHETIC second part (injected here only): own id and footprint, resident independently of the hall, removing it restores the golden hashes', () => {
     const was = unit.parts, ids = [];
