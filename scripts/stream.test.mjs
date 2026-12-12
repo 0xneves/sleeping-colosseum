@@ -20,7 +20,7 @@ import { sdfInit, sdfDel, sdfPlugs, sdf, collideG, collideAdd } from '../src/sdf
 import { evalGridCPU, evalGridG, fieldG, projG, zSlabs, BIG, SLAB } from '../src/field.js';
 import * as pl from '../src/player.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
-import { roomBlock } from '../src/light.js';
+import { roomBlock, NOWELL, wellOf } from '../src/light.js';
 
 const SEEDS = 60, seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
 const mid = (m, id) => { const r = m.rooms[id]; return [(r.x + r.w / 2) * CELL, (r.z + r.d / 2) * CELL]; };
@@ -404,8 +404,8 @@ const run = async (t) => {
       const m = gen(seedOf(s)), c = roomsOf(m);
       for (const f of c.info) {
         const b = roomBlock(f, m.path.includes(f.id));
-        assert.equal(b.length, 36); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id) + 8 * (f.arch == 'cistern')); // flag 8 = the flooded cistern (shaders.js wetM)
-        assert.ok(b[3] > 0.2 && b[7] > 0.2, 'patch half extents'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] - b[8] > 2.9, 'ceiling'); // (a lower room's ceiling is at y -4.5: measured over its own floor)
+        assert.equal(b.length, 36); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), wellOf(f).p); assert.deepEqual(b.slice(4, 7), wellOf(f).open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id) + 8 * (f.arch == 'cistern')); // flag 8 = the flooded cistern (shaders.js wetM)
+        assert.ok(f.nl || f.sigil.ring ? b[3] > 0.2 && b[7] > 0.2 : b[3] == 0 && b[7] == 0, 'patch half extents (none for a room with no opening)'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] - b[8] > 2.9, 'ceiling'); // (a lower room's ceiling is at y -4.5: measured over its own floor)
         assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
       }
     }
@@ -808,6 +808,20 @@ const run = async (t) => {
     }
     assert.ok(n >= Math.min(NS, 20), 'cisterns checked: ' + n);
   });
+  await t('shells: a room with no opening (every lower room, every stair whose well was skipped) uploads an EMPTY well: the shell\'s well buffer and the room-params block carry NOWELL (nothing in the world), every other room its real patch and opening', () => {
+    let low = 0, nws = 0, wst = 0, real = 0;
+    const NONE = [...NOWELL.p, 0, ...NOWELL.open, 0];
+    for (let i = 0; i < 40; i++) {
+      const m = gen(seedOf(i));
+      for (const o of m.rooms) {
+        const f = roomInfo(m, o.id), b = roomBlock(f, false), none = !(f.nl || f.sigil.ring);
+        assert.equal(none, !!o.lv || (o.arch == 'stair' && f.nl == 0), `seed ${i} room ${o.id} (${o.arch}): no well exactly for a lower room and a stair whose well was skipped`);
+        if (none) { assert.deepEqual(b.slice(0, 8), NONE, `seed ${i} room ${o.id}: block carries a well`); assert.equal(wellOf(f), NOWELL); o.lv ? low++ : nws++; if (i < 12) assert.deepEqual(shellOf(m, o.id).well, NOWELL, `seed ${i} room ${o.id}: shell well`); }
+        else { assert.deepEqual(b.slice(0, 3), f.lit); assert.deepEqual(b.slice(4, 7), f.open); assert.ok(b[3] > 0 && b[7] > 0, 'a real patch has a size'); real++; if (o.arch == 'stair') wst++; }
+      }
+    }
+    assert.ok(low > 50 && nws > 3 && wst > 3 && real > 300, `lower ${low}, stairs with no well ${nws}, stairs with a well ${wst}, rooms with a well ${real}`);
+  });
   await t('shells: coarse shell of a 1-cell room <= 1000 samples, door openings open along the axis, roof opening and lit patch match the fine room, shell plugs only behind the farthest shell', () => {
     let ms = 0, nsh = 0, mxs = 0, mxn = 0;
     for (let i = 0; i < Math.min(NS, 20); i++) {
@@ -822,7 +836,8 @@ const run = async (t) => {
           assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `seed ${i} room ${o.id} door ${d.to} shell density at ${k}`);
         }
         const f = info(o.id), q = f.open;
-        assert.ok((!f.nl || fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && (q[0] > h.origin[0] + h.dims[0] - 1 || q[2] > h.origin[2] + h.dims[2] - 1 || tri(h, q[0], q[1] + 0.5, q[2]) < 0)) && h.well.open === f.open && h.well.size[0] > 0, `seed ${i} room ${o.id} breach`);
+        if (f.nl || f.sigil.ring) assert.ok((!f.nl || fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && (q[0] > h.origin[0] + h.dims[0] - 1 || q[2] > h.origin[2] + h.dims[2] - 1 || tri(h, q[0], q[1] + 0.5, q[2]) < 0)) && h.well.open === f.open && h.well.size[0] > 0, `seed ${i} room ${o.id} breach`); // a real opening to the sky above its patch (the END court is open by itself)
+        else assert.ok(h.well === NOWELL && (o.lv || o.arch == 'stair'), `seed ${i} room ${o.id} (${o.arch}): no opening, so it publishes no well`); // otherwise NONE, and only a lower room or a stair can have none
       }
       const S = new Set([...u.live, ...sh]), P = plugsShell(m, info, u.live, new Set(u.live), sh);
       assert.equal(P.quads.length / 8, [...S].reduce((a, id) => a + info(id).doors.filter((d) => !S.has(d.to)).length, 0));
@@ -878,7 +893,7 @@ const run = async (t) => {
         if (o == st) stSamples = Math.max(stSamples, n); else upSamples = Math.max(upSamples, n);
         assert.ok(h.vcount > 0 && h.idx.length > 0 && h.vbuf.byteLength == h.vcount * 16 && h.min[1] <= (o.lv || o == st ? -9 : -1) && h.max[1] >= TOP + (o.lv ? LH : 0), `shell ${o.id} ${o.arch}`);
         for (const d of f.doors) for (const k of [-2, -1, 0, 1]) { const s = o.doors.find((q) => q.to == d.to).side; assert.ok(tri(h, d.p[0] + DX[s] * k, d.p[1] + 1.5, d.p[2] + DZ[s] * k) < 0, `maze ${m.seed} ${o.arch} ${o.id} door ${d.to} shell density at ${k}`); }
-        const q = f.open; assert.ok((!f.nl || fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0) && h.well.open === f.open, `${o.id} breach`); // (a lower room / a stair without a well has no breach)
+        const q = f.open; assert.ok(f.nl ? fine(m, q[0], q[1] - 0.3, q[2], o.id) < 0 && h.well.open === f.open && h.well.size[0] > 0 : h.well === NOWELL, `${o.id} breach`); // a stair with a well has its breach open and published; a lower room / a stair without a well publishes none
         assert.ok(tri(h, f.lit[0], f.lit[1] + 1, f.lit[2]) < 0, `${o.arch} ${o.id}: shell lit patch open`);
       }
       // the live set round the top landing and the foot of the stair; shells of the rest; door-axis rays stay on their level and meet live / shell geometry or leave the maze

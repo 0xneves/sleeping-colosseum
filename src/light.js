@@ -20,9 +20,12 @@ export function lightMatrix(L, b) {
 // Guide sigil (rooms.js info.gd) as a vec4: pos xyz + code (0 none = unplaced; a wall 1 + the heading atan2(n.z, n.x) mod 2pi, in [1, 7.29); the floor 9).
 export const guidePack = (g) => g?.n && (g.n[0] || g.n[1] || g.n[2]) ? [...g.pos, g.n[1] > 0.5 ? 9 : 1 + (Math.atan2(g.n[2], g.n[0]) + 6.283185307179586) % 6.283185307179586] : [0, 0, 0, 0];
 // Room-params block of a rooms.js descriptor (36 floats = 9 vec4, uploaded to RP by render.js; the layout is documented in shaders.js SOLID_WGSL). main = the room is on the main path. Seeds are folded below 65521 (exact in f32).
+// The well a room PUBLISHES to the renderer (the block below and the far-room shell's well buffer): the lit patch centre, its size [w, d] and the roof opening centre. A room with a real opening to the sky (its moon well carved: nl > 0, or the END's open court) publishes its own; any other room (a lower room, a stair whose top-landing well was skipped) publishes NOWELL: parked far outside the world with zero size, so no patch, shaft, glow or bounce reaches any pixel (the descriptor's lit / open stay as placement anchors for rubble and plants).
+export const NOWELL = { p: [-1e5, -1e5, -1e5], size: [0, 0], open: [-1e5, -1e5, -1e5] };
+export const wellOf = (i) => i.nl || i.sigil.ring ? { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } : NOWELL;
 export const roomBlock = (i, main) => {
-  const gp = guidePack(i.gd), h = (v) => (v >>> 0) % 65521, e =!!i.sigil.ring, fl = i.flies, lb = i.litBox, fm = [0, 1, 2].map((a) => fl.reduce((t, f) => t + f[a], 0) / (fl.length || 1));
-  return [...i.lit, (lb[2] - lb[0]) / 2, ...i.open, (lb[3] - lb[1]) / 2, i.fy, i.ch, h(i.hash), 1 + 2 * e + 4 * !!main + 8 * (i.arch == 'cistern'), ...i.sigil.pos, h(i.sigil.seed), ...i.sigil.n, e ? 0.5 : i.sigil.size ?? 0.5, ...fm,
+  const gp = guidePack(i.gd), h = (v) => (v >>> 0) % 65521, e =!!i.sigil.ring, fl = i.flies, w = wellOf(i), fm = [0, 1, 2].map((a) => fl.reduce((t, f) => t + f[a], 0) / (fl.length || 1));
+  return [...w.p, w.size[0] / 2, ...w.open, w.size[1] / 2, i.fy, i.ch, h(i.hash), 1 + 2 * e + 4 * !!main + 8 * (i.arch == 'cistern'), ...i.sigil.pos, h(i.sigil.seed), ...i.sigil.n, e ? 0.5 : i.sigil.size ?? 0.5, ...fm,
     fl.length ? 1.3 + mmax(0, ...fl.map((f) => mhypot(f[0] - fm[0], f[2] - fm[2]))) : 0, ...i.cell, h(i.growth.seed), i.growth.kind, i.growth.density, 0, ...gp];
 };
 // THE GREAT HALL's light descriptor (the v1 hall was the one sector of the giant tree, 97kb-giant/src; its numbers, all in the hall's local frame, y 0 = nave floor, placed at D = [Dx, END floor, Dz]):

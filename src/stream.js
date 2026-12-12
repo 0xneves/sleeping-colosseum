@@ -3,7 +3,7 @@
 // to that ring-1 room; then the most recently used earlier rooms fill what is left up to CAP (LRU). `update` returns the new live list in build priority order (current, ring 1 nearest first,
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ, LH } from './gen.js';
-import { bakeOpen } from './light.js';
+import { bakeOpen, wellOf } from './light.js';
 import { roomSector, roomInfo, hallRec, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
@@ -132,11 +132,11 @@ export const shellsOf = (m, live, reach = 6, x, z) => {
 };
 // COARSE SHELL of room id: the room's own sector prims sampled on a 1 m lattice (origin = room cells - 1 m, y from BOT, 8 samples: 11 x 11 x 8 = 968 for a 1-cell room), surface-netted over the room's own cell box (coreOf: neighbours get complementary edges).
 // No decor, flora or collision. {id, vbuf, vcount, idx, cells} = the mesh.js result (16 B vertices: f32x3 + snorm8x4 normal, material 0; draw it like a room mesh, skipping the GPU proj pass), D / dims / origin / vox = the density grid (negative = air),
-// min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft.
+// min / max = bounds, well = {p: lit patch centre [x,fy,z], size: [w,d] of the patch, open: [x,TOP,z] roof opening centre}: where the renderer draws the bright patch and the shaft (light.js wellOf: NOWELL, parked out of the world, for a room with no opening: a lower room, a stair with no well).
 export const shellOf = (m, id) => {
   const o = m.rooms[id], s = roomSector(m, id), i = roomInfo(m, id), lo = o.lv || o.arch == 'stair' ? LH : 0, dims = [o.w * CELL + 3, 8 - (o.arch == 'stair' ? LH : 0), o.d * CELL + 3], origin = [o.x * CELL - 1, BOT + lo, o.z * CELL - 1], D = evalGridCPU(s.prims, s.n, dims, origin, 1); // a lower room: the same box lowered by |LH|; the stair: both levels (16 samples tall)
   return { id, ...surfaceNets(D, dims, origin, 1, 8, coreOf({ dims, origin, vox: 1 }, o)), D, dims, origin, vox: 1, min: [o.x * CELL, BOT + lo, o.z * CELL], max: [(o.x + o.w) * CELL, TOP + (o.lv ? LH : 0), (o.z + o.d) * CELL],
-    well: { p: i.lit, size: [i.litBox[2] - i.litBox[0], i.litBox[3] - i.litBox[1]], open: i.open } };
+    well: wellOf(i) };
 };
 // plugsOf with shells: the rooms drawn are the built ones plus the shells, and a door is a plug only where its neighbour is neither built nor a shell (= behind the farthest shell, or a live door whose room is not built yet).
 // Collision / sdf keep using plugsOf(...).boxes over the built rooms: an unbuilt room stays solid for the walker, shells have no collision.

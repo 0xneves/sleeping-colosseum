@@ -16,7 +16,7 @@ const sectorPrims = (G, { box: [l, u] }) => {
   }
   return { prims: new Float32Array(L), count: L.length / STRIDE };
 };
-import { MOON } from '../src/light.js';
+import { MOON, NOWELL, wellOf } from '../src/light.js';
 import { plugsOf, roomAt, nbrs, coreOf, shadowBox, SHADOW_Y } from '../src/stream.js';
 import { collideG, collideAdd, sdfPlugs } from '../src/sdf.js';
 import * as pl from '../src/player.js';
@@ -200,7 +200,7 @@ const run = async (t) => {
           const f = roomInfo(m, o.id);
           rooms++; an.push(areaOf(f));
           assert.ok(areaOf(f) >= 1.5, `seed ${i} room ${o.id}: patch ${areaOf(f)} m2`);
-          for (const p of ptsOf(f)) { assert.ok(stand(d, ...p), `seed ${i} room ${o.id} (${o.arch}) stand ${p}`); assert.ok(o.lv || o.arch == 'stair' && !f.nl || litRay(d, p), `seed ${i} room ${o.id} (${o.arch} lk ${f.lk}) ray from ${p}`); } // a lower room is roofed by the rock (no sky, no well); a stair that climbs east into its host has no well (it would cut the host)
+          for (const p of ptsOf(f)) { assert.ok(stand(d, ...p), `seed ${i} room ${o.id} (${o.arch}) stand ${p}`); assert.ok(f.nl || f.sigil.ring ? litRay(d, p) : (o.lv || o.arch == 'stair') && wellOf(f) === NOWELL, `seed ${i} room ${o.id} (${o.arch} lk ${f.lk}) ray from ${p}`); } // a room has a real opening to the sky above its patch (the moon ray leaves into the air) or publishes none: only a lower room (roofed by the rock) or a stair that climbs east into its host (its well would cut the host) may have none
         }
       }
     });
@@ -469,7 +469,7 @@ const run = async (t) => {
         for (const [a, b] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
           const p = [(x0 + x1) / 2 + a * (x1 - x0) / 4, f.lit[1], (z0 + z1) / 2 + b * (z1 - z0) / 4];
           assert.ok(stand(d, ...p), `seed ${i} room ${o.id} ${o.arch}: lit point ${p} does not stand`);
-          if (lv || o.arch == 'stair' && !f.nl) continue; // no sky over a lower room; no well over a stair that climbs east into its host
+          if (!(f.nl || f.sigil.ring)) { assert.ok((lv || o.arch == 'stair') && wellOf(f) === NOWELL, `seed ${i} room ${o.id}: no opening, no published well`); continue; } // no sky over a lower room; no well over a stair that climbs east into its host: they publish none
           let ok = false;
           for (let t = 0; ; t += (t < 9 ? 0.1 : 0.5)) { const q = [p[0] + U[0] * t, p[1] + 0.05 + U[1] * t, p[2] + U[2] * t]; if (q[1] > top + 6) { ok = true; break; } if (d(...q) >= 0) break; }
           assert.ok(ok, `seed ${i} room ${o.id} ${o.arch} (lv ${lv}): moon ray blocked from ${p}`);
