@@ -1,13 +1,13 @@
 // Manual comparison (NOT part of check.mjs): v2's great-hall growth against v1's own, per kind. Run: node scripts/hallv1.mjs
-// v1's modules are imported read-only from the v1 checkout's src/ (override with HALLV1_SRC=/path/to/97kb/src); nothing is written there and none of v1's tests run. Without the checkout it prints one "skipped" line and exits 0.
+// v1's modules are imported read-only from the v1 checkout's src/ (default: the sibling checkout ../../97kb/src, resolved from this script's location; override with V1_SRC=/path/to/97kb/src); nothing is written there and none of v1's tests run. Without the checkout it prints one "skipped" line and exits 0.
 // v1 side (its flora.test.mjs recipe): testHall(1) -> evalGridCPU -> gridDens -> bakeOpen -> makeDecor -> makeFlora. v2 side (scripts/hallgrow.test.mjs recipe): the real hall sector of maze seed 1, growHall; positions taken back into the hall-local frame (minus D), which is v1's world frame.
 // Per kind: v1 instance count, v2 count, how many v1 instances have a v2 instance of the same kind within 5 cm, the largest nearest-neighbour distance (v1 -> v2, 3-D).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const SRC = process.env.HALLV1_SRC || '/Users/axis/Documents/Solidity/Personal/97kb/src';
-if (!existsSync(join(SRC, 'flora.js')) || !existsSync(join(SRC, 'decor.js')) || !existsSync(join(SRC, 'layout.js'))) { console.log(`hallv1: skipped (no v1 checkout at ${SRC}; set HALLV1_SRC)`); process.exit(0); }
+const SRC = process.env.V1_SRC || fileURLToPath(new URL('../../97kb/src', import.meta.url));
+if (!existsSync(join(SRC, 'flora.js')) || !existsSync(join(SRC, 'decor.js')) || !existsSync(join(SRC, 'layout.js'))) { console.log(`hallv1: skipped (no v1 checkout at ${SRC}; set V1_SRC)`); process.exit(0); }
 const im = (f) => import(pathToFileURL(join(SRC, f)).href);
 const [L1, F1, D1, FL1, LI1, Q1] = await Promise.all(['layout.js', 'field.js', 'decor.js', 'flora.js', 'light.js', 'quality.js'].map(im));
 
