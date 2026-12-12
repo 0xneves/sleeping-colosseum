@@ -6,7 +6,7 @@ import { gen as gen0, CELL, LH, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallD, hallRec, BOT } from '../src/rooms.js';
 import { hallPrims } from '../src/hall.js';
 import { ELL, CARVE, STRIDE } from '../src/layout.js';
-import { MOON, lightMatrix, hallBlock, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN } from '../src/light.js';
+import { MOON, lightMatrix, hallBlock, POOL, BREACH, OPEN_Y, NAVE_H, HALL_ROOF, HALL_HALF, V1, HALL_BLEND, HALL_PEN, LOW_CEIL } from '../src/light.js';
 import { gate, CAP, mk, update, roomAt, shadowBox, hallWin, hallBox, gateQuad, plugsOf } from '../src/stream.js';
 import { fieldG, zSlabs, SLAB } from '../src/field.js';
 import { SOLID_WGSL, POST_WGSL, DENS_WGSL } from '../src/shaders.js';
@@ -395,9 +395,10 @@ const run = async (t) => {
     assert.ok(lowest >= -0.25 - 1e-9 && lowest > BOT + 0.5, 'the lowest ground-level floor (sunk cistern) ' + lowest + ' is above the ramp top');
     for (const y of [lowest, -0.25, 0, 0.25, 1.8, 3.5, 4.75]) assert.equal(lw(y), 1, 'ground level unchanged at y ' + y);
   });
-  await t('lower level light: the fog height term fh(y) = y above BOT (identical), and a lower room\'s floor and eye read like a ground room\'s', () => {
-    for (const S of [SOLID_WGSL, POST_WGSL]) assert.ok(S.includes(`fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + 3.75},LB,y));}`) && S.includes('exp(-FB*fgy(y0))'), 'ftau reads the height through fgy');
-    const fh = (y) => y + -LH * (1 - ssj(LH + 3.75, BOT, y));
+  await t('lower level light: the fog height term fgy(y) = y above BOT (identical), and a lower room\'s floor and eye read like a ground room\'s', () => {
+    { const lo = [1, 3, 7].flatMap((s) => { const m = gen0(s, 10, 10, 1); return m.rooms.filter((r) => r.lv).map((r) => roomInfo(m, r.id)); }); assert.ok(lo.length > 0 && lo.every((i) => i.ch <= LH + LOW_CEIL + 1e-9) && lo.some((i) => Math.abs(i.ch - (LH + LOW_CEIL)) < 1e-9), 'LH + LOW_CEIL is the lower rooms\' highest ceiling (rooms.js ch)'); }
+    for (const S of [SOLID_WGSL, POST_WGSL]) assert.ok(S.includes(`fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + LOW_CEIL},LB,y));}`) && S.includes('exp(-FB*fgy(y0))'), 'ftau reads the height through fgy');
+    const fh = (y) => y + -LH * (1 - ssj(LH + LOW_CEIL, BOT, y));
     for (let y = BOT; y <= 12; y += 0.37) assert.equal(fh(y), y, 'old term for y ' + y);
     for (const f of [0, 0.25]) { assert.ok(Math.abs(fh(LH + f) - f) < 0.03, 'floor'); assert.ok(Math.abs(fh(LH + f + 1.6) - (f + 1.6)) < 1e-9, 'eye'); assert.ok(Math.abs(fh(LH + 3.5) - 3.5) < 1e-9, 'ceiling'); }
     let prev = fh(BOT); for (let y = BOT; y >= LH; y -= 0.01) { assert.ok(Math.abs(fh(y) - prev) < 0.1, 'continuous at y ' + y); prev = fh(y); }

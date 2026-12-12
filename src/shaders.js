@@ -1,4 +1,4 @@
-import { HALL_PEN, LOW_AMB } from './light.js';
+import { HALL_PEN, LOW_AMB, LOW_CEIL } from './light.js';
 import { BOT } from './rooms.js';
 import { LH } from './gen.js';
 // Shared by the density and solid passes (identical SDF code, same P binding).
@@ -136,7 +136,7 @@ const FB=.14; // height fog: density at floor (1/m) and its exponential fall-off
 fn ss(a:f32,b:f32,x:f32)->f32{return smoothstep(a,b,x);} // scalar alias (saves bytes)
 const LB=${+BOT.toFixed(2)}; // rooms.js BOT: the bottom of the ground level's grid (its rock). Below it is the LOWER level
 fn lw(y:f32)->f32{return ss(LB,LB+.5,y);} // moon weight by height: 0 at and below LB (no moon under the rock: the shadow map holds no roof over a lower room), 1 from LB + .5 (the lowest ground floor is -.25)
-fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + 3.75},LB,y));} // fog height: y itself from LB up (the ground level, bit for bit); below, the height above the lower level's own floor datum (+|LH| from the lower ceiling down, a ramp up the stair)
+fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + LOW_CEIL},LB,y));} // fog height: y itself from LB up (the ground level, bit for bit); below, the height above the lower level's own floor datum (+|LH| from the lower ceiling down, a ramp up the stair)
 fn ftau(y0:f32,ey:f32,t:f32,dn:f32)->f32{let k=FB*ey*t;return dn*exp(-FB*fgy(y0))*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
 fn hkf()->f32{let c=u.cam.xz;return step(u.hf.x,u.hf.z)*(1.-ss(0.,1.5,length(max(max(u.hf.xy-c,c-u.hf.zw),vec2(0.)))));} // the camera-in-hall factor (shared by the sky and the post pass): 1 inside the drawn hall's footprint, falling to exactly 0 over 1.5 m outside it (light.js HALL_BLEND); screen-space terms blend to v1's hall values by it
 `;

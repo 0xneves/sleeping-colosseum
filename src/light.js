@@ -3,7 +3,8 @@ import { cross, norm, dot } from './util.js';
 import { mceil, mfloor, mhypot, mmax, mmin, mround, mcos, msin, F32 } from './quality.js';
 import { HALL } from './gen.js';
 import { BOT } from './rooms.js';
-export const LOW_GLOW = 2.5, LOW_AMB = 1; // the two retune knobs of the LOWER level (below BOT, the ground grid's floor: the lower rooms and the stair's deep part): fungi glow baked x LOW_GLOW (lowK), sky ambient x LOW_AMB (shaders.js AMBK)
+export const LOW_CEIL = 3.75; // a lower room's ceiling above its own floor datum (rooms.js: LH + .25 floor + 3.5 ceiling = -4.25): the top of shaders.js fgy's fog ramp
+export const LOW_GLOW = 4, LOW_AMB = 1.7; // the two retune knobs of the LOWER level (below BOT, the ground grid's floor: the lower rooms and the stair's deep part): fungi glow baked x LOW_GLOW (lowK), sky ambient x LOW_AMB (shaders.js AMBK)
 export const lowK = (y) => y < BOT ? LOW_GLOW : 1; // the glow factor of a cluster at height y: ground level (y >= BOT) is 1, so its bake is the old one
 export const EL = 38 * Math.PI / 180, AZ = 12 * Math.PI / 180; // moon elevation / azimuth (from +x toward +z)
 export const MOON = [mcos(AZ) * mcos(EL), msin(EL), msin(AZ) * mcos(EL)]; // unit vector toward the moon
