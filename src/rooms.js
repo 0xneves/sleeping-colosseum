@@ -12,7 +12,7 @@
 //                           origin .. origin + dims*vox. prims = every record of the maze whose AABB grown by 2.6 m touches the box (raw rock distances up to there agree between sectors), in the GLOBAL
 //                           order (so overlapping sectors evaluate bit-identical density, also deep in the rock), n <= 255 (max seen 185),
 //                           own = how many of them are the room's own (all of them).
-//   roomInfo(maze, id)   -> descriptor { id, arch, hash (uint32 of the own records), fy (floor y: 0 or .25), ch (ceiling y 3.25/3.5), ce (ceiling: 0 flat, 5 flat on three beams,
+//   roomInfo(maze, id)   -> descriptor { id, arch, hash (uint32 of the own records), fy (floor y: 0 or .25; a lower room, 8 m DOWN: LH + that = -8 or -7.75; the stair hall keeps 0 over its flights, its real floors run down to LH), ch (ceiling y 3.25/3.5, a lower room's -4.75 .. -4.25), ce (ceiling: 0 flat, 5 flat on three beams,
 //                           1 vaulted bays + dome, 2 corbel / stepped, 3 collapsed, 4 open court), lk (light shape 0 blade, 1 collapse hole, 2 oculus),
 //                           hw, hd (half sizes of the hall, 0 if none), nl (how many of the last own records are the light well), cell:[x0,z0,x1,z1],
 //                           doors:[{ to, side, type, w, h, p:[x,fy,z] edge centre on the floor }],
@@ -62,7 +62,7 @@ const M = Math.imul, F = Float32Array, mn = Math.min, mx = Math.max, mb = (s) =>
   },
   // light well: staircase of carve boxes along the moon ray from the floor patch at height fy through the heights Y
   CH = (Y, fy, x0, x1, z0, z1) => Y.slice(0, -1).map((_, i) => { const a = Y[i] - fy, yb = Y[i + 1] + (i < Y.length - 2 ? 0.15 : 0), b = yb - fy; return [fl(x0 - 0.25 + MX * a), ct(x1 + 0.25 + MX * b), Y[i], yb, fl(z0 - 0.25 + MZ * a), ct(z1 + 0.25 + MZ * b)]; }),
-  // the shared tail of every recipe: own records, hash and the descriptor (i = the recipe's own fields; a level-1 door sits LH (8 m) lower)
+  // the shared tail of every recipe: own records, hash and the descriptor (i = the recipe's own fields; a level-1 door sits LH = -8 m, i.e. 8 m BELOW the level-0 floor, as does its whole room)
   fin = (o, ms, L, T, i) => {
     const own = new F([...T, ...L.flat()].flat()), d0 = o.doors[0], [ex, ez] = dp(d0), nx = -DX[d0.side], nz = -DZ[d0.side], sg = o.seed >>> 0, sk = (47406 + 7971 * (ms + o.id & 255)) % 65521;
     let hs = 2166136261;
