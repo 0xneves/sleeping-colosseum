@@ -51,6 +51,15 @@ export default async (t) => {
     } }
     assert.ok(n > 300, 'checked ' + n);
   });
+  await t('decor.lower: in a lower room (floor y -8) every rubble piece\'s floor slot and floorY (the plants\' ground too) lie on the room\'s own floor (within one voxel of fy), not 1.7 m up', () => {
+    let n = 0, nf = 0;
+    for (const seed of [1, 3, 7, 22]) { const m = gen(seed, 10, 10, 1); for (const r of m.rooms.filter((q) => q.lv)) {
+      const { o, dn, g } = room(m, r.id);
+      for (const [, , c, f] of g.draws) for (let i = f; i < f + c; i++, n++) assert.ok(g.inst[i * 12 + 7] > o.fy - 0.5 && g.inst[i * 12 + 7] < o.fy + 0.75, `seed ${seed} room ${r.id}: piece floor ${g.inst[i * 12 + 7]} vs fy ${o.fy}`);
+      for (const [x, z] of [[0.5, 0.5], [0.5, 0], [0, 0.5], [-0.5, 0]].map(([a, b]) => [o.lit[0] + a, o.lit[2] + b])) { const y = floorY(dn, x, z, o.fy + 1.7); if (y === y) { nf++; assert.ok(Math.abs(y - o.fy) < 0.25, `seed ${seed} room ${r.id}: floorY ${y} vs fy ${o.fy}`); } }
+    } }
+    assert.ok(n > 100 && nf > 20, `pieces ${n}, ground samples ${nf}`);
+  });
   await t('decor.seat: with the renderer\'s coarse grid sampler, every piece\'s lowest corner is within 2 cm above / a third of its height below the TRUE floor under that corner (CPU twin)', () => {
     let n = 0, worst = [0, 0];
     for (const seed of [1, 42]) for (const id of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {

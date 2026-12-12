@@ -38,7 +38,7 @@ export const gridDensN = (D, [nx, ny, nz], o, v) => (x, y, z) => {
 // Floor height under (x,z): scan down from y 3.6 to the first rock, bisected (stays on the rock side); NaN where rock already fills y 3.6.
 export const floorY = (dens, x, z, y = 3.6) => {
   if (dens(x, y, z) > 0) return NaN;
-  while (y > -1 && dens(x, y, z) <= 0) y -= 0.2;
+  for (const lo = y > 0 ? -1 : y - 4.6; y > lo && dens(x, y, z) <= 0;) y -= 0.2; // lower bound: y -1 for a start above the ground plane (as ever), 4.6 m below the start for a lower room (floor at -8)
   for (let i = 0, d = 0.1; i < 4; i++, d /= 2) y += dens(x, y + d, z) > 0 ? d : 0;
   return y;
 };
