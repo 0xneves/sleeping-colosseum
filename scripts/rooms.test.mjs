@@ -122,7 +122,7 @@ const run = async (t) => {
   });
   await t('rooms: source is pure (imports only gen.js and the pure hall.js, no DOM / Math.random), moon slopes match light.js, main.js streams them (imports roomSector)', () => {
     const src = readFileSync(new URL('../src/rooms.js', import.meta.url), 'utf8');
-    assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js', './hall.js']); // hall.js (pure itself: hall.test.mjs) = the great hall unit, roomSector(m, hallId)
+    assert.deepEqual([...src.matchAll(/^import .* from '(.*)'/gm)].map((x) => x[1]), ['./gen.js', './hall.js', './arena.js']); // hall.js (pure itself: hall.test.mjs) = the great hall unit, roomSector(m, hallId); arena.js (pure: arena.test.mjs) = the undercroft part, roomSector(m, uId) behind gate.u
     for (const w of ['Math.random', 'document', 'window', 'navigator', 'GPU']) assert.ok(!src.replace(/^\/\/.*$/gm, '').includes(w), w);
     assert.ok(Math.abs(MOON[0] / MOON[1] - MX) < 2e-3 && Math.abs(MOON[2] / MOON[1] - MZ) < 2e-3, `${MOON[0] / MOON[1]} ${MOON[2] / MOON[1]}`);
     

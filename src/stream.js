@@ -4,16 +4,17 @@
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ, LH } from './gen.js';
 import { bakeOpen, wellOf } from './light.js';
-import { roomSector, roomInfo, hallRec, BOT, TOP } from './rooms.js';
+import { roomSector, roomInfo, hallRec, uRec, gate, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
 // THE HALL GATE: gate.hall = 0 (the page's value) = the maze only, exactly as before the hall existed: roomAt is -1 east of the seam, the END has no hall neighbour, no id past m.rooms is ever live. gate.hall = 1 = the great hall is the streamed unit with id m.rooms.length (rooms.js hallRec):
 // roomAt claims its footprint, the END <-> hall door is a ring-1 relation, and the hall is RESIDENT: once live it is pinned (never in `evict`, outside the CAP rooms of the LRU). Node tests switch it on; the engine slice that builds the hall in main.js flips it (src/main.js: gate.hall = 1).
-export const gate = { hall: 0 };
+// gate.u (rooms.js, the second switch; 0 = the page's value until the render slice) adds the undercroft behind the hall's open apse as part 1 (see `unit`).
+export { gate };
 // THE SET-PIECE UNIT: the units outside m.rooms are the PARTS of one set piece (all share one placement, the hall's frame); part i has id m.rooms.length + i. A part is a room-like record {id, hall: 1, x, z, w, d, doors, box: [x0, x1, z0, z1] its footprint in metres (any y), gate?: the END's door to it}.
-// unit.parts(m) = the parts, today [the hall] (rooms.js hallRec); a test may swap it. They count only while the gate is on (`ps`).
-export const unit = { parts: (m) => [hallRec(m)] };
+// unit.parts(m) = the parts: [the hall] (rooms.js hallRec), plus the undercroft (uRec) while gate.u is on; a test may swap it. They count only while the gate is on (`ps`).
+export const unit = { parts: (m) => gate.u ? [hallRec(m), uRec(m)] : [hallRec(m)] };
 const ps = (m) => gate.hall ? unit.parts(m) : [];
 const hid = (m) => ps(m)[0]?.id ?? -1; // the hall's id (the first part) while the gate is on, else -1 (no id equals it)
 const rm = (m, id) => m.rooms[id] ?? unit.parts(m)[id - m.rooms.length]; // the record of a room id, or of the part

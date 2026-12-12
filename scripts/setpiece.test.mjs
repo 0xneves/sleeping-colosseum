@@ -3,10 +3,10 @@
 // recorded at the commit before the refactor (37ad9cf). (b) a SYNTHETIC second part injected here only proves the mechanism is real: its own id, footprint, RESIDENT bit, and removing it restores the golden hashes.
 import assert from 'node:assert/strict';
 import { gen as gen0, CELL, HALL } from '../src/gen.js';
-import { roomSector, roomInfo, hallRec } from '../src/rooms.js';
+import { roomSector, roomInfo, hallRec, uRec, uId, hallD, worldBox, lidOf } from '../src/rooms.js';
 import { readFileSync } from 'node:fs';
 import { PARTS, partSlot } from '../src/render.js';
-import { gate, CAP, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, rescue, needed } from '../src/stream.js';
+import { gate, CAP, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, partBox, rescue, needed } from '../src/stream.js';
 
 // re-pinned when the second level went DOWN (the maze is level ON: roomAt probes at y 6.5 / 9 now read level 0, the shadow windows of the stair / lower rooms reach 8 m down, the stair's sector box is lowered): the mazes with no second level keep their old hash (e.g. seed 32 3839621566); the old values: [502283831,1131297361,2751637456,2347774237,9157846,2324061354,2518811404,2643573805,1514484438,807665786,833658585,1689452389,3887109202,2042954594,3471600031,2998115832,2614418283,2809329511,1366717079,404485128,3194189771,4268952562,3238678639,3091258687,3715024309,1188961057,2914302740,2102652075,3125538666,1987496899,3775969436,3734678479,3839621566,3189095102,1414539566,356371813,1035814170,687357463,2648263718,2976646453,1410240055,3763682619,176731192,1060875274,108767747,2884641117,300192678,3611420777,1353791367,2001722831,3736571787,2174756738,3250621370,880141760,96762195,3900922893,1561941639,1811684969,674611939,1975115583]
 const GOLD = [2638459368,4074123225,937561835,3180222595,3251695021,1703060242,3803233238,1082707985,369838688,103403871,2851517827,501289987,3427283457,742713232,793589243,3350969520,93742562,699458001,4204836126,3630773763,1666895462,1667472091,2819070057,933328721,920959373,1871738663,1438537876,669209106,3519805004,3524157575,3133944722,670009981,3839621566,2244990318,1157817720,4208247691,578258440,1767810257,2053346260,2714055621,9991337,1602816980,334015602,2504271925,383850686,4194145937,756209120,169530619,1982823604,2494374461,2148936786,1391254004,2541558230,1786661028,3356705740,2094808869,829701963,3723170191,3252607966,1633393891];
@@ -86,6 +86,50 @@ const run = async (t) => {
     } finally { unit.parts = was; gate.hall = 0; }
     assert.equal(ids.length, 3);
     for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s} after removing the fake part`);
+  });
+  await t('setpiece: gate.u ON (A3a): parts [hall, U]: ids N, N+1, footprints meet at hall-local x 29, doors hall <-> U, ring 1, RESIDENT bits 0 and 1, res, windows, world box; gate.u OFF restores every golden', () => {
+    const W = [];
+    try {
+      for (const s of [0, 7, 21, 33]) {
+        const m = gen0(seedOf(s), undefined, undefined, 1), N = m.rooms.length, F = m.fin, X = m.W * CELL, E = m.end; gate.hall = 1; gate.u = 0;
+        const hb0 = hallBox(m), wb0 = worldBox(m), h0 = JSON.stringify(hallRec(m).doors), nE0 = nbrs(m, E), sh0 = roomSector(m, N);
+        assert.deepEqual(unit.parts(m).map((p) => p.id), [N]); assert.ok(worldBox(m)[1][0] < hallD(m)[0] + 40, 'off: the box ends at the hall');
+        gate.u = 1;
+        const D = hallD(m), u = uRec(m), h = hallRec(m), us = roomSector(m, uId(m));
+        assert.equal(uId(m), N + 1); assert.deepEqual(unit.parts(m).map((p) => p.id), [N, N + 1]); assert.equal(u.id, N + 1); assert.ok(u.hall && h.hall);
+        assert.equal(h.box[1], u.box[0], 'the footprints meet'); assert.ok(Math.abs(u.box[0] - (D[0] + 29)) < 1e-9 && Math.abs(u.box[1] - (D[0] + 63.62)) < 1e-6, 'U: hall-local x 29 .. 63.62');
+        assert.deepEqual(h.box.slice(2), u.box.slice(2), 'the same z band'); assert.deepEqual(h.box.slice(0, 1), [X]);
+        // roomAt: the hall to its far wall (x 29), U past it to the box edge, outside beyond; any y
+        for (const y of [0, 9]) {
+          assert.equal(roomAt(m, D[0] + 20, F.z, y), N); assert.equal(roomAt(m, D[0] + 28.99, F.z, y), N); assert.equal(roomAt(m, D[0] + 29, F.z, y), N + 1); assert.equal(roomAt(m, D[0] + 50, F.z, y), N + 1); assert.equal(roomAt(m, D[0] + 63.6, F.z, y), N + 1); assert.equal(roomAt(m, D[0] + 63.7, F.z, y), -1);
+          assert.equal(roomAt(m, D[0] + 40, F.z + 11.7, y), -1, 'past the z band: outside');
+        }
+        assert.equal(roomAt(m, D[0] + 27.5, F.z), N, 'the 0.5 m where the two grids overlap (hall-local x 27.12 .. 27.62) is the hall\'s footprint: the footprints do not overlap, the grids\' ownership plane is the core (x 27.62)');
+        // doors and ring 1: hall <-> U at the apse threshold (x 29.5); END <-> hall unchanged, the END never sees U
+        assert.deepEqual(nbrs(m, N), [E, N + 1]); assert.deepEqual(nbrs(m, N + 1), [N]); assert.deepEqual(nbrs(m, E), nE0); assert.ok(!nbrs(m, E).includes(N + 1) && nbrs(m, E).includes(N));
+        const [hx] = doorAt(h.doors[1]), [ux] = doorAt(u.doors[0]); assert.ok(Math.abs(hx - (D[0] + 29.5)) < 1e-9 && Math.abs(ux - hx) < 1e-9 && Math.abs(doorAt(h.doors[1])[1] - F.z) < 1e-9 && Math.abs(doorAt(u.doors[0])[1] - F.z) < 1e-9, 'one door, the same point from both sides');
+        assert.equal(h.gate.to, N); assert.equal(u.gate, undefined, 'no END gate to U');
+        // the streaming: walker in U -> current U, ring 1 = the hall, ring 2 (END) only near the door; both parts RESIDENT (bits 0, 1), res = both ids, never in evict
+        const st = mk(); let r = update(st, m, D[0] + 40, F.z);
+        assert.equal(r.cur, N + 1); assert.deepEqual(r.live.slice(0, 2), [N + 1, N]); assert.deepEqual(r.res, [N, N + 1]); assert.equal(r.nm, 2); assert.equal(st.hp, 3, 'both parts have been live: bits 0 and 1');
+        const [sx, sz] = [(m.rooms[m.spawn].x + m.rooms[m.spawn].w / 2) * CELL, (m.rooms[m.spawn].z + m.rooms[m.spawn].d / 2) * CELL], far = update(st, m, sx, sz, new Set(), 3);
+        assert.ok(far.live.includes(N) && far.live.includes(N + 1) && !far.evict.includes(N) && !far.evict.includes(N + 1) && far.live.slice(-2).sort().join() == [N, N + 1].join(), 'both parts stay live at the tail'); assert.ok(far.live.filter((id) => id < N).length <= 3 + 1);
+        const jb = { id: N + 1, c: { rd: 1 }, w: 0, j: { sw() {} } }; assert.ok(!rescue(jb, 1e4, { ...far, nm: 2, live: [N + 1] }), 'U is never rescued (resident)');
+        const r2 = update(mk(), m, D[0] - 5, F.z); assert.equal(r2.cur, N); assert.deepEqual(r2.live.slice(0, 3).sort((a, b) => a - b), [E, N, N + 1].sort((a, b) => a - b), 'in the hall: ring 1 = END and U');
+        // windows: the maze window ignores every part; the set-piece window is the UNION of the drawable parts' boxes (main.js win()): hall + U = x -30.13 .. 63.62 (hall-local, to 0.1 m), the hall's own box (hallBox, the first part) is unchanged
+        assert.deepEqual(shadowBox(m, [N + 1, N]), shadowBox(m, [])); assert.ok(hallWin(m, [N + 1]) && hallWin(m, [N]) && !hallWin(m, []));
+        const pb = partBox(m, N + 1); assert.deepEqual(hallBox(m).map((a) => a.map((v) => +v.toFixed(6))), hb0.map((a) => a.map((v) => +v.toFixed(6)))); assert.ok(Math.abs(pb[0][0] - (D[0] + 27.1)) < 1e-6 && Math.abs(pb[1][0] - (D[0] + 63.7)) < 1e-6, `U box x ${pb[0][0] - D[0]} .. ${pb[1][0] - D[0]}`);
+        // coreOf and the world: U's core is its sector's (hall flag), the hall's is untouched; the box holds U's far end; the lid does not reach U
+        assert.equal(coreOf(us, u), us.core); assert.notEqual(roomSector(m, N), sh0, 'gate.u: the open-apse hall sector'); assert.deepEqual(roomSector(m, N).core, sh0.core);
+        const wb = worldBox(m); assert.ok(wb[1][0] >= D[0] + 63.62 + 2 - 1e-9 && wb[0][2] <= F.z - 12.13 && wb[1][2] >= F.z + 11.87 && wb[1][1] >= 8.87 + D[1] - 0.3, `world box x1 ${wb[1][0]}`); assert.deepEqual(wb[0], wb0[0]);
+        assert.ok(!lidOf(m)(D[0] + 27.12) && !lidOf(m)(D[0] + 63) && lidOf(m)(X + 0.5), 'the roof lid covers the maze only');
+        gate.u = 0; assert.equal(JSON.stringify(hallRec(m).doors), h0); assert.deepEqual(worldBox(m), wb0); assert.equal(roomSector(m, N), sh0); assert.deepEqual(unit.parts(m).map((p) => p.id), [N]); assert.equal(roomAt(m, D[0] + 40, F.z), -1, 'off: nothing east of the hall');
+        W.push(s);
+      }
+      gate.hall = 1; gate.u = 1; for (const s of [0, 7]) assert.notEqual(golden(s), GOLD[s], `seed ${s}: the unit with U streams differently from the hall alone`);
+    } finally { gate.u = 0; gate.hall = 0; }
+    assert.equal(W.length, 4);
+    for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s} after gate.u off`);
   });
   // A2b: the renderer and the build loop treat the hall as part 0 of the unit.
   const rsrc = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8'), msrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
