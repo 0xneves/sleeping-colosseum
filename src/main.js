@@ -76,7 +76,7 @@ async function main() {
     place(V[qs.get('pose')] || V.spawn); // ?pose=spawn|lit|door|door1|door2|end (unknown names: the spawn view)
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else { place(V.spawn); look(SPW[3], V.spawn.pitch); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
-  // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change, the menu stays and the next click works.
+  // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change (a click on Resume keeps the menu; Esc in the menu falls to the click prompt, ui.js menuKey) and the next click works.
   const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, evt, menuKey, TITLE, fpsTick, initUI, seedUrl } from '../src/ui.js';
+import { next, evt, menuKey, TITLE, fpsTick, initUI, seedUrl, promptText } from '../src/ui.js';
 import { growG, roomCap } from '../src/flora.js';
 import { collideG } from '../src/sdf.js';
 import { createHash } from 'node:crypto';
@@ -88,7 +88,7 @@ export default async (t) => {
   await t('menu.motion: every animation is scoped to the start screen, the only transition to .a1 (fade-out into play), backdrop-filter to the pause state; reduced motion switches all of it off', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
-    assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
+    assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0:not(.c)) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
     assert.match(rules.find((r) => r[1].trim() == '.a0 .g')[2], /animation:b 2s infinite alternate/); assert.match(css, /@keyframes b\{to\{opacity:\.85\}\}/, 'the pulse never dims below .85');
     assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['#o.a2']);
     assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}\.a1\{transition:none\}\}/);
@@ -116,6 +116,19 @@ export default async (t) => {
     assert.match(panel, /<button class=r>Resume/);
     assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
     assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
+  });
+  await t('menu.prompt: the start prompt reads "Click to enter" on the first visit and "Click to continue" once the game was played (also after Esc fell back to it); the canvas fade-in (.a0 without .c) does not replay then', () => {
+    const g = { textContent: '' }, btn = { children: [], focus() {} }, o = { set innerHTML(h) {}, className: '', querySelector: (q) => q == '.g' ? g : btn, querySelectorAll: () => [btn] };
+    globalThis.document = { title: '' };
+    const show = initUI(o, () => {}, [['Quality', TIERS, 2, () => {}]], ['WASD:Move']);
+    delete globalThis.document;
+    show(0); assert.equal(g.textContent, 'Click to enter'); assert.equal(o.className, 'a0');
+    show(1); show(2); show(0); assert.equal(g.textContent, 'Click to continue', 'mid-game'); assert.equal(o.className, 'a0 c');
+    show(2); show(0); assert.equal(g.textContent, 'Click to continue');
+    assert.equal(promptText(0), 'Click to enter'); assert.equal(promptText(1), 'Click to continue');
+    const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8');
+    assert.match(css, /body:has\(\.a0:not\(\.c\)\) canvas\{animation:z 1s\}/); assert.ok(!/body:has\(\.a0\) canvas/.test(css));
+    assert.ok(!/the menu stays and the next click/.test(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')));
   });
   await t('menu.panel: pause panel is two columns (settings, then controls legend) under a title header and a full-width Resume (header not focusable), controls in the required DOM order', () => {
     let html = ''; globalThis.document = { title: '' };
