@@ -405,7 +405,7 @@ const run = async (t) => {
       for (const f of c.info) {
         const b = roomBlock(f, m.path.includes(f.id));
         assert.equal(b.length, 36); assert.ok(b.every(Number.isFinite), 'finite'); assert.deepEqual(b.slice(0, 3), wellOf(f).p); assert.deepEqual(b.slice(4, 7), wellOf(f).open); assert.equal(b[8], f.fy); assert.equal(b[11], 1 + 2 * (f.id == m.end) + 4 * m.path.includes(f.id) + 8 * (f.arch == 'cistern')); // flag 8 = the flooded cistern (shaders.js wetM)
-        assert.ok(f.nl || f.sigil.ring ? b[3] > 0.2 && b[7] > 0.2 : b[3] == 0 && b[7] == 0, 'patch half extents (none for a room with no opening)'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(b[9] == 0 || b[9] - b[8] > 2.9, 'ceiling'); // (a lower room's ceiling is at y -4.5: measured over its own floor)
+        assert.ok(f.nl || f.sigil.ring ? b[3] > 0.2 && b[7] > 0.2 : b[3] == 0 && b[7] == 0, 'patch half extents (none for a room with no opening)'); assert.deepEqual(b.slice(24, 28), f.cell); assert.ok(f.dy ? b[9] - f.dy > 3 : b[9] == 0 || b[9] > 3, 'ceiling'); // a ground-level room: the absolute ceiling > 3 as ever; a lower room (dy -8): the same bound over its own level (ceiling y -4.75 .. -4.25)
         assert.equal(b[23] > 0, f.flies.length > 0, 'fly spread only where the room has flies');
       }
     }
