@@ -55,11 +55,13 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0, ng = 0, gs = 0; // lm = the maze window's light matrix (maze map: every room but the set piece); hbx / lh = the set piece's own window box and light matrix; hd / hp = bitmasks over the parts (bit i = part i): hd "the set-piece map needs rendering" (only part meshes are drawn into it), hp the part is drawable (part 0, the hall: its beam motes are drawn)
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
-  // Block offsets: slots 0..CAP (the maze, then the hall = part 0) at 4 + s * RPS, then the hall's 64 firefly anchors; parts 1..PARTS-1 follow the anchors, so no shader-visible offset of the hall moves.
-  const bo = (s) => s <= CAP ? 4 + s * RPS : 4 + (CAP + 1) * RPS + 256 + (s - CAP - 1) * RPS;
-  const rpd = new Float32Array(4 + (CAP + 1) * RPS + 256 + (PARTS - 1) * RPS), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
+  // Block offsets: every slot s (the CAP maze slots, then the PARTS set-piece slots CAP + i) at 4 + s * RPS, so the shaders' rb() = 1 + slot * 9 reads any part's block; the hall's 64 firefly anchors (4 f32 each) follow the LAST slot, RP[1 + (CAP + PARTS) * 9 + k] (shaders.js vq: PARTS = 3).
+  const bo = (s) => 4 + s * RPS, ANB = bo(CAP + PARTS), hcell = [];
+  const rpd = new Float32Array(ANB + 256), rpb = mkBuf(device, rpd.byteLength, BU.STORAGE | BU.COPY_DST), FPR = Math.floor(NFF / CAP), MPR = Math.floor(q.nmt / CAP), slots = [...Array(CAP).keys()];
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
   const park = (s, f) => { rpd.fill(0, bo(s), bo(s) + RPS); f && rpd.set(f, bo(s)); device.queue.writeBuffer(rpb, 0, rpd); };
+  // THE HALL BLOCK'S CELL BOX (floats 24..27 = the shaders' hf / rt / plg / hkf box and the set-piece shadow zone) is the union of the drawn parts' cell boxes (x only grows: the parts share the z band): hall alone = the hall's own, hall + U = to U's far end. Rewritten whenever a part comes or goes.
+  const hfix = () => { const c = hcell[0]; if (!c) return; const u = [...c]; for (let k = 1; k < PARTS; k++) hp >> k & 1 && hcell[k] && (u[2] = Math.max(u[2], hcell[k][2])); rpd.set(u, bo(CAP) + 24); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const gbuf = mkBuf(device, 32, BU.STORAGE | BU.COPY_DST), pgs = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vl' } }), bgg = bg1(pgs, [0, ub2], [6, gbuf]); // the END east door occluder, maze shadow pass only (vl on the light matrix in ub2)
   const bgq = bg1(pq,[0, ub], [8, smv], [9, cmp], [13, rpb], [16, smhv]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
@@ -67,19 +69,20 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const add = (id, { sec, prims, n, mesh, vb, dt, op, dens, info: i, main, dec, fl, part = i.hall ? 0 : -1 }) => { // part = the set-piece part index (-1: a maze room)
     const pt = part, s = pt >= 0 ? partSlot(pt) : slots.shift() ?? 0; // a part has its own slot past the CAP room slots (header counts, sprite and shaft loops stay on CAP: the maze is drawn exactly as before)
     pt >= 0 || placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
-    pt == 0 && fl.an && rpd.set(fl.an, 4 + (CAP + 1) * RPS); // the hall's (part 0) 64 firefly anchors (4 f32 each) follow its block: RP[1 + (CAP + 1) * 9 + k]
-    park(s, pt == 0 ? hallBlock(i, NFF) : roomBlock(i, main)); // (parts 1, 2 get their block from their own slice)
+    pt == 0 && fl.an && rpd.set(fl.an, ANB); // the hall's (part 0) 64 firefly anchors (4 f32 each) follow the last part block: RP[1 + (CAP + PARTS) * 9 + k]
+    park(s, pt >= 0 ? hallBlock(i, pt ? 0 : NFF) : roomBlock(i, main)); // every part carries the hall's block (one frame, one v1 look: main.js passes partInfo, whose cell box is the union of the parts); only the hall has fireflies (nff)
+    pt >= 0 && (hcell[pt] = i.cell);
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
     const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg], [16, smhv]]; // bindings shared by every scene pipeline
     const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
-    pt >= 0 && (hp |= 1 << pt);
+    pt >= 0 && (hp |= 1 << pt, hfix());
     R.set(id, { slot: s, hall: i.hall, part: pt, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 13, 15, 16)), sm: bg1(ps, [0, pt >= 0 ? ub3 : ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, pt >= 0 ? ub3 : ub2], [6, ibuf], [7, dgb]) }); // a part's shadow bind groups carry the set-piece map's own uniform
     pt >= 0 ? (hd |= 1 << pt) : (dirty = 1); // a part mesh is no caster of the maze map: its arrival only re-renders the set-piece map
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.part >= 0 ? (hp &= ~(1 << r.part)) : (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.part >= 0 ? (hp &= ~(1 << r.part), hcell[r.part] = 0, hfix()) : (dirty = 1); };
   // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
   const SH = new Map(), F1 = new Float32Array(4);
   const shs = {

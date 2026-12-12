@@ -96,7 +96,7 @@ export default async (t) => {
     const res = (o) => ({ ...o, destroy: noop, createView: () => ({}), getBindGroupLayout: () => ({}), getCompilationInfo: async () => ({ messages: [] }) });
     const dev = { features: new Set(), queue: { writeBuffer: (b, o, d) => W.push(d), writeTexture: noop, submit: noop }, createSampler: res, createBindGroup: res, createShaderModule: res, createRenderPipeline: res, createComputePipelineAsync: async () => res(),
       createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }), createBuffer: (d) => res(d), createTexture: (d) => res(d) };
-    const m = gen(7), N = m.rooms.length, draw = await makeRenderer({ device: dev, ctx: {}, format: 'bgra8unorm' }, { width: 64, height: 64 }, { sm: 1024, steps: 12, nmt: 1200 }), LEN = 4 + (CAP + 1) * 36 + 256 + 2 * 36 /* (PARTS - 1) blocks of parts 1, 2 after the hall's anchors: the hall's offsets are unchanged */, rp = () => W.find((d) => d.length == LEN), blk = (s) => [...rp().subarray(4 + s * 36, 4 + (s + 1) * 36)];
+    const m = gen(7), N = m.rooms.length, draw = await makeRenderer({ device: dev, ctx: {}, format: 'bgra8unorm' }, { width: 64, height: 64 }, { sm: 1024, steps: 12, nmt: 1200 }), LEN = 4 + (CAP + 3) * 36 + 256 /* the CAP maze blocks, the PARTS (3) set-piece blocks (the hall's, at slot CAP, keeps its offset), then the hall's 64 anchors */, rp = () => W.find((d) => d.length == LEN), blk = (s) => [...rp().subarray(4 + s * 36, 4 + (s + 1) * 36)];
     assert.equal(CAP, 12, 'CAP is unchanged'); assert.ok(rp(), 'the room-params buffer holds CAP + 1 blocks');
     const mkRoom = (id) => { const info = roomInfo(m, id), sec = { ...roomSector(m, id), os: 0.5, lift: 0.2 }, on = sec.dims.map((d) => Math.round(d * sec.vox / 0.5)); if (info.sigil) info.sigil.placed = 1; return { sec, prims: sec.prims, n: sec.n, mesh: { idx: new Uint32Array(3), cells: [] }, vb: dev.createBuffer({ size: 64, usage: 32 }), dt: dev.createTexture({ size: sec.dims, dimension: '3d', format: 'r16float', usage: 6 }), op: new Uint8Array(on[0] * on[1] * on[2] * 4), dens: new Float32Array(1), info, main: 0, dec: { inst: new Float32Array(0), draws: [] }, fl: { inst: new Float32Array(0), draws: [] } }; };
     draw.add(N, mkRoom(N)); assert.deepEqual(draw.rooms(), [N]);
@@ -108,5 +108,25 @@ export default async (t) => {
     draw.del(N); assert.ok(blk(CAP).every((v) => v === 0), 'deleting the hall zeroes its slot');
     draw.add(m.rooms[CAP].id, mkRoom(m.rooms[CAP].id)); assert.ok(blk(CAP).every((v) => v === 0), 'the 13th room does not get the hall slot (it takes the CAP-overflow slot 0, as before)');
     assert.deepEqual(roomBlock(roomInfo(m, m.rooms[3].id), 0).length, 36);
+  });
+  await t('render: the undercroft (part 1) draws from slot CAP + 1 with the HALL\'s block (nff 0), the hall block\'s cell box is the union of the drawn parts, the 64 anchors lie after the last part block (no overlap, no overrun), deleting U restores the hall\'s own box', async () => {
+    const { makeRenderer, PARTS } = await import('../src/render.js'), { CAP } = await import('../src/stream.js'), { gate, partInfo, hallId, uId, roomSector: rs, roomInfo: ri } = await import('../src/rooms.js'), noop = () => {}, pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop }, W = [];
+    const res = (o) => ({ ...o, destroy: noop, createView: () => ({}), getBindGroupLayout: () => ({}), getCompilationInfo: async () => ({ messages: [] }) });
+    const dev = { features: new Set(), queue: { writeBuffer: (b, o, d) => W.push(d), writeTexture: noop, submit: noop }, createSampler: res, createBindGroup: res, createShaderModule: res, createRenderPipeline: res, createComputePipelineAsync: async () => res(),
+      createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }), createBuffer: (d) => res(d), createTexture: (d) => res(d) };
+    gate.hall = 1; gate.u = 1;
+    try {
+      const m = gen(7), N = hallId(m), draw = await makeRenderer({ device: dev, ctx: {}, format: 'bgra8unorm' }, { width: 64, height: 64 }, { sm: 1024, steps: 12, nmt: 1200 }), LEN = 4 + (CAP + PARTS) * 36 + 256, rp = () => W.find((d) => d.length == LEN), blk = (s) => [...rp().subarray(4 + s * 36, 4 + (s + 1) * 36)];
+      const mkPart = (id, part) => { const info = partInfo(m, id), sec = { ...rs(m, id), os: 0.5 }, on = sec.dims.map((d) => Math.round(d * sec.vox / 0.5)); return { sec, prims: sec.prims, n: sec.n, mesh: { idx: new Uint32Array(3), cells: [] }, vb: dev.createBuffer({ size: 64, usage: 32 }), dt: dev.createTexture({ size: sec.dims, dimension: '3d', format: 'r16float', usage: 6 }), op: new Uint8Array(on[0] * on[1] * on[2] * 4), dens: new Float32Array(1), info, main: 0, part, dec: { inst: new Float32Array(0), draws: [] }, fl: { inst: new Float32Array(0), draws: [], an: new Float32Array(256).fill(7777.5) } }; };
+      assert.equal(PARTS, 3); draw.add(N, mkPart(N, 0)); const h0 = blk(CAP), cell = ri(m, N).cell;
+      assert.deepEqual(h0.slice(24, 28), cell.map(Math.fround), 'U not drawn: the hall block carries the hall\'s own cell box (hf = the hall box)');
+      draw.add(uId(m), mkPart(uId(m), 1)); const h1 = blk(CAP), u = blk(CAP + 1), ux = ri(m, uId(m)).cell[2];
+      assert.deepEqual(h1.slice(24, 28), [cell[0], cell[1], ux, cell[3]].map(Math.fround), 'U drawn: the union box'); assert.deepEqual(h1.slice(0, 24), h0.slice(0, 24)); assert.deepEqual(h1.slice(28), h0.slice(28), 'nothing else of the hall block moved');
+      assert.deepEqual(u.slice(0, 23), h1.slice(0, 23), 'U reads the hall\'s block: constants, flags (16), palette hash'); assert.equal(u[23], 0, 'no fireflies in U'); assert.deepEqual(u.slice(24), h1.slice(24));
+      const ab = 4 + (CAP + PARTS) * 36, all = rp(); assert.equal(all.length, ab + 256, 'the anchors are the last 256 floats'); assert.ok(all.subarray(ab, ab + 256).every((v) => v === 7777.5), 'the hall\'s 64 anchors (4 f32 each) sit after the last part block'); assert.ok(!all.subarray(0, ab).includes(7777.5), 'no anchor float inside the header or any block');
+      assert.ok(blk(CAP + 2).every((v) => v === 0), 'the third part slot is empty');
+      draw.del(uId(m)); assert.deepEqual(blk(CAP), h0, 'U gone: the hall block is its own again'); assert.ok(blk(CAP + 1).every((v) => v === 0));
+      draw.del(N);
+    } finally { gate.u = 0; gate.hall = 0; }
   });
 };

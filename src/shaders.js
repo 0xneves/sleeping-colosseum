@@ -427,7 +427,7 @@ if u32(RP[B+2u].w)>0u{
 if fz{ // warm fireflies drift in a loose cloud around the room's anchor (rooms without flies: spread 0)
 let fl=RP[B+5u];
 if fl.w>0.{
-let a=select(fl.xyz+(vec3(h1(j,5u),h1(j,6u),h1(j,7u))-.5)*vec3(2.,.8,2.)*fl.w,RP[1u+(u32(H.y)+1u)*9u+hj%64u].xyz,ha);let s1=.5+.5*sin(t*.13+ph.x);let s2=.5+.5*sin(t*.41+ph.y);
+let a=select(fl.xyz+(vec3(h1(j,5u),h1(j,6u),h1(j,7u))-.5)*vec3(2.,.8,2.)*fl.w,RP[1u+(u32(H.y)+3u)*9u+hj%64u].xyz,ha);let s1=.5+.5*sin(t*.13+ph.x);let s2=.5+.5*sin(t*.41+ph.y);
 w=a+vec3(1.3*sin(t*.21+ph.x)+.5*sin(t*.57+ph.y),.3+(1.1*s1+.35*s2)*(1.+1.2*hh*hh),1.3*sin(t*.17+ph.z)+.5*cos(t*.49+ph.x));
 b=7.*ss(.3,.9,.5+.5*sin(t*(.45+.5*hh)+ph.z*5.));}}
 else{ // dust motes ride the slanted moon beam of the room (patch cross-section carried up the moon ray to the opening); only where the shadow lookup says lit

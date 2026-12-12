@@ -97,9 +97,9 @@ const run = async (t) => {
     assert.match(r, /draw\.win = \(box, hb = 0\) => \{ const k = box\.join\(\), h = hb \? hb\.join\(\) : ''; if \(k != wk\) wk = k, \(lm = lightMatrix\(MOON, box\)\), \(dirty = 1\); if \(h != hk\) hk = h, \(hbx = hb\), hb && \(\(lh = lightMatrix\(MOON, hb\)\), \(hd = 1\)\); \};/, 'the maze window never reads the hall box');
     assert.match(r, /U\.set\(lh, 64\); U\.set\(hbx && hp & 1 \? rpd\.subarray\(4 \+ CAP \* RPS \+ 24, 4 \+ CAP \* RPS \+ 28\) : NOHF, 80\)/, 'the hall matrix and footprint (the RP hall block cell box) reach the shaders; empty while not drawable');
     assert.ok(!/rpd\[0\] =/.test(r), 'the header roof plane is the maze\'s always'); assert.ok(!/\bhw\b/.test(r), 'no union flag any more');
-    assert.match(r, /park\(s, pt == 0 \? hallBlock\(i, NFF\) : roomBlock\(i, main\)\)/); assert.match(r, /new Float32Array\(4 \+ \(CAP \+ 1\) \* RPS \+ 256 \+ \(PARTS - 1\) \* RPS\)/, 'one slot past the CAP room slots, then the hall\'s 64 firefly anchors (then the blocks of parts 1.. : no offset of the hall moves)');
+    assert.match(r, /park\(s, pt >= 0 \? hallBlock\(i, pt \? 0 : NFF\) : roomBlock\(i, main\)\)/, 'every part carries the hall block (U: no fireflies)'); assert.match(r, /new Float32Array\(ANB \+ 256\)/, 'the PARTS slots past the CAP room slots (the hall\'s offsets are unchanged), then the hall\'s 64 firefly anchors');
     assert.match(r, /pass\.draw\(6, CAP \* \(FPR \+ MPR\) \+ \(hp & 1\) \* \(NFF \+ q\.nmt\)\)/, 'rooms: CAP * (FPR + MPR) as before; the hall adds v1\'s NFF fireflies and q.nmt motes');
-    assert.match(r, /pt == 0 && fl\.an && rpd\.set\(fl\.an, 4 \+ \(CAP \+ 1\) \* RPS\);[^\n]*\n\s*park\(s,/, 'the anchors are in rpd before park() uploads it'); assert.match(r, /rpd\.set\(\[TOP, CAP, FPR, MPR\]\)/, 'the maze header is unchanged');
+    assert.match(r, /pt == 0 && fl\.an && rpd\.set\(fl\.an, ANB\);[^\n]*\n\s*park\(s,/, 'the anchors are in rpd before park() uploads it'); assert.match(r, /rpd\.set\(\[TOP, CAP, FPR, MPR\]\)/, 'the maze header is unchanged');
   });
   await t('hall slot loops: every WGSL loop over room slots stops at CAP (the maze is drawn as before); the one hall term in plg() reads slot CAP behind a live flag; the hall motes are numbered after every other mote', () => {
     const w = SOLID_WGSL + POST_WGSL, cap = (w.match(/r<u32\(RP\[0\]\.y\)/g) || []).length;
@@ -286,7 +286,7 @@ const run = async (t) => {
     const cnt = (GR) => bakeGlow(new Uint8Array(4 * 40 * 3 * 3), air, [-10, 0, -1.5], [20, 1.5, 1.5], 0.5, c, GR).reduce((n, v, i) => n + (i % 4 == 2 && v > 0), 0);
     assert.ok(cnt(V1.GLOW_R) > cnt(), 'radius 5 lights more cells than the default 4'); assert.equal(cnt(GLOW_R), cnt(), 'the default is the room radius');
     // sprites: v1's fireflies (anchor table after the hall block, 260), motes (centre, spread, moon ray length, window), fade and size
-    for (const x of ['hj<u32(RP[B+5u].w)', 'RP[1u+(u32(H.y)+1u)*9u+hj%64u].xyz', 'vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D', 'let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5);', 'step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.)', 'select(3.,2.,ha)', 'ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)', 'pw*select(2.6,1.4,ha)'])
+    for (const x of ['hj<u32(RP[B+5u].w)', 'RP[1u+(u32(H.y)+3u)*9u+hj%64u].xyz', 'vec3(16.+(h1(j,6u)-.5)*14.,17.,.5+(h1(j,7u)-.5)*8.)-u.moon.xyz*h1(j,8u)*28.+D', 'let D=vec3(O.x-16.,RP[B+2u].x,O.z-.5);', 'step(.2,q.y)*step(q.y,17.)*step(abs(q.x),23.)', 'select(3.,2.,ha)', 'ss(select(1.8,.25,ha),select(5.,1.6,ha),ds)', 'pw*select(2.6,1.4,ha)'])
       assert.ok(W.includes(x), x);
     assert.equal(src('quality.js').match(/NFF = (\d+)/)[1], '260', 'v1 NFF'); assert.ok(W.includes('cl=vec3(1.,.62,.2)') && W.includes('b=7.*ss(.3,.9,'), 'v1 firefly colour and blink');
   });
@@ -348,7 +348,7 @@ const run = async (t) => {
     assert.ok(r.includes('const go = +!!(ng && hp & 1); if (go != gs) gs = go, dirty = 1;'), 'the maze map re-renders when the occluder appears / goes (hall drawable and a quad given)');
     assert.ok(r.includes('if (!h && go) sp.setPipeline(pgs), sp.setBindGroup(0, bgg), sp.draw(6, 1);'), 'the maze shadow pass (not the hall pass) draws it, only while go');
     assert.equal(r.split('pgs').length - 1, 3, 'pgs: its pipeline, and the one shadow-pass use'); assert.equal(r.split('bgg').length - 1, 2, 'bgg: its bind group, and the one shadow-pass use (the colour pass never binds it)'); assert.ok(r.includes('[0, ub2], [6, gbuf]'), 'on the maze shadow uniform');
-    assert.ok(src('main.js').includes('.quads, gateQuad(maze, f, rooms.keys(), rooms));'), 'main hands it to draw.plugs');
+    assert.ok(src('main.js').includes('...partPlugs(maze, rooms)], gateQuad(maze, f, rooms.keys(), rooms));'), 'main hands it to draw.plugs (the shell plugs and the part plugs)');
     const m = gen(7), E = m.end, N = m.rooms.length, info = (id) => roomInfo(m, id), on = gate.hall;
     try {
       gate.hall = 0; assert.deepEqual(gateQuad(m, info, [E], new Set([E, N])), [], 'gate off: nothing');

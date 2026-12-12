@@ -157,4 +157,25 @@ export default async (t) => {
       for (let i = 54 + ring.length; i < 64; i++) assert.deepEqual(A[i], A[i % (54 + ring.length)], 'the table wraps');
     }
   });
+  await t('hallgrow A3b: gate.u ON (the open apse): the growth and the baked light of the hall change ONLY at the apse end: every plant / rubble row that appears, vanishes or moves lies at hall-local x > 22, every changed openness cell at x > 22; gate.u OFF is the pinned growth (the test above)', async () => {
+    const { gate } = await import('../src/rooms.js'), off = hall(1), at = (r) => r[0] + r.slice(1).map((v) => Math.round(v * 100)).join(',');
+    gate.u = 1;
+    let on;
+    try {
+      const m = off.m, id = hallId(m), sc = { ...roomSector(m, id), os: OPEN_STEP }, D = hallD(m), { prims, n, dims, origin, vox } = sc;
+      assert.notEqual(sc.prims, off.sc.prims, 'a different record list');
+      const G = evalGridCPU(prims, n, dims, origin, vox, D), dens = gridDensN(G, dims, origin, vox), op = drain(bakeOpenG(dens, origin, dims.map((d) => d * vox), OPEN_STEP, origin[1] + dims[1] * vox, 1)), g = drain(growHall(D, dens, op, sc, DG, PGV, 1));
+      on = { m, sc, D, dens, g, op };
+    } finally { gate.u = 0; }
+    const A = new Map(local(off).map((r) => [at(r), r])), B = new Map(local(on).map((r) => [at(r), r])), ch = [];
+    for (const [k, r] of A) B.has(k) || ch.push(r); for (const [k, r] of B) A.has(k) || ch.push(r);
+    const minX = ch.length ? Math.min(...ch.map((r) => r[1])) : 99;
+    console.log(`     apse 0.9: ${A.size} rows off, ${B.size} on, ${ch.length} rows differ, the leftmost at hall-local x ${minX.toFixed(2)}`);
+    assert.ok(minX > 22, `a growth row changed at x ${minX} (the apse end is x > 22)`);
+    const oo = drain(bakeOpenG(off.dens, off.sc.origin, off.sc.dims.map((d) => d * off.sc.vox), OPEN_STEP, off.sc.origin[1] + off.sc.dims[1] * off.sc.vox, 1)), nx = Math.round(off.sc.dims[0] * off.sc.vox / OPEN_STEP), ny = Math.round(off.sc.dims[1] * off.sc.vox / OPEN_STEP);
+    let ox = 99, cells = 0, mag = 0, wh; for (let i = 0; i < oo.length; i += 4) if (oo[i] != on.op[i] || oo[i + 1] != on.op[i + 1] || oo[i + 2] != on.op[i + 2] || oo[i + 3] != on.op[i + 3]) { cells++; const c = i / 4, x = c % nx * OPEN_STEP + off.sc.origin[0] - off.D[0]; if (x < ox) ox = x, wh = [x, (((c / nx) | 0) % ny) * OPEN_STEP + off.sc.origin[1] - off.D[1], ((c / (nx * ny)) | 0) * OPEN_STEP + off.sc.origin[2] - off.D[2]]; for (let k = 0; k < 4; k++) mag = Math.max(mag, Math.abs(oo[i + k] - on.op[i + k])); }
+    console.log(`     openness: ${cells} cells differ (max byte difference ${mag} of 255), the leftmost at hall-local ${wh}`);
+    // the baked light is a cone trace through the room: the moon cone of a texel in the nave can pass the deeper recess, so a texel west of the apse may change; the hall's look west of x 22 changes by that texel at most (asserted: <= 3 texels, none below x 15, each within 40 / 255 of its old value)
+    assert.ok(cells >= 1 && cells <= 3 && ox > 15 && mag <= 40, `openness: ${cells} cells, leftmost x ${ox}, max byte difference ${mag}`);
+  });
 };

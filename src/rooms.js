@@ -324,6 +324,8 @@ export const hallRec = (m) => {
   return v;
 };
 export const roomInfo = (m, id) => id == hallId(m) ? hallInfo(m) : id == uId(m) && gate.u ? uInfo(m) : roomsOf(m).info[id];
+// The descriptor `build` draws a PART with (main.js): the hall's own; U's is the HALL's (one frame, one light block: flag 16, the pool / breach / nave constants, the noise frame) with the cell box widened to the union of the two footprints, so every reader of the block's cell box (the shaders' rt, plg, hf: the v1-look zone and the set-piece shadow window) sees hall + U.
+export const partInfo = (m, id) => { const h = roomInfo(m, hallId(m)); return id == hallId(m) ? h : { ...h, id, cell: [h.cell[0], h.cell[1], roomInfo(m, id).cell[2], h.cell[3]] }; };
 const uInfo = (m) => { const c = roomsOf(m), D = hallD(m), u = uRec(m); return c.u ||= { id: u.id, arch: 'undercroft', hall: 1, fy: D[1] + FU, cell: [u.x * CELL, u.box[2], (u.x + u.w) * CELL, u.box[3]], doors: [{ to: hallId(m), side: 3, type: 1, w: 4.6, h: 2.6, p: [D[0] + UTH, D[1] + FU, D[2]] }] }; };
 const hallInfo = (m) => { const c = roomsOf(m), F_ = m.fin, D = hallD(m), h = hallRec(m); return c.hall ||= { id: h.id, arch: 'hall', hall: 1, fy: D[1], cell: [h.x * CELL, F_.z + HALL.z0, (h.x + h.w) * CELL, F_.z + HALL.z1], doors: [{ to: m.end, side: 3, type: 2, w: F_.w, h: F_.h, p: [F_.x, D[1], F_.z] }] }; };
 export const roomSector = (m, id) => {

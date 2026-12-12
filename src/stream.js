@@ -4,7 +4,7 @@
 // ring 2 nearest first, leftovers by recency; with a view yaw both sort by distance x (1.5 - cos of the angle to the view direction), so the rooms ahead come first, and ring 2 also opens behind any door of the current room that lies within ~50 degrees of the view and AIM m, and ring 3 behind the ring-2 rooms that are also in the view: the rooms seen through open doors are built before the ones behind / aside), the build queue (live rooms not yet in `have`) and the eviction list (rooms that left the live set). A room is never evicted while it is current or ring 1.
 import { CELL, DX, DZ, LH } from './gen.js';
 import { bakeOpen, wellOf } from './light.js';
-import { roomSector, roomInfo, hallRec, uRec, gate, BOT, TOP } from './rooms.js';
+import { roomSector, roomInfo, hallRec, uRec, hallD, gate, BOT, TOP } from './rooms.js';
 import { evalGridCPU } from './field.js';
 import { surfaceNets } from './mesh.js';
 export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
@@ -103,6 +103,13 @@ export const coreOf = (s, o) => { const { dims, origin, vox } = s, c = (x, a) =>
 const plugQuad = (d, s) => { const [x, fy, z] = d.p, ox = DX[s], oz = DZ[s]; return [x + ox * 0.2, fy + d.h / 2, z + oz * 0.2, d.w / 2 + 0.45, +!ox, +!oz, d.h / 2 + 0.35, 0]; };
 // The occluder for the MAZE moon map at the END's east door (the same quad as the plug): while the hall is built the plug is gone, and the maze map has no hall mesh, so without it the moon would shine into the tunnel through its open east end. [] unless the gate is on, the END is drawable and the hall is built.
 export const gateQuad = (m, info, ids, built) => [...ids].includes(m.end) ? ps(m).filter((p) => p.gate && built.has(p.id)).flatMap((p) => plugQuad(info(p.id).doors[0], p.gate.side)) : [];
+// PART PLUGS (gate.u; render only, 8 floats per quad as plugQuad, drawn dark): the set piece's two open ends of the built parts. (1) the APSE, while the hall is built and the undercroft is not: the open apse's back wall (hall-local x 28.9) lies past the hall grid (x 27.62), so without U the nave looks into void;
+// the quad stands at x 27.7 across the recess (|z| < 4.6 + jambs, y 0 .. 8.5). Collision is closed there by the grid edge. (2) the RAMP MOUTH at U's east end (x 63.37, z -6.3 +- 1.3, y 4.4 .. 7.1), while the unit has no arena part (parts.length < 3): the quad stands 0.2 m past the last sample plane.
+export const partPlugs = (m, built) => {
+  if (!gate.u || !gate.hall) return [];
+  const D = hallD(m), N = m.rooms.length, q = (x, y, z, hw, hh) => [D[0] + x, D[1] + y, D[2] + z, hw, 0, 1, hh, 0];
+  return built.has(N + 1) ? unit.parts(m).length < 3 ? q(63.57, 5.75, -6.3, 1.75, 1.7) : [] : built.has(N) ? q(27.7, 4.4, 0, 5.05, 4.7) : [];
+};
 export const plugsOf = (m, info, ids, built) => {
   const quads = [], boxes = [];
   ids = [...ids]; // may be an iterator (Map.keys()): read twice below

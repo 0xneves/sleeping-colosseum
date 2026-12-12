@@ -6,7 +6,7 @@ import { gen as gen0, CELL, HALL } from '../src/gen.js';
 import { roomSector, roomInfo, hallRec, uRec, uId, hallD, worldBox, lidOf } from '../src/rooms.js';
 import { readFileSync } from 'node:fs';
 import { PARTS, partSlot } from '../src/render.js';
-import { gate, CAP, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, partBox, rescue, needed } from '../src/stream.js';
+import { gate, CAP, unit, mk, update, roomAt, nbrs, doorAt, shadowBox, coreOf, plugsOf, plugsShell, shellsOf, shellTick, gateQuad, hallBox, hallWin, partBox, partPlugs, rescue, needed } from '../src/stream.js';
 
 // re-pinned when the second level went DOWN (the maze is level ON: roomAt probes at y 6.5 / 9 now read level 0, the shadow windows of the stair / lower rooms reach 8 m down, the stair's sector box is lowered): the mazes with no second level keep their old hash (e.g. seed 32 3839621566); the old values: [502283831,1131297361,2751637456,2347774237,9157846,2324061354,2518811404,2643573805,1514484438,807665786,833658585,1689452389,3887109202,2042954594,3471600031,2998115832,2614418283,2809329511,1366717079,404485128,3194189771,4268952562,3238678639,3091258687,3715024309,1188961057,2914302740,2102652075,3125538666,1987496899,3775969436,3734678479,3839621566,3189095102,1414539566,356371813,1035814170,687357463,2648263718,2976646453,1410240055,3763682619,176731192,1060875274,108767747,2884641117,300192678,3611420777,1353791367,2001722831,3736571787,2174756738,3250621370,880141760,96762195,3900922893,1561941639,1811684969,674611939,1975115583]
 const GOLD = [2638459368,4074123225,937561835,3180222595,3251695021,1703060242,3803233238,1082707985,369838688,103403871,2851517827,501289987,3427283457,742713232,793589243,3350969520,93742562,699458001,4204836126,3630773763,1666895462,1667472091,2819070057,933328721,920959373,1871738663,1438537876,669209106,3519805004,3524157575,3133944722,670009981,3839621566,2244990318,1157817720,4208247691,578258440,1767810257,2053346260,2714055621,9991337,1602816980,334015602,2504271925,383850686,4194145937,756209120,169530619,1982823604,2494374461,2148936786,1391254004,2541558230,1786661028,3356705740,2094808869,829701963,3723170191,3252607966,1633393891];
@@ -131,6 +131,22 @@ const run = async (t) => {
     assert.equal(W.length, 4);
     for (let s = 0; s < 60; s++) assert.equal(golden(s), GOLD[s], `seed ${s} after gate.u off`);
   });
+  await t('setpiece: part plugs (A3b): the apse is plugged (dark quad at hall-local x 27.7) while the hall is built and U is not, U\'s east ramp mouth (x 63.57) while the unit has no arena part; none with gate.u off, none with neither part built', () => {
+    const was = unit.parts;
+    try {
+      for (const s of [0, 21]) {
+        const m = gen0(seedOf(s), undefined, undefined, 1), N = m.rooms.length, D = hallD(m); gate.hall = 1; gate.u = 0;
+        assert.deepEqual(partPlugs(m, new Set([N, N + 1])), [], 'gate.u off: no plug'); gate.u = 1;
+        assert.deepEqual(partPlugs(m, new Set()), []); assert.deepEqual(partPlugs(m, new Set([m.end])), []);
+        const a = partPlugs(m, new Set([N])), e = partPlugs(m, new Set([N, N + 1]));
+        assert.equal(a.length, 8); assert.ok(Math.abs(a[0] - (D[0] + 27.7)) < 1e-9 && Math.abs(a[2] - D[2]) < 1e-9 && a[3] >= 4.6 + 0.4 && a[6] >= 4.25 && a[4] == 0 && a[5] == 1, 'apse plug: across the 9.2 m recess mouth, 0.1 m past the hall grid (27.62), z wide, facing x');
+        assert.ok(a[0] > D[0] + 27.62 && a[0] < D[0] + 28.9, 'between the hall grid\'s end and the apse back wall');
+        assert.equal(e.length, 8); assert.ok(Math.abs(e[0] - (D[0] + 63.57)) < 1e-9 && Math.abs(e[2] - (D[2] - 6.3)) < 1e-9 && e[3] >= 1.3 + 0.4 && e[0] > D[0] + 63.37, 'east plug: 0.2 m past U\'s last sample plane (63.37), over the ramp slot z -6.3 +- 1.3');
+        assert.deepEqual(partPlugs(m, new Set([N + 1])), e, 'U alone (the hall is not needed for its own end)');
+        unit.parts = (mm) => [hallRec(mm), uRec(mm), { id: N + 2 }]; assert.deepEqual(partPlugs(m, new Set([N, N + 1, N + 2])), [], 'an arena part in the unit: the east end is its own'); unit.parts = was;
+      }
+    } finally { unit.parts = was; gate.u = 0; gate.hall = 0; }
+  });
   // A2b: the renderer and the build loop treat the hall as part 0 of the unit.
   const rsrc = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8'), msrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   await t('setpiece: render slots: part i -> slot CAP + i (the hall = part 0 keeps slot CAP), at most PARTS parts, the CAP maze slots 0..CAP-1 are untouched', () => {
@@ -140,27 +156,36 @@ const run = async (t) => {
     assert.match(rsrc, /slots = \[\.\.\.Array\(CAP\)\.keys\(\)\]/, 'the maze rooms draw their slots from 0..CAP-1 only');
     assert.match(rsrc, /const pt = part, s = pt >= 0 \? partSlot\(pt\) : slots\.shift\(\) \?\? 0;/, 'add: a part takes slot CAP + its index, a room the free list');
     assert.match(rsrc, /r\.slot < CAP && slots\.push\(r\.slot\)/, 'del: only maze slots go back to the free list');
-    assert.match(rsrc, /const bo = \(s\) => s <= CAP \? 4 \+ s \* RPS : 4 \+ \(CAP \+ 1\) \* RPS \+ 256 \+ \(s - CAP - 1\) \* RPS;/, 'blocks of slots 0..CAP stay where they were (the hall anchors follow slot CAP), parts 1.. after the anchors');
-    const bo = (s) => s <= CAP ? 4 + s * 36 : 4 + (CAP + 1) * 36 + 256 + (s - CAP - 1) * 36;
-    for (let s = 0; s <= CAP; s++) assert.equal(bo(s), 4 + s * 36); assert.equal(bo(CAP + 1), 4 + (CAP + 1) * 36 + 256);
-    assert.ok(bo(CAP + PARTS - 1) + 36 <= 4 + (CAP + 1) * 36 + 256 + (PARTS - 1) * 36, 'the last part block ends inside the buffer');
+    // A3b: ONE contiguous block table (the shaders' rb() = 1 + slot * 9 reads every slot, parts included); the hall's 64 anchors follow the LAST part slot (they used to follow slot CAP: the one shader site that read them moved with them)
+    assert.match(rsrc, /const bo = \(s\) => 4 \+ s \* RPS, ANB = bo\(CAP \+ PARTS\), hcell = \[\];/, 'blocks of slots 0..CAP + PARTS - 1 at 4 + s * RPS (the hall\'s offsets are the ones they were), the anchors after the last');
+    assert.match(rsrc, /const rpd = new Float32Array\(ANB \+ 256\)/, 'the buffer ends with the 64 anchors: no block can overrun it'); assert.match(rsrc, /rpd\.set\(fl\.an, ANB\)/, 'anchors written at ANB');
+    const bo = (s) => 4 + s * 36, ANB = bo(CAP + PARTS);
+    for (let s = 0; s <= CAP; s++) assert.equal(bo(s), 4 + s * 36); assert.ok(bo(CAP + PARTS - 1) + 36 == ANB, 'the last part block ends where the anchors begin'); assert.equal(ANB + 256, 4 + (CAP + PARTS) * 36 + 256);
+    const ssrc = readFileSync(new URL('../src/shaders.js', import.meta.url), 'utf8'), at = [...ssrc.matchAll(/RP\[1u\+\(u32\(H\.y\)\+(\d+)u\)\*9u\+hj%64u\]/g)];
+    assert.equal(at.length, 1, 'ONE shader site reads the anchors'); assert.equal(+at[0][1], PARTS, 'the shader\'s anchor base (CAP + 3 slots, H.y = CAP) = render.js PARTS: the two sides agree'); assert.ok(!/u32\(H\.y\)\+1u\)\*9u/.test(ssrc), 'no reader of the old anchor base (CAP + 1)');
+    assert.match(ssrc, /fn rb\(\)->u32\{return 1u\+u32\(sg\.k\.x\)\*9u;\}/, 'rb() is unchanged: it reads any slot\'s block at 1 + slot * 9, which bo(s) = 4 + s * 36 floats now is for every part');
   });
   await t('setpiece: part descriptors (main.js PD): part 0 = the values build used inline for the hall, each from the constant it came from', async () => {
     const { hallD } = await import('../src/rooms.js'), { growHall } = await import('../src/flora.js'), { V1 } = await import('../src/light.js'), { CORE_X0 } = await import('../src/hall.js');
     const PD = new Function('hallD', 'growHall', 'V1', 'return ' + /const PD = (\[.*\]), NOGROW/.exec(msrc)[1])(hallD, growHall, V1), d = PD[0], m = gen0(5, 10, 10, 1), h = roomSector(m, m.rooms.length);
-    assert.equal(PD.length, 1, 'parts = [hall]'); assert.ok(PD.length <= PARTS);
+    assert.equal(PD.length, 2, 'parts = [hall, U]'); assert.ok(PD.length <= PARTS);
+    { gate.hall = 1; gate.u = 1; try { assert.ok(unit.parts(m).length <= PD.length, 'a descriptor for every part unit.parts can return'); assert.equal(unit.parts(m).length, PD.length); } finally { gate.u = 0; gate.hall = 0; } }
+    { const u = PD[1], us = (gate.hall = 1, gate.u = 1, roomSector(m, uId(m))); gate.u = 0; gate.hall = 0; assert.equal(u.slab, 6); assert.equal(u.x0, 1, 'U\'s mesh starts one sample column before its core (column 2): the columns 1..2 overlap the hall\'s last cell, the same trick as the END / hall seam, no crack'); assert.equal(us.core[0][0] - u.x0, 1);
+      assert.equal(u.nf, hallD); assert.equal(u.grow, 0, 'no plants / rubble in U yet (A6)'); assert.equal(u.glow, V1.GLOW_R); assert.equal(u.sigil, 0); assert.equal(u.pal(m), m.end); assert.equal(u.lift, 0.45, 'the undercroft floor lift of arena.js SECTOR.U'); assert.equal(u.lift, us.lift); assert.equal(u.step, 1); assert.equal(u.top(us.origin, us.dims[1], us.vox), us.origin[1] + us.dims[1] * us.vox); }
+    assert.match(msrc, /pd = hall \? PD\[pi\] \|\| thrw\('no part descriptor for part ' \+ pi\) : 0/, 'a part id with no descriptor throws, it does not fall through as a maze room'); assert.match(msrc, /const thrw = \(s\) => \{ throw new Error\(s\); \}/);
+    assert.match(msrc, /\.\.\.partInfo\(maze, id\), hash:/, 'a part is built with its part descriptor (the hall\'s block for U)');
     assert.equal(d.slab, 6, 'z slab of the f16 upload'); assert.equal(d.x0, 1); assert.equal(h.core[0][0] - d.x0, CORE_X0 - 1, 'mesh core = CORE_X0 - 1 (one column before the seam core)');
     assert.equal(d.nf, hallD, 'noise frame'); assert.deepEqual(d.nf(m), [m.fin.D[0], roomInfo(m, m.end).fy, m.fin.D[1]]);
     assert.equal(d.top(h.origin, h.dims[1], h.vox), h.origin[1] + h.dims[1] * h.vox, 'rock top = the grid top'); assert.equal(d.step, 1, 'openness z cells per step');
     assert.equal(d.grow, growHall); assert.equal(d.glow, V1.GLOW_R); assert.equal(d.glow, 5); assert.equal(d.sigil, 0, 'no sigil'); assert.equal(d.pal(m), m.end, 'the END court\'s palette'); assert.equal(d.lift, 0, 'no ambient floor');
-    assert.match(msrc, /pi = hall \? id - maze\.rooms\.length : -1, pd = hall \? PD\[pi\] : 0/, 'build reads the descriptor of its part index (id - m.rooms.length)');
+    assert.match(msrc, /pi = hall \? id - maze\.rooms\.length : -1, pd = hall \? PD\[pi\]/, 'build reads the descriptor of its part index (id - m.rooms.length)');
     assert.match(msrc, /part: pi, main: maze\.path\.includes\(id\)/, 'the renderer is told the part index');
   });
   await t('setpiece: render.js draws the set-piece shadow pass over the present parts (r.part >= 0) and the maze pass over maze rooms only; flags are per part', () => {
     assert.match(rsrc, /for \(const r of R\.values\(\)\) if \(\(r\.part >= 0\) == !!h\) sp\.setPipeline\(ps\)/, 'maze pass (h = 0): rooms with no part; set-piece pass (h = 1): every drawn part mesh');
     assert.match(rsrc, /\[\[dirty, smv, ub2, lm, 0\], \[hd && hbx && hp, smhv, ub3, lh, 1\]\]/);
-    assert.match(rsrc, /pt >= 0 && \(hp \|= 1 << pt\)/, 'present = one bit per part'); assert.match(rsrc, /pt >= 0 \? \(hd \|= 1 << pt\) : \(dirty = 1\)/, 'dirty = one bit per part; a maze room dirties the maze map');
-    assert.match(rsrc, /r\.part >= 0 \? \(hp &= ~\(1 << r\.part\)\) : \(dirty = 1\)/, 'del clears only its own part bit');
+    assert.match(rsrc, /pt >= 0 && \(hp \|= 1 << pt, hfix\(\)\)/, 'present = one bit per part (and the hall block\'s union cell box is refreshed)'); assert.match(rsrc, /pt >= 0 \? \(hd \|= 1 << pt\) : \(dirty = 1\)/, 'dirty = one bit per part; a maze room dirties the maze map');
+    assert.match(rsrc, /r\.part >= 0 \? \(hp &= ~\(1 << r\.part\), hcell\[r\.part\] = 0, hfix\(\)\) : \(dirty = 1\)/, 'del clears only its own part bit (and its cell: the union box shrinks back)');
     assert.match(rsrc, /\(hp & 1\) \* \(NFF \+ q\.nmt\)/, 'sprites and anchors stay the hall\'s (part 0)');
   });
 };
