@@ -141,6 +141,15 @@ export default async (t) => {
     for (const s of [0, 1]) for (const c of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) { assert.equal(press(s, c), 0, c + s); assert.equal(cur.i, 3, 'focus untouched in state ' + s); }
     let ev = ''; menuKey(o, 1, { code: 'Escape', preventDefault() {} }, () => {}, (v) => (ev = v)); assert.equal(ev, 'unlock', 'Esc while playing is handed to go');
   });
+  await t('menu.esc-close: Esc in the open menu closes it: a refused lock falls to the click-to-continue state (idle), a granted lock never does', async () => {
+    assert.equal(next(2, 'idle'), 0, 'idle from the menu = the click prompt, scene visible'); assert.equal(next(1, 'idle'), 1); assert.equal(next(0, 'idle'), 0);
+    assert.ok('idle' < 'u', 'idle must not sort as unlock');
+    const o = { querySelectorAll: () => [] }, esc = async (lock) => { const g = []; let pd = 0; menuKey(o, 2, { code: 'Escape', preventDefault: () => pd++ }, lock, (v) => g.push(v)); await new Promise((r) => setTimeout(r, 0)); assert.equal(pd, 1); return g; };
+    assert.deepEqual(await esc(() => Promise.resolve(0)), ['idle'], 'refused (resolves 0)');
+    assert.deepEqual(await esc(() => Promise.resolve()), [], 'granted: no idle, the lock change resumes play');
+    const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /addEventListener\('pointerlockerror', \(\) => go\('idle'\)\)/, 'browsers without a lock promise');
+  });
   await t('menu.lock-once: click, Enter and Space each request the pointer lock exactly once, button focused or not', () => {
     const o = { querySelectorAll: () => [] };
     for (const how of ['click', 'Enter', 'Space']) for (const focused of [0, 1]) {

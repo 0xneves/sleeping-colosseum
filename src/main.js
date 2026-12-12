@@ -105,6 +105,7 @@ async function main() {
   });
   addEventListener('keyup', (e) => (keys[e.code] = 0));
   addEventListener('blur', () => go('unlock'));
+  document.addEventListener('pointerlockerror', () => go('idle')); // a refused lock (browsers whose requestPointerLock returns no promise): the paused menu falls to the click prompt
   document.addEventListener('pointerlockchange', () => go(document.pointerLockElement ? 'lock' : 'unlock'));
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;

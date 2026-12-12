@@ -1,13 +1,14 @@
 export const TITLE = 'Sleeping Colosseum'; // provisional working title: the ONE place to rename (start screen and tab title derive from it)
 // Menu state: 0 start, 1 playing, 2 paused. e: 'lock' (pointer lock taken), 'unlock' (lock lost, blur, Esc), 'err' (lock refused: nothing changes, the menu stays).
-export const next = (s, e) => (e == 'lock' ? 1 : e > 'u' && s == 1 ? 2 : s); // e > 'u' is 'unlock' ('lock' and 'err' sort below it)
+// 'idle' (Esc closed the menu and the browser refused the lock): the paused menu falls to the click-to-continue prompt (state 0, the world and walker untouched).
+export const next = (s, e) => (e == 'lock' ? 1 : e > 'u' && s == 1 ? 2 : e == 'idle' && s == 2 ? 0 : s); // e > 'u' is 'unlock' ('lock', 'err' and 'idle' sort below it)
 // Key -> event while in state s: Enter / Space enter from the start screen, Esc resumes from the pause menu (a refused lock keeps the menu), Esc while playing pauses.
 export const evt = (s, c) => (c == 'Escape' ? (s > 1 ? 'lock' : 'unlock') : !s && /^(Ent|Sp)/.test(c) ? 'lock' : '');
 // Builds the overlay once; returns show(state). rows = settings: [label, [segment texts], active index, action(index)] (one segmented control each); keys = legend: 'keycaps:action' strings. Touch / gamepad / mute later = one more entry in either list.
 // Keydown router for the menus: Enter / Space on the start screen enter (preventDefault stops the focused prompt button's own synthesized click, so exactly one lock request), arrows move focus through the pause controls in DOM order (wrapping, queried at keypress time). Esc while playing hands 'unlock' to go.
 export function menuKey(o, s, e, lock, go) {
   const c = e.code, v = evt(s, c);
-  if (v == 'lock') e.preventDefault(), lock();
+  if (v == 'lock') e.preventDefault(), s > 1 ? lock().then((r) => r === 0 && go('idle')) : lock(); // Esc in the menu closes it: a granted lock resumes play, a refused one (resolves 0) falls to the click prompt
   else if (v) go(v);
   else if (s > 1 && /^Ar/.test(c)) { const b = [...o.querySelectorAll('.p button')], i = b.indexOf(e.target); e.preventDefault(); b.at(/[DR]/.test(c) ? i + 1 - b.length : i - 1).focus(); }
 }
