@@ -68,7 +68,9 @@ export default async (t) => {
       for (const [, , c, f] of g.draws) for (let i = f; i < f + c; i++, n++) {
         const [x, y, z] = [0, 1, 2].map((a) => g.inst[i * 12 + a]), slot = g.inst[i * 12 + 7];
         assert.ok(below(dn, x, slot + 0.02, z) < 0.5, `seed ${seed} stair ${r.id}: floor slot ${slot} is ${below(dn, x, slot + 0.02, z)} m over the ground`);
-        assert.ok(below(dn, x, y, z) < 0.5, `seed ${seed} stair ${r.id}: piece centre ${y} hangs ${below(dn, x, y, z)} m over the ground`);
+        const hs = Math.max(g.inst[i * 12 + 4], g.inst[i * 12 + 5], g.inst[i * 12 + 6]); // a piece resting on the ground has its centre no higher than its largest half extent (corners reach 1.15 x the SPEC half sizes) over it
+        const hang = Math.min(...[[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((j) => [Math.cos(j * 0.7854) * hs, Math.sin(j * 0.7854) * hs])].map(([a, b]) => below(dn, x + a, y, z + b))); // over the nearest ground within its footprint (on a heap's slope the ground under the centre alone is lower than the corners it is seated on)
+        assert.ok(hang < 0.2 + 1.2 * hs, `seed ${seed} stair ${r.id}: piece centre ${y} hangs ${hang} m over the ground (size ${hs})`);
       }
     } }
     assert.ok(ns >= 5 && n > 40, `stairs ${ns}, pieces ${n}`);
