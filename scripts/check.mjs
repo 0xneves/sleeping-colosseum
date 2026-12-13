@@ -218,6 +218,7 @@ await suite('./giantgfx.test.mjs');
 await suite('./giantw.test.mjs');
 await suite('./giantwalk.test.mjs');
 await suite('./giantflow.test.mjs');
+await suite('./giantpage.test.mjs');
 await suite('./arenadraw.test.mjs');
 await suite('./windows.test.mjs');
 await suite('./boot.test.mjs');

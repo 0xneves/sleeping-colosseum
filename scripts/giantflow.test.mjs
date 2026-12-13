@@ -1,6 +1,6 @@
 // The stone giant in the real route, as far as Node can show it (port of 97kb-giant/scripts/giantflow.test.mjs, 4 tests). v1's flow test spawns a release build and reads main.js text; what is meaningful in Node now is the WAKE flow:
 //   ported: giantflow wake (the real walker walks the ramp into the arena through the wrapper; dormant until the step that takes its feet to ring r < 24; the arena respawn point is dormant) and the ?giant=1 spawn geometry (the respawn point rs).
-//   NOT ported, for the render / page slices: giantflow release (the build ships giant.js / giantgfx.js / giantsh.js and no dev entry), giantflow pause (gstep only inside if (!paused), tremor / clock wiring in main.js), the ?giant=1 main.js hook text.
+//   ported in giantpage.test.mjs (G4): giantflow release (the build ships the giant and no dev entry), giantflow pause (the giant block only inside if (!paused), tremor / clock wiring in main.js). NOT ported: the ?giant=1 main.js hook text (v2's harness hook is --giant / window.__gs).
 import assert from 'node:assert/strict';
 import { gate } from '../src/stream.js';
 import { sdfLid, sdfPlugs } from '../src/sdf.js';

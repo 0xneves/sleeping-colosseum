@@ -6,7 +6,7 @@ import { gate } from '../src/stream.js';
 import { sdf, sdfLid, sdfPlugs } from '../src/sdf.js';
 import * as g from '../src/giant.js';
 import * as gw from '../src/giantw.js';
-import { P, settle, step as pstep, setWorld } from '../src/player.js';
+import { P, settle, rc, step as pstep, setWorld } from '../src/player.js';
 import { world, picks } from './undercroft.test.mjs';
 
 const { SH, ST, LIMB, EV, I } = g, X = gw.XW, DT = 1 / 60, FA = 5.8, E = 45 / 35, TAU = 2 * Math.PI, hy = Math.hypot, LX = 108; // X: the giant's masses in WORLD coordinates (Float32), refreshed by masses() after every step
@@ -70,20 +70,17 @@ export const stand = (x, z) => { gw.reset(); gw.masses(); const p = new Float64A
 // One run. w(t, P) moves the walker (null = stays; returns [x, y, z] to place it, or sets P itself via the player when o.drive). Returns the worst-case figures of every invariant.
 export const sim = (w, secs, o = {}) => {
   const F = floor(); gw.reset(); P.fill(0); const p0 = o.start || w(0); P[0] = p0[0]; P[1] = p0[1]; P[2] = p0[2]; P[11] = P[1] + 1.7; P[6] = 1;
-  const GP = [P[0], P[1], P[2]], GW = new Float64Array(3), air = [0, 0, 0, 0], r = { air: 0, airRise: 0, foot: 0, org: 0, below: 0, belowR: 0, above: 0, whoA: -1, noFoot: 0, bad: 0, frz: 0, left: 0, world: 0, minNear: 1e9, maxY: 0, jump: 0, mouth: 1e9, ov: 0, still: 0, minD: 1e9, out: 0, steps: 0 };
+  const GP = gw.GP; GP[0] = P[0]; GP[1] = P[1]; GP[2] = P[2]; const air = [0, 0, 0, 0], r = { air: 0, airRise: 0, foot: 0, org: 0, below: 0, belowR: 0, above: 0, whoA: -1, noFoot: 0, bad: 0, frz: 0, left: 0, world: 0, minNear: 1e9, maxY: 0, jump: 0, mouth: 1e9, ov: 0, still: 0, minD: 1e9, out: 0, steps: 0, push: 0, pushDy: 0, pushUp: 0, pushDn: 0 };
   let lv = 0, fzt = 0, pl = [0, 0, 0, 0], gok = 1, evn = 0, tEv = 0, tHold = 0, pmode = 0;
   for (let k = 0, n = Math.round(secs / DT); k < n; k++) {
     const t = k * DT; let q = w(t, k);
     if (!q && o.leave !== false && fzt > 8) { q = escape(P[0], P[2]); r.left++; fzt = 0; lv = 1; } // a walker the safety rule has held still for 8 s steps out to the clearest spot within 8 m (a real player would)
     if (q) { const tele = hy(q[0] - P[0], q[2] - P[2]) > 1; P[0] = q[0]; P[1] = q[1]; P[2] = q[2]; P[3] = P[4] = P[5] = 0; if (lv) for (let i = 0; i < 6; i++) pstep(0, 0, 0, 0, 0, 0.05); lv = 0; if (tele) { GP[0] = P[0]; GP[1] = P[1]; GP[2] = P[2]; } }
     else if (o.drive) { const c = o.drive(t, P), px = P[0], pz = P[2]; pstep(c[0], c[1], c[2], 0, c[3], DT); if (hy(P[0] - px, P[2] - pz) > 0.5) r.jump++; if (P[0] < ao[0] || P[0] > ao[0] + ad[0] * av || P[1] < ao[1] || P[2] < ao[2] || P[2] > ao[2] + ad[2] * av) r.world++; }
-    if (gok) gw.step(DT, P[0], P[1], P[2]);
-    gw.masses();
-    GW[0] = P[0]; GW[1] = P[1]; GW[2] = P[2];
-    let bad = gw.collide(GW);
-    if (!bad && (GW[0] != P[0] || GW[1] != P[1] || GW[2] != P[2])) { P[0] = GW[0]; P[1] = GW[1]; P[2] = GW[2]; bad = settle(); }
-    if (bad) { P[0] = GP[0]; P[1] = GP[1]; P[2] = GP[2]; P[3] = P[4] = P[5] = 0; r.bad++; } else { GP[0] = P[0]; GP[1] = P[1]; GP[2] = P[2]; }
-    gok = 1 - bad; if (!gok) r.frz++;
+    const q0 = [P[0], P[1], P[2]];
+    gok = gw.frame(DT, P, settle, 1, rc); gw.masses(); // THE PAGE'S OWN per-frame block (giantw.frame: step, collide, settle, freeze / hold on failure)
+    const bad = 1 - gok; if (bad) r.bad++, r.frz++;
+    if (!bad && (P[0] != q0[0] || P[1] != q0[1] || P[2] != q0[2])) { r.push++; r.pushDy = Math.max(r.pushDy, Math.abs(P[1] - q0[1])); r.pushAt ??= [P[0], P[1], P[2], t]; const e = P[1] - surf(P[0], P[2]); r.pushUp = Math.max(r.pushUp, e); r.pushDn = Math.max(r.pushDn, -e); } // the giant shoved the walker this frame
     fzt = bad || ST[I.FRZ] ? fzt + DT : 0;
     const mode = ST[I.MODE], rise = mode == 1;
     if (o.log && (o.every ? k % o.every == 0 : k % 300 == 0) && t >= (o.from || 0)) o.log(t, P);
@@ -178,6 +175,7 @@ export default async (t) => {
     });
     // the v1 routes in hall-local numbers, shifted by D at the walker
     const wp = (x, z) => [D[0] + x, D[2] + z];
+    for (const rr of [24.6, 26, 30]) await moving(`walking the rim / tier ring at r ${rr} (190 s, sprinting)`, (tm, p) => { if (tm < 6) return [...wp(96, -4), 1]; if (tm > 190) return null; const th = Math.PI + (tm - 6) * 0.05; return [CX + rr * Math.cos(th), CZ + rr * Math.sin(th) / E, 1]; }, 230, (r) => assert.ok(r.pushDn < 0.02 && (rr < 26 || r.push == 0), `r ${rr}: ${r.push} pushes, ${r.pushDn.toFixed(3)} m inside the surface`)); // a walker on the tiers is never shoved; on the rim never pushed into rock
     await moving('circling the giant (two laps at ring 14, then 5 m inside it)', (tm, p) => { if (tm < 6) return [...wp(96, -4), 1]; if (tm > 150) return null; const th = Math.PI + (tm - 6) * 0.065, rr = tm < 90 ? 14 : 9; return [CX + rr * Math.cos(th), CZ + rr * Math.sin(th) / E, 1]; }, 230, (r) => assert.ok(r.minNear < 8, 'the circle came within 8 m of the giant: ' + r.minNear.toFixed(1)));
     if (long) {
       const W = [[98, 8], [tier(1.2, 29, 33), 0], [108, -8], [tier(-1.5, 29, 33), 0], [92, -2], [tier(3, 28, 33), 0], [112, 12], [tier(0.2, 28, 33), 0], [100, 0], [tier(-2.4, 29, 33), 0]].map(([a, b]) => Array.isArray(a) ? [a[0], a[2]] : wp(a, b)); // tier() already returns world cells (v1's `b === 0` test also caught its own [100, 0] floor point and made it a NaN waypoint: here it is a real one)
@@ -194,13 +192,18 @@ export default async (t) => {
         if ((i % 5 == 0 && k % 5 == 0) || (i % 3 == 0 && k % 3 == 0 && (r > 22.5 && r < 27)) || (e2 && ((xl > 143 && c[1] - D[1] > 8) || (xl < 90 && r < 24.5) || (r < 24 && gw.near(c[0], c[2]) < 3)))) { seen.add(key); P0.push(c); }
       }
       assert.ok(P0.length >= 150, "v1's selection has " + P0.length + ' places');
-      const S = P0.filter((_, j) => j % 4 == 0), res = [], fails = []; let t0 = Date.now(), cats = { floor: 0, ruin: 0, rim: 0, tier: 0, ramp: 0, rubble: 0 };
+      const S = P0.filter((_, j) => j % 4 == 0), res = [], fails = [], pushes = {}; let t0 = Date.now(), cats = { floor: 0, ruin: 0, rim: 0, tier: 0, ramp: 0, rubble: 0 };
       for (const c of S) {
         const p = stand(c[0], c[2]), r0 = er(p[0], p[2]), fl = r0 < 24, r = sim(fl ? at(p) : after(M0, 20, p), SECS), xl = p[0] - D[0];
         res.push(r); const f = bad(r); if (f.length) fails.push(`(${c[0]}, ${c[2]}) ${f.join(', ')}`);
-        cats[xl < 86 ? 'ramp' : xl > 143 && p[1] - D[1] > 8 ? 'rubble' : r0 > 22.5 && r0 < 27 ? 'rim' : fl ? (gw.near(p[0], p[2]) < 4 ? 'ruin' : 'floor') : 'tier']++;
+        const cat = xl < 86 ? 'ramp' : xl > 143 && p[1] - D[1] > 8 ? 'rubble' : r0 > 22.5 && r0 < 27 ? 'rim' : fl ? (gw.near(p[0], p[2]) < 4 ? 'ruin' : 'floor') : 'tier'; cats[cat]++;
+        const q = pushes[cat] ??= { n: 0, dy: 0, up: 0, dn: 0 }; q.n += r.push; q.dy = Math.max(q.dy, r.pushDy); q.up = Math.max(q.up, r.pushUp); q.dn = Math.max(q.dn, r.pushDn);
       }
+      console.log(`     giantwalk grid pushes by place (frames the giant shoved the walker, worst |dy|, worst height above / below the real surface after the settle): ` + Object.entries(pushes).map(([k, q]) => `${k} ${q.n} / ${q.dy.toFixed(2)} / +${q.up.toFixed(2)} -${q.dn.toFixed(2)}`).join(', '));
       console.log(`     giantwalk grid ${tag.trim()}: ${S.length} of ${P0.length} walker positions x ${SECS} s (${JSON.stringify(cats)}), ${((Date.now() - t0) / 1000).toFixed(1)} s wall; worst: airborne ${worst(res, 'air').toFixed(2)} s (rise ${worst(res, 'airRise').toFixed(2)}), no-step ${worst(res, 'noFoot').toFixed(1)} s, contact ring ${worst(res, 'out').toFixed(2)} / 25, body ring ${worst(res, 'org').toFixed(1)}, mass in field ${worst(res, 'above').toFixed(3)} m (+ floor dip ${worst(res, 'below').toFixed(2)}, dormant / rise ${worst(res, 'belowR').toFixed(2)}), facing error ${(worst(res, 'err') * 57.3).toFixed(1)} deg, walker steps out ${worst(res, 'left')}, unresolved frames ${worst(res, 'bad')}`);
+      // the tier question (giant.js collide clamps a pushed walker UP to its stepped ground model, which differs from v2's real tier surface by -1.66..+0.60 m between r 25 and 30): a walker is never shoved on the tiers, the ramp or the rubble (the giant keeps >= 1.5 m of horizontal clearance from a walker on the rim ring and holds on the floor), only on the floor, beside the ruin and on the rim (r <= ~25, where the model = the real floor); there a push never leaves the walker below the real surface (in rock) and lifts it at most onto a mass / a few cm: no setGround sampler is needed (it would also change the giant's own footing)
+      for (const k of ['tier', 'ramp', 'rubble']) assert.equal(pushes[k]?.n ?? 0, 0, k + ' walker shoved');
+      for (const [k, q] of Object.entries(pushes)) assert.ok(q.dn < 0.02 && q.dy < 0.2 && q.up < 0.4, `${k}: a push left the walker ${q.dn.toFixed(3)} m inside the surface / moved it ${q.dy.toFixed(2)} m in y / ${q.up.toFixed(2)} m above the surface`);
       assert.ok(S.length >= 60);
       assert.equal(fails.length, 0, fails.slice(0, 12).join('\n'));
     });
