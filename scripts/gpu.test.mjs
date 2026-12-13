@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { fieldPipes } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX } from '../src/rooms.js';
-import { SOLID_WGSL, POST_WGSL, DENS_WGSL, TEX_WGSL } from '../src/shaders.js';
+import { SOLID_WGSL as SOLID0, POST_WGSL, DENS_WGSL, TEX_WGSL } from '../src/shaders.js';
+import { GIANT_WGSL } from '../src/giantsh.js';
+import { PMB, PDB } from '../src/giantgfx.js';
+const SOLID_WGSL = SOLID0 + GIANT_WGSL; // the one module render.js compiles: the scene's shaders + the stone giant's entries
 
 // Static WGSL binding walk: the @group(0) bindings an entry point reaches (through the functions it calls) must equal the entries of the bind group render.js builds for its pipeline (layout 'auto': an unused binding is not in the layout, an extra entry is an error). Locals that shadow a global name are excluded per function.
 const reach = (src, entries) => {
@@ -18,7 +21,7 @@ const reach = (src, entries) => {
   entries.forEach(go);
   return [...out].sort((a, b) => a - b);
 };
-const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16]; // 16 = the great hall's own shadow map (every pipeline that reads the maze map reads it too)
+const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18]; // 16 = the great hall's own shadow map (every pipeline that reads the maze map reads it too); 17 / 18 = the giant's uniform and shadow map (the scene's shade reads its shadow on the arena)
 
 // GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
 // WGSL forbids `a && b || c` without parentheses ("mixing '&&' and '||' requires parenthesis"): a compile error that kills the whole shader module, and Node never compiles WGSL. Returns the offending offsets (comments stripped).
@@ -69,9 +72,11 @@ export default async (t) => {
     const solid = [
       ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 13, 15, 16]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13, 16]], ['vs', 'fh', [0, 4, 5, 6]],
       ['vs', null, [0, 4, 5]], ['vi', null, [0, 6, 7]],
+      ['vg', 'fg', S(PMB, 19, 20)], ['vd', 'fd', S(PDB, 20)], ['vg', null, [0, 19, 20]], // the stone giant (giantgfx.js: bind groups built from PMB / PDB + its own 19 / 20)
     ];
     for (const [v, f, want] of solid) {
-      assert.match(rj, new RegExp("entryPoint: '" + v + "'"), v + ' is a pipeline entry in render.js');
+      const gnt = v == 'vg' || v == 'vd';
+      assert.match(gnt ? readFileSync(new URL('../src/giantgfx.js', import.meta.url), 'utf8') : rj, new RegExp(gnt ? "rp\\('" + v + "'" : "entryPoint: '" + v + "'"), v + ' is a pipeline entry in ' + (gnt ? 'giantgfx.js' : 'render.js'));
       assert.deepEqual(reach(SOLID_WGSL, [v, f].filter(Boolean)), want, v + '/' + f + ' bindings vs its bind group');
     }
     assert.deepEqual(reach(SOLID_WGSL, ['fv']).filter((b) => b == 2 || b == 3), [], 'door plug fragment uses no noise texture or sampler');
