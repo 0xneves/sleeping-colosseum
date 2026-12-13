@@ -39,6 +39,9 @@ const mv = (x, y, z, s) => {
   const n = mceil(mhypot(x, y, z) / 0.1);
   for (let i = 0; i < n && !(s && gc); i++) { P[0] += x / n; P[1] += y / n; P[2] += z / n; res(); }
 };
+// the stone giant pushed the walker (giantw.js): resolve against the world again; 1 = a sphere is still inside rock (the caller restores the last valid spot and freezes the giant). v1 player.js:41-43; no caller yet.
+// the stone giant pushed the walker (giantw.js): resolve against the world again; 1 = a sphere is still inside rock (the caller restores the last valid spot and freezes the giant). v1 player.js:41-43; no caller yet.
+export const settle = () => { gc = 0; res(); for (let m = 0; m < 3; m++) if (sdf(P[0], P[1] + H[m], P[2]) - R < -2e-3) return 1; return 0; };
 // ground probe / snap: move down up to d; keep it only if it ends on walkable ground
 const drop = (d, l = 0.4) => {
   cp(19, 0);

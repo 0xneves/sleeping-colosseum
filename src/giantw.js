@@ -1,0 +1,33 @@
+// The stone giant's frame wrapper (pure, Node-importable). giant.js lives in v1's world = the hall's own frame (CX 108, the floor ellipse, rs 84.4 / -6.3, floor y 5.8) and is not edited; the page's world is that frame + D, D = hallD(maze) (x, y, z; D.y varies per maze).
+// IN (walker, camera, ground model): world -> local = minus D. OUT (masses, footfalls for the renderer): local -> world = plus D. Rotations (RM, the quaternions in X) and the shape table SH are frame independent and are NOT copied: read them from giant.js.
+// Nothing here allocates per call. Not imported by the page yet (G1: simulation only); the renderer slice uploads masses() / events(). Named imports only: the release bundle keeps just what the page uses of giant.js (the DEV-only exports fall away).
+import { ST, LIMB, I, SH, RM, X, EV, step as gStep, seek as gSeek, near as gNear, collide as gCollide, reset as gReset, setGround as gSetGround, arenaGround } from './giant.js';
+export { ST, LIMB, I, SH, RM }; // the very same arrays and slot names (local frame for the ST / LIMB slots that hold positions: OX OZ HX HZ WX WZ, LIMB x z)
+export const NM = 17, NE = 8, E = 45 / 35;
+export const D = new Float64Array(3); // live offset; setD() writes it
+export const XW = new Float32Array(NM * 7), EW = new Float32Array(NE * 5); // world copies for the GPU (positions + D, quaternions / time / strength untouched)
+export const REG = new Float64Array([108, 0, 25, 25 / E]); // the walker's floor region in the LOCAL frame (collide's reg argument, v1 main.js GR)
+const L = new Float64Array(3), L0 = new Float64Array(3);
+export const setD = (d) => { D[0] = d[0]; D[1] = d[1]; D[2] = d[2]; };
+// frame helpers, in place into o (default: a fresh array), 3 numbers
+export const toLocal = (p, o = new Float64Array(3)) => { o[0] = p[0] - D[0]; o[1] = p[1] - D[1]; o[2] = p[2] - D[2]; return o; };
+export const toWorld = (p, o = new Float64Array(3)) => { o[0] = p[0] + D[0]; o[1] = p[1] + D[1]; o[2] = p[2] + D[2]; return o; };
+export const reset = () => gReset();
+// advance by dt s with the walker FEET at world (x, y, z)
+export const step = (dt, x, y, z) => gStep(dt, x - D[0], y - D[1], z - D[2]);
+export const seek = (t, x, y, z) => gSeek(t, x - D[0], y - D[1], z - D[2]);
+// horizontal distance from a world ground point to the nearest mass
+export const near = (x, z) => gNear(x - D[0], z - D[2]);
+// push the walker capsule (world feet p[0..2], mutated in place) out of every mass; 0 resolved / 1 unresolved. reg = the local floor region (default REG). Only components the collider moved are written back, so an untouched walker is bit-identical (no round-trip rounding).
+export const collide = (p, reg = REG) => {
+  L[0] = L0[0] = p[0] - D[0]; L[1] = L0[1] = p[1] - D[1]; L[2] = L0[2] = p[2] - D[2];
+  const r = gCollide(L, reg);
+  if (L[0] !== L0[0]) p[0] = L[0] + D[0]; if (L[1] !== L0[1]) p[1] = L[1] + D[1]; if (L[2] !== L0[2]) p[2] = L[2] + D[2];
+  return r;
+};
+// the giant's ground model: f(x, z) -> WORLD y at a WORLD point (null = giant.js' analytic arena floor, which is v2's arena floor, see giantwalk.test.mjs)
+export const setGround = (f) => gSetGround(f ? (x, z) => f(x + D[0], z + D[2]) - D[1] : arenaGround);
+export const groundAt = (x, z) => arenaGround(x - D[0], z - D[2]) + D[1];
+// world transforms of the 17 masses (x y z qx qy qz qw each) and the footfall ring (x y z time strength each); call once per frame after step()
+export const masses = () => { for (let i = 0; i < NM; i++) { const k = i * 7; XW[k] = X[k] + D[0]; XW[k + 1] = X[k + 1] + D[1]; XW[k + 2] = X[k + 2] + D[2]; XW[k + 3] = X[k + 3]; XW[k + 4] = X[k + 4]; XW[k + 5] = X[k + 5]; XW[k + 6] = X[k + 6]; } return XW; };
+export const events = () => { for (let i = 0; i < NE; i++) { const k = i * 5; EW[k] = EV[k] + D[0]; EW[k + 1] = EV[k + 1] + D[1]; EW[k + 2] = EV[k + 2] + D[2]; EW[k + 3] = EV[k + 3]; EW[k + 4] = EV[k + 4]; } return EW; };
