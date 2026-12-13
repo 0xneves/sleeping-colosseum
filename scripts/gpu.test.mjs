@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fieldPipes } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
 import { VOX } from '../src/rooms.js';
-import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { SOLID_WGSL, POST_WGSL, DENS_WGSL, TEX_WGSL } from '../src/shaders.js';
 
 // Static WGSL binding walk: the @group(0) bindings an entry point reaches (through the functions it calls) must equal the entries of the bind group render.js builds for its pipeline (layout 'auto': an unused binding is not in the layout, an extra entry is an error). Locals that shadow a global name are excluded per function.
 const reach = (src, entries) => {
@@ -21,7 +21,25 @@ const reach = (src, entries) => {
 const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16]; // 16 = the great hall's own shadow map (every pipeline that reads the maze map reads it too)
 
 // GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
+// WGSL forbids `a && b || c` without parentheses ("mixing '&&' and '||' requires parenthesis"): a compile error that kills the whole shader module, and Node never compiles WGSL. Returns the offending offsets (comments stripped).
+const mixedLogic = (src) => {
+  const code = src.replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length)), bad = [], st = [{ a: 0, o: 0 }];
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i], top = st[st.length - 1];
+    if (c == '(' || c == '[') st.push({ a: 0, o: 0 });
+    else if (c == ')' || c == ']') { if (st.length > 1) st.pop(); }
+    else if (c == ';' || c == '{' || c == '}' || c == ',') { top.a = 0; top.o = 0; }
+    else if (c == '&' && code[i + 1] == '&') { top.a = 1; i++; if (top.o) bad.push(i); }
+    else if (c == '|' && code[i + 1] == '|') { top.o = 1; i++; if (top.a) bad.push(i); }
+  }
+  return bad;
+};
 export default async (t) => {
+  await t('gpu: no WGSL expression mixes && and || without parentheses (the bb24e16 inh() compile error that left the release page never ready)', () => {
+    assert.ok(mixedLogic('fn inh(w:V3)->bool{return w.x>=1.&&w.z<=2.||ina(w);}').length == 1, 'the detector sees the old inh()');
+    assert.ok(mixedLogic('fn inh(w:V3)->bool{return (w.x>=1.&&w.z<=2.)||ina(w);} fn g(){ let a=f(x&&y,z||w); if(a||b){x=c&&d;} }').length == 0, 'parenthesised and per-argument forms pass');
+    for (const [n, s] of Object.entries({ DENS_WGSL, TEX_WGSL, SOLID_WGSL, POST_WGSL })) assert.deepEqual(mixedLogic(s).map((i) => s.slice(Math.max(0, i - 60), i + 40)), [], n);
+  });
   await t('gpu: two overlapping grids with complementary cores mesh the union exactly once (no double-drawn overlap, no hole)', () => {
     const N = [44, 20, 22], full = new Float32Array(N[0] * N[1] * N[2]), o = [0.37, -0.21, 0.13];
     const fd = (x, y, z) => Math.min(Math.hypot(x - 5.4, y - 2.3, z - 2.7) - 2.2, Math.hypot(x - 8.6, y - 2.1, z - 2.9) - 1.9, 1.3 - y); // two merged blobs on a slab, the seam at x = 5.37..5.87 crosses the surface

@@ -216,7 +216,7 @@ var<private> PX:V2;
 // Baked moon shadow: 8 rotated hardware-PCF taps (soft edge), q = receiver already pushed along its normal.
 fn msh(q:V3)->f32{return msb(q,0.);}
 fn ina(w:V3)->bool{return w.x>=u.af.x&&w.x<=u.af.z&&w.z>=u.af.y&&w.z<=u.af.w;} // inside the drawn arena's footprint box
-fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w||ina(w);} // inside the drawn hall + undercroft box (the rt() test) or the arena's box: the set piece's own shadow map, else the maze's
+fn inh(w:V3)->bool{return (w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w)||ina(w);} // inside the drawn hall + undercroft box (the rt() test) or the arena's box: the set piece's own shadow map, else the maze's
 fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
 fn msb(q:V3,b:f32)->f32{
 let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);var kr=vec2(1.);if h{kr=vec2(${HALL_PEN[0]},${HALL_PEN[1]})*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);} // the hall's kernel: v1's world-space radius (light.js HALL_PEN, metres along the two map axes) on the hall's own map scale; the maze keeps .0052 (x1)
@@ -494,7 +494,7 @@ alias V2=vec2<f32>;alias V3=vec3<f32>;alias V4=vec4<f32>;
 @group(0)@binding(16) var SMH:texture_depth_2d;
 @group(0)@binding(9) var CS:sampler_comparison;
 fn ina(w:V3)->bool{return w.x>=u.af.x&&w.x<=u.af.z&&w.z>=u.af.y&&w.z<=u.af.w;}
-fn inh(w:V3)->bool{return w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w||ina(w);} // twin of SOLID_WGSL inh / sx: the map by position
+fn inh(w:V3)->bool{return (w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w)||ina(w);} // twin of SOLID_WGSL inh / sx: the map by position
 fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
 @group(0)@binding(12) var SH:texture_2d<f32>;
 @group(0)@binding(13) var BL:texture_2d<f32>;
