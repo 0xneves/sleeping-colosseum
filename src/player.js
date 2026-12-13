@@ -8,7 +8,8 @@ export const P = new Array(25); // 13 state slots + 12 scratch
 let BD = [[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], SP = [0, 0, 0]; // BD = world box (leaving it respawns), SP = respawn point [x, y, z]: unbounded at the origin until setWorld (the streamed maze) replaces them
 let S2 = 0, X2 = 0; // v1's rule (97kb-giant player.js:10): a walker who leaves the world box beyond world x X2 respawns at S2 (the arena's pose, rooms.js respawnA), else at SP; S2 = 0: one respawn point
 export const setWorld = (b, s, s2 = 0, x2 = 0) => { BD = b; SP = s; S2 = s2; X2 = x2; P[0] = 0; respawn(); };
-export const respawn = () => { const s = S2 && P[0] > X2 ? S2 : SP; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
+export let rc = 0; // GIANT> respawn count: the page resets the giant when it changes (giantw.frame)
+export const respawn = () => { rc++; const s = S2 && P[0] > X2 ? S2 : SP; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
 respawn();
 const cp = (a, b) => P.copyWithin(a, b, b + 6); // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)

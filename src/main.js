@@ -12,8 +12,9 @@ import { bakeGlow, V1, lowK } from './light.js';
 import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
-import { P, step, setWorld, lp, bobT, bob } from './player.js';
-import { setD, step as gStep, seek as gSeek, D as gD } from './giantw.js';
+import { P, step, setWorld, settle, rc, lp, bobT, bob } from './player.js';
+import { setD, frame as gFrame, seek as gSeek, D as gD, ST, I as GI } from './giantw.js';
+import { tremor } from './giantgfx.js';
 import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
 
 /* global DEV */
@@ -162,7 +163,7 @@ async function main() {
     const s = [...a].sort((x, y) => x - y), av = (l) => l.length ? l.reduce((x, y) => x + y, 0) / l.length : null;
     return { mean: av(a), p50: s[n >> 1], p95: s[mmin(n - 1, mround(n * 0.95))], worst: s[n - 1], gpu: av(gs), gpuN: gs.length, ts: !!g.ts, n: gv.n, w: canvas.width, h: canvas.height };
   };
-  const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, paused = +!dbgc; // paused: a menu is open (true = simulation frozen, rendering continues)
+  const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, paused = +!dbgc, gl = 0, TR = new Float64Array(3); // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
     if (DEV && window.__off) return [canvas.width, canvas.height] = [canvas.clientWidth, canvas.clientHeight].map((v) => mmax(1, mround(v * (st == 1 ? devicePixelRatio || 1 : 1) * q.scale))); // bench: pre-governor sizing
     const p = st == 1; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
@@ -205,7 +206,7 @@ async function main() {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
         sr0 && step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt); // the walker waits (menu / title) until its room and ring 1 are drawable
-        sr0 && rooms.has(aid) && P[0] - gD[0] > 60 && gStep(dt, P[0], P[1], P[2]); // the giant: only while the arena is drawn and the walker is past hall-local x 60 (nothing runs in the maze or the hall); a paused page never reaches this branch
+        gl = gFrame(dt, P, settle, sr0 && rooms.has(aid) && P[0] - gD[0] > 60, rc); // the giant (giantw.frame = v1 main.js 154-161): only while the arena is drawn and the walker is past hall-local x 60 (nothing runs in the maze or the hall); it pushes the walker out of it, a respawn resets it; a paused page never reaches this branch
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
@@ -231,7 +232,10 @@ async function main() {
       if (sr && !sr0) { sr0 = 1; if (DEV) dbg.ttfw = [mround(performance.now()), mround(performance.now() - TP)]; } // first walkable: ms after navigation start, ms after the renderer was ready
     }
     if (F.f) { const x = fpsTick(fs, now, canvas.width / (canvas.clientWidth * devicePixelRatio)); if (x) fe.textContent = x; }
+    gl && !paused && !fly ? tremor(TR, ST[GI.T], cam.p[0] - gD[0], cam.p[2] - gD[2]) : TR.fill(0); // GIANT> footfall tremor (v1 main.js 169-173): offsets the camera for this draw only, never the walker; zero when paused, flying, frozen or while the giant does not run (its clock would stand still)
+    cam.p[1] += TR[0]; cam.pitch += TR[1]; cam.yaw += TR[2];
     const k = busy ? 0 : draw(cam);
+    cam.p[1] -= TR[0]; cam.pitch -= TR[1]; cam.yaw -= TR[2]; // <GIANT
     const d = now - last0; iv.push(d); ivs += d; last0 = now;
     if (!DEV || !busy) { // governor: GPU ms when timestamp queries exist (null = no new readback), else the rAF stand-in; only fed in play
       let m; if (g.ts) m = mmin(draw.t, 99) || null, draw.t = 0; else [pd, m] = rafMs(pd, d);
