@@ -1,5 +1,5 @@
 // The undercroft U and the arena A (pure: no DOM/GPU, imports only util.js and layout.js, Node-importable). A port of the v1 builder `area` (97kb-giant/src/layout.js), of its two sector descriptors (quality.js SECTORS: arena A, undercroft U) and of its sectorPrims rule, in the great hall's LOCAL frame (v1's own: no world offset; the world position of a local point q is q + rooms.js hallD(maze)).
-// U (x 28.9 .. 63) sits behind the open apse (x 28.9 is the apse's back wall, outside the hall grid), A (x 63 .. 153) is the bowl east of it, joined by the ramp. Nothing imports this module yet.
+// U (x 28.9 .. 63) sits behind the open apse (x 28.9 is the apse's back wall, outside the hall grid), A (x 63 .. 153) is the bowl east of it, joined by the ramp. rooms.js imports it (the parts' sectors, records and floor levels).
 // Exports: area(seed) -> { L, Z } (records as arrays; L = carves and rock, Z = ZONEs), FU / FA (undercroft / arena floor levels), SECTOR = { U, A } (k = whole .25 cells from the hall grid origin, dims, vox, os, lift, origin, box; A.rs = respawn pose), arenaLists(hallList, seed) -> { U, A } = { prims: Float32Array (12 f32 each), count } (<= 255).
 import { rng } from './util.js';
 import { BOX, CYL, ARCH, ELL, ZONE, RING, ADD, CARVE, STRIDE } from './layout.js';

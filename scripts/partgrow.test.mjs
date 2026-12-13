@@ -14,7 +14,8 @@ const PIN = [['a2f2a590d9521180d0ce6e7e55b4820cba6e036a', [36, 290, 85, 0, 0, 0]
 
 export default async (t) => {
   const grow = (seed, part) => {
-    gate.hall = 1; gate.u = 1; gate.a = 1;
+    const was = { ...gate }; Object.assign(gate, { hall: 1, u: 1, a: 1 }); try { return grow0(seed, part); } finally { Object.assign(gate, was); } // the gates are shared state: leave them as found
+  }, grow0 = (seed, part) => {
     const m = gen(seed, GRID, GRID, 1), sc = roomSector(m, part == 1 ? uId(m) : aId(m)), D = hallD(m), os = sc.os ?? OPEN_STEP, { prims, n, dims, origin, vox } = sc, dens = gridDensN(evalGridCPU(prims, n, dims, origin, vox, D), dims, origin, vox);
     const op = drain(bakeOpenG(dens, origin, dims.map((d) => d * vox), os, origin[1] + dims[1] * vox, 1)), g = drain(growHall(D, dens, op, { ...sc, os }, DG, PGV, 1)), h = createHash('sha1'), cnt = [g.dec.draws.reduce((a, d) => a + d[2], 0), ...g.fl.draws.map((d) => d[2])];
     const rows = [];

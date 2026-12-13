@@ -57,7 +57,7 @@ const run = async (t) => {
     assert.equal(a.join(), b.join(), 'K absent = K 1 = the old bake, byte for byte');
     let n = 0; for (let i = 2; i < a.length; i += 4) if (a[i] > 0) { n++; assert.ok(Math.abs(c[i] - Math.min(255, a[i] * L.LOW_GLOW)) <= L.LOW_GLOW, 'cell ' + i); }
     assert.ok(n > 10, 'cells lit');
-    assert.ok(SOLID_WGSL.includes(`const AMBK=${L.LOW_AMB};`) && SOLID_WGSL.includes('let kl=mix(AMBK,1.,lw(p.y));') && SOLID_WGSL.includes('al*(amb*kl+gc+'), 'the below-ground ambient factor (no-op while LOW_AMB is 1)');
+    assert.ok(SOLID_WGSL.includes(`const AMBK=${L.LOW_AMB};`) && SOLID_WGSL.includes('let kl=mix(AMBK,1.,lw(p.y));') && SOLID_WGSL.includes('al*(amb*kl+gc+'), 'the below-ground ambient factor (LOW_AMB 1.7: a plain factor, 1 at ground level)');
   });
   await t('light: sky ambient bake: under a roof opening the zenith openness is non-zero, in a far corner ~0 (samples above the rock top are air; the sector box reads rock beyond itself)', () => {
     const probe = (m, id) => { // the room's zenith openness under the opening (under / oldMax) and far from it (far over fd cells)

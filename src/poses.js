@@ -23,7 +23,7 @@ export const views = (m, dens) => {
   for (const lv of [0, 1]) { const id = m.rooms.find((r) => (r.lv | 0) == lv && r.id != m.end && seeLit(r.id, lv) >= 0)?.id; if (id != null) V['door-l' + lv] = behind(id, 6, seeLit(id, lv), 0.45, 'door-l' + lv); } // door-l0 / door-l1: the lowest-id room of that level (eye 1.6 above its floor, which is LH = -8 or LH + .25 on level 1, 8 m below; the lower rooms' patches are dark: no moon reaches them) with a doorway that sees a lit patch (absent when the maze has no such room, e.g. no second level)
   let lr, L, tg, best;
   for (const id of [b, c, ...m.path.slice(3), ...m.rooms.map((r) => r.id)]) { // first room (path order, then any) with a standing spot that sees its patch
-    if (id == null || id == m.end || !I(id).lit) continue;
+    if (id == null || id == m.end || !I(id).lit || !I(id).nl) continue; // nl: the room has a moon well (the lower rooms and the stair do not)
     const [x0, z0, x1, z1] = I(id).cell, [lx, ly, lz] = I(id).lit;
     for (const r of [3.5, 3, 2.5, 4, 2, 1.6]) for (let i = 0; i < 24 && !best; i++) {
       const p = [lx + r * Math.cos(i * Math.PI / 12), I(id).fy + E, lz + r * Math.sin(i * Math.PI / 12)];

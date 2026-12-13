@@ -10,7 +10,7 @@ import { surfaceNets } from './mesh.js';
 export const CAP = 12, PRE = 6, AIM = 28, SHADOW_Y = [-1.5, 6.5];
 // THE HALL GATE: gate.hall = 0 (the page's value) = the maze only, exactly as before the hall existed: roomAt is -1 east of the seam, the END has no hall neighbour, no id past m.rooms is ever live. gate.hall = 1 = the great hall is the streamed unit with id m.rooms.length (rooms.js hallRec):
 // roomAt claims its footprint, the END <-> hall door is a ring-1 relation, and the hall is RESIDENT: once live it is pinned (never in `evict`, outside the CAP rooms of the LRU). Node tests switch it on; the engine slice that builds the hall in main.js flips it (src/main.js: gate.hall = 1).
-// gate.u (rooms.js, the second switch; 0 = the page's value until the render slice) adds the undercroft behind the hall's open apse as part 1 (see `unit`).
+// gate.u (rooms.js, the second switch; on in the page) adds the undercroft behind the hall's open apse as part 1 (see `unit`).
 export { gate };
 // THE SET-PIECE UNIT: the units outside m.rooms are the PARTS of one set piece (all share one placement, the hall's frame); part i has id m.rooms.length + i. A part is a room-like record {id, hall: 1, x, z, w, d, doors, box: [x0, x1, z0, z1] its footprint in metres (any y), gate?: the END's door to it}.
 // unit.parts(m) = the parts: [the hall] (rooms.js hallRec), plus the undercroft (uRec) while gate.u is on; a test may swap it. They count only while the gate is on (`ps`).
@@ -117,7 +117,7 @@ export const gateQuad = (m, info, ids, built) => [...ids].includes(m.end) ? ps(m
 export const partPlugs = (m, built) => {
   if (!gate.u || !gate.hall) return [];
   const D = hallD(m), N = m.rooms.length, q = (x, y, z, hw, hh) => [D[0] + x, D[1] + y, D[2] + z, hw, 0, 1, hh, 0];
-  return built.has(N + 1) ? built.has(N + 2) ? [] : q(63.57, 5.75, -6.3, 1.75, 1.7) : built.has(N) ? q(27.7, 4.4, 0, 5.05, 4.7) : []; // the east plug shows while U is drawn and the arena is NOT (not built yet, or no arena part at all); it goes when A is drawn
+  return built.has(N + 1) ? built.has(N + 2) ? [] : q(gate.a ? 62.57 : 63.57, 5.75, -6.3, 1.75, 1.7) : built.has(N) ? q(27.7, 4.4, 0, 5.05, 4.7) : []; // the east plug shows while U is drawn and the arena is NOT (not built yet, or no arena part at all); it goes when A is drawn
 };
 // The openness bake step (metres) of a built room: a sector that names one keeps it (U .5 = OPEN_STEP, the arena 1 over its .5 m voxels); the hall's and the maze rooms' sectors name none: the quality constant `step`.
 export const partOs = (sc, step) => sc.os ?? step;
