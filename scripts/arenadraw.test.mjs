@@ -44,6 +44,24 @@ const run = async (t) => {
     const uses = (SOLID_WGSL + POST_WGSL).replace(/\/\/[^\n]*/g, '').split('\n').filter((l) => /u\.af/.test(l)).map((l) => l.slice(0, 40)); assert.ok(uses.length >= 3 && uses.length <= 8, 'af is read by ina, plg and the shaft march only: ' + uses.length + ' lines');
     assert.match(SOLID_WGSL, /fn hkf\(\)->f32\{let c=u\.cam\.xz;return step\(u\.hf\.x,u\.hf\.z\)/); assert.ok(/fn rt\(w:V3\)->f32\{let B=1u\+u32\(RP\[0\]\.y\)\*9u;let c=RP\[B\+6u\];/.test(SOLID_WGSL), 'rt reads the hall block box');
   });
+  await t('arena look (A6a): the camera in the arena is simply "in v1": hka = 1 inside the drawn arena box and 0 beyond 1.5 m (continuous at the west edge, hkf untouched); sky x .4, fog x .25 (v1 x > 27.5), ambient x .34 (v1 sector origin x > 60), the haze march cut at the HALL\'s plane with v1\'s x > 64 weight .22; JS twins + text pins', () => {
+    const P = POST_WGSL, body = (W) => W.replace(/\/\/[^\n]*/g, '');
+    const m = /fn hka\(\)->f32\{let c=u\.cam\.xz;return step\(u\.af\.x,u\.af\.z\)\*\(1\.-ss\(0\.,([\d.]+),length\(max\(max\(u\.af\.xy-c,c-u\.af\.zw\),vec2\(0\.\)\)\)\)\);\}/.exec(body(P));
+    assert.ok(m && +m[1] === 1.5, 'hka text: the hkf shape on the arena box, margin 1.5'); assert.ok(/fn hka\(\)/.test(body(SOLID_WGSL)) && body(SOLID_WGSL).split('fn hka()').length == 2 && body(P).split('fn hka()').length == 2);
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, ka = (af, c) => (af[0] <= af[2] ? 1 : 0) * (1 - ss(0, +m[1], Math.hypot(Math.max(af[0] - c[0], c[0] - af[2], 0), Math.max(af[1] - c[1], c[1] - af[3], 0))));
+    for (let i = 0; i < 20; i++) {
+      const mz = gen(seedOf(i)), D = hallD(mz), { af } = zones(mz), c = (x, z) => [D[0] + x, D[2] + z];
+      assert.equal(ka(af, c(100, 0)), 1); assert.equal(ka(af, c(62.37, -6.3)), 1, 'the arena mouth'); assert.equal(ka(af, c(150, 35)), 1);
+      assert.ok(ka(af, c(62.2, -6.3)) > 0.9 && ka(af, c(62.2, -6.3)) < 1, 'just west of the plane: still nearly 1 (the fog step is continuous)'); assert.ok(ka(af, c(61.62, -6.3)) > 0.4 && ka(af, c(61.62, -6.3)) < 0.6, 'half way at 0.75 m');
+      assert.ok(Object.is(ka(af, c(60.8, -6.3)), 0), 'exactly 0 beyond 1.5 m: the hall and the undercroft up to x 60.8 are today\'s'); assert.ok(Object.is(ka([1, 1, -1, -1], c(100, 0)), 0), 'no arena drawn: 0'); assert.ok(Object.is(ka(af, c(100, 42)), 0) || ka(af, c(100, 42)) < 1, 'outside the box');
+      assert.ok(Math.abs(af[0] + 1.63 - (D[0] + 64)) < 1e-9, 'the shaft weight\'s literal u.af.x + 1.63 is v1\'s hall-local x 64');
+    }
+    // the camera-level terms and the per-fragment terms read the arena as v1 does (text pins; each fails if the term is taken back out)
+    assert.ok(P.includes('let ha=hka();let hk=max(hkf(),ha);') && P.includes('let hk=max(hkf(),hka());var c=hook('), 'hook + pf: the camera-level factor is max(hall, arena)');
+    assert.ok(P.includes('mix(.011,.03,hk)*(1.-.75*ha)'), 'fog: v1 x .25 (shaders.js:133)'); assert.ok(SOLID_WGSL.includes('u.Q.xyz),u.F.w)*(1.-.6*hka()),120.)'), 'sky x .4 (v1 shaders.js:428)'); assert.ok(SOLID_WGSL.includes('let aw=1.-.66*f32(ina(p));let kc=') && SOLID_WGSL.includes('mix(u.amb.rgb,vec3(.11,.19,.29)*aw,hb)'), 'ambient x .34 (v1 shaders.js:333), in the v1 arm: a maze fragment keeps its text (halllight pins it)');
+    assert.ok(P.includes('let ra=rh;'), 'the arena arm cuts at the hall\'s plane (v1 shaders.js:447: one plane, 14.5 m above the nave floor)'); assert.ok(!/RP\[hB\+2u\]\.x\+24\.5/.test(P), 'no plane above the hall\'s');
+    assert.ok(P.includes('(1.-.78*step(u.af.x+1.63,w.x)*f32(ina(w)))'), 'the v1 x > 64 weight .22 (shaders.js:455), arena samples only');
+  });
   await t('arena draw: partPlugs (A4): the apse plug while the hall is built and U not; U\'s east plug while U is drawn and the arena is NOT (also with gate.a on and the arena still building); no plug once the arena is drawn; none with the gates off', () => {
     const m = gen(seedOf(3)), N = m.rooms.length, D = hallD(m), east = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 63.57)) < 1e-9, apse = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 27.7)) < 1e-9;
     for (const a of [0, 1]) { on(a); try {

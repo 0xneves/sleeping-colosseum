@@ -138,6 +138,7 @@ const LB=${+BOT.toFixed(2)}; // rooms.js BOT: the bottom of the ground level's g
 fn lw(y:f32)->f32{return ss(LB,LB+.5,y);} // moon weight by height: 0 at and below LB (no moon under the rock: the shadow map holds no roof over a lower room), 1 from LB + .5 (the lowest ground floor is -.25)
 fn fgy(y:f32)->f32{return y+${-LH}.*(1.-ss(${LH + LOW_CEIL},LB,y));} // fog height: y itself from LB up (the ground level, bit for bit); below, the height above the lower level's own floor datum (+|LH| from the lower ceiling down, a ramp up the stair)
 fn ftau(y0:f32,ey:f32,t:f32,dn:f32)->f32{let k=FB*ey*t;return dn*exp(-FB*fgy(y0))*t*select((1.-exp(-k))/k,1.,abs(k)<.001)*t*t/(t*t+196.);}
+fn hka()->f32{let c=u.cam.xz;return step(u.af.x,u.af.z)*(1.-ss(0.,1.5,length(max(max(u.af.xy-c,c-u.af.zw),vec2(0.)))));} // the camera-in-arena factor: 1 inside the drawn arena's footprint, 0 beyond 1.5 m outside it. v1 has ONE look for the hall, the undercroft and the arena, so every camera-level term takes max(hkf(), hka()) (the hall's west cross-fade is hkf alone, untouched); hka alone also takes v1's x > 27.5 fog factor .25 (v1 shaders.js:133)
 fn hkf()->f32{let c=u.cam.xz;return step(u.hf.x,u.hf.z)*(1.-ss(0.,1.5,length(max(max(u.hf.xy-c,c-u.hf.zw),vec2(0.)))));} // the camera-in-hall factor (shared by the sky and the post pass): 1 inside the drawn hall's footprint, falling to exactly 0 over 1.5 m outside it (light.js HALL_BLEND); screen-space terms blend to v1's hall values by it
 `;
 export const SOLID_WGSL = SDF + UD + FG + `
@@ -361,7 +362,7 @@ al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
 let sh=msb(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))),.004*(1.-clamp(nl,0.,1.)))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),sg.h.w);
-let kc=mix(u.mc.rgb,vec3(1.27,1.23,1.18),hb);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(mix(u.amb.rgb,vec3(.11,.19,.29),hb),vec3(.19),.55*sg.h.w); // hb: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1) by its weight (0 in the maze and on the hall's outer skin, 1 in the nave); every maze fragment keeps the page-wide uniforms
+let aw=1.-.66*f32(ina(p));let kc=mix(u.mc.rgb,vec3(1.27,1.23,1.18),hb);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(mix(u.amb.rgb,vec3(.11,.19,.29)*aw,hb),vec3(.19),.55*sg.h.w); // v1 shaders.js:333: the arena sector (origin x > 60) takes the ambient x .34 (the arena's own box: ina; it sits in the v1 arm, so a maze fragment keeps its text; the arena has no lift, sg.h.w = 0 there); hb: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1) by its weight (0 in the maze and on the hall's outer skin, 1 in the nave); every maze fragment keeps the page-wide uniforms
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*(mix(1.4+.9*oc.y,1.85+.5*oc.y,hb)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
@@ -449,7 +450,7 @@ var o=Q(u.vp*vec4(wp,1.),c,cl*b,select(0.,1.,ha));if b<.01{o.p=vec4(2.,2.,2.,1.)
 struct K{@builtin(position) p:V4,@location(0) d:V2}
 @vertex fn vk(@builtin(vertex_index) k:u32)->K{let x=f32((k<<1u)&2u)*2.-1.;let y=f32(k&2u)*2.-1.;return K(vec4(x,y,1.,1.),vec2(x,y));}
 fn sky(d:V3,ps:f32)->V3{
-let bn=exp(-pow(dot(d,mix(normalize(vec3(-u.moon.z*.7,.75,u.moon.x*.7)),vec3(.35,.8,.5),hkf())),2.)*7.);let nb=.5+.5*sin(d.x*9.+2.*sin(d.z*6.+d.y*4.));
+let bn=exp(-pow(dot(d,mix(normalize(vec3(-u.moon.z*.7,.75,u.moon.x*.7)),vec3(.35,.8,.5),max(hkf(),hka()))),2.)*7.);let nb=.5+.5*sin(d.x*9.+2.*sin(d.z*6.+d.y*4.));
 var c=mix(vec3(.005,.011,.034),vec3(.085,.115,.19),exp(-clamp(d.y,0.,1.)*1.9))+vec3(.5,.62,1.)*bn*(.35+.65*nb)*.09;
 for(var k=0;k<4;k=k+1){
 let s=45.*pow(2.2,f32(k));let q=d*s;let ci=floor(q);let g=hr(ci.x,ci.y,ci.z);
@@ -459,7 +460,7 @@ c=c+b*mix(vec3(1.,.8,.62),vec3(.62,.8,1.),g*10.-9.);}}
 let th=sqrt(max(2.*(1.-dot(d,u.moon.xyz)),0.));let mx=normalize(cross(u.moon.xyz,vec3(0.,1.,0.)));let my=cross(mx,u.moon.xyz);let md=1.-ss(.04-ps,.04+ps,th);
 c=c+vec3(.6,.82,1.)*(.05*exp(-th*34.)*(1.-.9*md)+.02*exp(-th*7.)+.012*exp(-th*2.2))*14.+md*vec3(.95,.97,1.)*1.15*(.25+.75*sqrt(max(1.-th*th*625.,0.)))*(1.-.3*ss(.2,.9,.5+.5*sin(dot(d,mx)*95.+1.6*sin(dot(d,my)*70.+dot(d,mx)*40.))));
 return c;}
-@fragment fn fk(i:K)->@location(0) V4{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w),120.);}
+@fragment fn fk(i:K)->@location(0) V4{return vec4(sky(normalize(u.F.xyz+i.d.x*u.R.xyz+i.d.y*u.Q.xyz),u.F.w)*(1.-.6*hka()),120.);} // v1 shaders.js:428: the sky is x .4 once the camera is past the hall's x 27.5 (the undercroft and the arena); here the arena term, whose 1.5 m margin makes it continuous
 // Door plug (render.js): the far-proxy of a doorway whose neighbour room is not built yet. IN = 2 vec4 per instance: (centre, half width | tangent x, z, half height). Alpha = view distance, like every scene pixel.
 // The quad is only a window: the pixel casts the view ray into an imaginary 6.8 m wide, 4.2 m high, 16 m long hall behind the door (a box in the door's own frame: pillars every 4 m on the walls and three arch frames across it at 4, 8, 12 m and two 1.6 m piers at 6 and 11 m (one always stands in the middle of the view: a straight look down the hall is never flat), a moon pool and a hazy shaft on its floor, corner darkening and exp fog to near black: a dark receding space, never a lit pane), so
 // it has depth and parallax, no colour of its own and no edge (the quad is wider than the opening and hides in the jambs). l = (tangent offset, height above the floor, tangent x, z).
@@ -516,7 +517,7 @@ for(var i=0;i<4;i=i+1){d=min(d,dd(min(q*2+vec2(i&1,i>>1),dm)));}
 let e=rd(4.*p.x/fs.x-1.,1.-4.*p.y/fs.y);let O=u.cam.xyz;var tm=min(d,70.);
 let hB=1u+u32(RP[0].y)*9u;let hu=step(u.hf.x,u.hf.z);let pm=RP[0].x+.25;let rh=RP[hB+2u].x+14.25+.25; // hu: the hall is drawn (u.hf non-empty) and has its own shadow map; pm =the maze's roof plane (the second level is BELOW it: no camera above the plane needs another one), rh = the hall's
 let ie=1./vec2(select(e.x,1e-6,abs(e.x)<1e-6),select(e.z,1e-6,abs(e.z)<1e-6));let t0=(u.hf.xy-O.xz)*ie;let t1=(u.hf.zw-O.xz)*ie;let hs=hu*step(max(max(min(t0.x,t1.x),min(t0.y,t1.y)),0.),min(min(max(t0.x,t1.x),max(t0.y,t1.y)),tm))*max(step(u.hf.x,O.x)*step(O.x,u.hf.z)*step(u.hf.y,O.z)*step(O.z,u.hf.w),step(0.,e.x)*step(0.,t0.x)*step(t0.x,tm)*step(abs(O.z+e.z*t0.x-(u.hf.y+u.hf.w)*.5),2.2)*step(O.y+e.y*t0.x-RP[hB+2u].x,3.5)); // hs: the hall is drawn AND this ray's horizontal path crosses its footprint box before tm (slab test) AND the ray starts inside the footprint (the camera inside) or enters it through the door (crosses the seam plane x = u.hf.x going east before tm, within 2.2 m of the hall's centre z and below 3.5 m above its floor: the door is 4 m wide, its top 3 or 3.25 + .25; the literal, the hall block carries no door top): any other ray is marched exactly as before the hall existed
-let ra=RP[hB+2u].x+24.5;let a0=(u.af.xy-O.xz)*ie;let a1=(u.af.zw-O.xz)*ie;let ar=step(u.af.x,u.af.z)*step(max(max(min(a0.x,a1.x),min(a0.y,a1.y)),0.),min(min(max(a0.x,a1.x),max(a0.y,a1.y)),tm)); // ar: the arena is drawn AND this ray's horizontal path crosses its footprint box before tm (slab test). The arena is open to the sky (tiers to hall-local y 22): its cut plane ra lies above the top tier, so the haze runs up to the sky instead of ending at the hall's roof plane
+let ra=rh;let a0=(u.af.xy-O.xz)*ie;let a1=(u.af.zw-O.xz)*ie;let ar=step(u.af.x,u.af.z)*step(max(max(min(a0.x,a1.x),min(a0.y,a1.y)),0.),min(min(max(a0.x,a1.x),max(a0.y,a1.y)),tm)); // ar: the arena is drawn AND this ray's horizontal path crosses its footprint box before tm (slab test). The arena's cut plane ra IS the hall's (v1 has one plane for every place: shaders.js:447 cuts the march at it; the weight below drops to .22 for x > 64: see the loop), so the camera in the arena marches exactly as v1's
 if e.y>.01{let cm=(pm-O.y)/e.y;tm=min(tm,select(select(cm,max(cm,(rh-O.y)/e.y),hs>.5),max(cm,(ra-O.y)/e.y),ar>.5));} // the march reaches the farther of the planes when the hall / the arena is in the window (the per-position cut is in the loop); above the level-0 roof the old plane lay behind the eye, tm went negative and the march ran backwards (blown-out band above the horizon)
 let a=q&vec2(3);let bi=((a.x^a.y)&1)*8+(a.y&1)*4+(((a.x^a.y)>>1)&1)*2+((a.y>>1)&1);
 var eb=vec4(0.);for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)==3u{eb=RP[B+6u];}}
@@ -526,7 +527,7 @@ let sq=vec2(c.x*.5+.5,.5-c.y*.5);let l=select((sx(ih,sq,c.z-.002)*.5+.25*sx(ih,s
 let nz=textureSampleLevel(T,S,w*.09+vec3(u.amb.w*.011,u.amb.w*.004,0.),0.).r;
 let pl=select(select(pm,rh,ih),ra,ina(w)); // roof plane PER POSITION: inside the hall's footprint the hall's, elsewhere the maze's; the cut only acts while the hall is drawn, so a hall-less march is exactly as before
 let kx=(1.-.9*step(eb.x,w.x)*step(w.x,eb.z)*step(eb.y,w.z)*step(w.z,eb.w));let ky=(1.-max(hs,ar)*(1.-step(w.y,pl)));
-if ih{sH=sH+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*dt*kx*ky;}else{s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*kx*ky;}}
+if ih{sH=sH+l*(.35+1.3*nz)*exp(-w.y*.09-.03*t)*(1.-.78*step(u.af.x+1.63,w.x)*f32(ina(w)))*dt*kx*ky;}else{s=s+l*(.3+2.4*nz*nz)*exp(-w.y*.09-.012*t)*(.35+.65*ss(.5,4.,t))*dt*kx*ky;}}
 var gl=0.; // fog glow: a soft in-scatter halo around each live room's lit patch / lower beam (closest approach of the view ray, no march)
 for(var r=0u;r<u32(RP[0].y);r=r+1u){let B=1u+r*9u;if (u32(RP[B+2u].w)&3u)!=1u{continue;}
 let P=RP[B].xyz+vec3(0.,.5,0.)+u.moon.xyz*.9;let ta=clamp(dot(P-O,e),0.,tm);let q=O+e*ta-P;gl=gl+exp(-dot(q,q)/6.)/(1.+.03*ta);}
@@ -545,13 +546,13 @@ let w=exp(-12.*abs(v.a-dd)/(dd+1.))+1e-5;s=s+v.rgb*w;ws=ws+w;}
 return s/ws;}
 // scene colour in -> fog, shafts, bloom out (linear HDR). view distance a (dd) in m, 120 = sky; the colour has no alpha.
 fn hook(c:V3,h:V4,px:vec2<i32>)->V3{
-let fs=V2(textureDimensions(H));let a=dd(px);let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=a;let hk=hkf();
+let fs=V2(textureDimensions(H));let a=dd(px);let e=rd(2.*(f32(px.x)+.5)/fs.x-1.,1.-2.*(f32(px.y)+.5)/fs.y);let y0=u.cam.y;var t=a;let ha=hka();let hk=max(hkf(),ha);
 if a>100.{t=70.;if e.y>.01{let rc=rt(u.cam.xyz);t=clamp((rc+1.-y0)/e.y,0.,t);t=mix(t,clamp((RP[1u+u32(RP[0].y)*9u+2u].y-.1-y0)/e.y,0.,70.),hk);}}
-let ke=max(endk(u.cam.xyz),endk(u.cam.xyz+e*t*.5));let tr=exp(-ftau(y0,e.y,t,mix(.011,.03,hk))*(1.-.3*ss(.3,.8,e.y)*step(100.,a))*(1.-.7*ke));
+let ke=max(endk(u.cam.xyz),endk(u.cam.xyz+e*t*.5));let tr=exp(-ftau(y0,e.y,t,mix(.011,.03,hk)*(1.-.75*ha))*(1.-.3*ss(.3,.8,e.y)*step(100.,a))*(1.-.7*ke));
 let m=pow(max(dot(e,u.moon.xyz),0.),3.)*(1.-.5*ss(.96,.995,dot(e,u.moon.xyz)));let fc=mix(mix(vec3(.014,.034,.056),vec3(.022,.05,.08),hk),vec3(.09,.15,.24),m*.3);
 let sh=shf(px,a)*(1.-.55*plg(u.cam.xyz+e*a,.1+a*a*1e-4)*step(a,100.));return mix(c*tr+fc*(1.-tr)+sh/(1.+1.1*dot(sh,vec3(.3,.5,.2)))+textureSampleLevel(BL,S,(V2(px)+.5)/fs,0.).rgb*mix(.06,.05,hk)*(1.-.7*step(100.,a)),vec3(.0035,.009,.012),step(100.,a)*(1.-ss(-.12,0.,e.y)));} // sky below the horizon falls to the dark fog colour (~#0d1418 after tone map): no bright flat plane or void
 @fragment fn pf(@builtin(position) p:V4)->@location(0) V4{
-let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);let hk=hkf();var c=hook(h.rgb,h,q)*mix(1.9,1.95,hk);
+let q=vec2<i32>(p.xy);let h=textureLoad(H,q,0);let hk=max(hkf(),hka());var c=hook(h.rgb,h,q)*mix(1.9,1.95,hk);
 let l=dot(c,vec3(.3,.5,.2));c=c*mix(mix(vec3(.88,1.02,1.07),vec3(.84,1.03,1.1),hk),mix(vec3(1.04,1.,.94),vec3(1.),hk),ss(0.,.5,l));c=mix(c,vec3(l),ss(.8,3.,l)*.35);
 let v=p.xy/V2(textureDimensions(H))*2.-1.;c=c*(1.-.34*dot(v,v)*.5);
 c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3(0.),vec3(1.));
