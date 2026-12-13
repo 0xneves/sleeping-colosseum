@@ -36,7 +36,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, timeoutReport, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
@@ -124,12 +124,13 @@ try {
   const bs = await browser.target().createCDPSession(); // the single reused tab, created in the background (no activation)
   const { targetId } = await bs.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, ...win });
   const page = await (await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 30000 })).page();
-  const logs = [];
+  const logs = [], blogs = []; // blogs: browser Log-domain entries, shown only by a ready timeout
   page.on('console', (m) => { if (['error', 'warning', 'warn'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => { tally.note('err', e.message); logs.push('[pageerror] ' + e.message); }); // page errors (uncaught exceptions; Chrome may report a rejection here too: errTally counts that once)
   await page.exposeFunction('__harnessRej', (t) => tally.note('rej', t)); // unhandled promise rejections (page-side 'unhandledrejection' listener, survives navigations)
   await page.evaluateOnNewDocument(() => { addEventListener('unhandledrejection', (e) => { try { window.__harnessRej(String(e.reason && e.reason.stack || e.reason)); } catch {} }); });
   const cdp = await page.createCDPSession();
+  try { await cdp.send('Log.enable'); cdp.on('Log.entryAdded', ({ entry: e }) => { if (e && (e.level == 'error' || e.level == 'warning')) blogs.push(`[log:${e.source}] ${e.text}`); }); } catch {} // browser-side entries (GPU / device messages) join the same list; printed only by the per-shot log dump or a ready timeout
   let dsf = dsf0;
   if (tier) await page.evaluateOnNewDocument((t) => { try { localStorage.setItem('97.q', t); } catch {} }, tier); // forced tier, before the page's scripts run
   const setVp = () => cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: dsf, mobile: false });
@@ -151,6 +152,8 @@ try {
     catch (e) {
       if (keepDetached && /detached/i.test(e.message)) throw e;
       console.error(`TIMEOUT waiting for __ready on ${what}${await extra()}\n${await rcText()}`);
+      const facts = await page.evaluate(() => { const c = document.querySelector('canvas'); return { canvas: c && { w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight }, gpu: !!navigator.gpu, adapter: window.__gpu, ms: window.__ms, ready: window.__ready, state: document.readyState }; }).catch(() => null);
+      for (const l of timeoutReport([...logs, ...blogs], facts)) console.error(l); // ONLY here: what the page logged (WebGPU compile / validation messages included) and a few page facts
       throw new Error('ready timeout');
     }
   };

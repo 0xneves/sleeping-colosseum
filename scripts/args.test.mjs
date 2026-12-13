@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
+import { parseArgs, seedLabel, genText, rcLine, timeoutReport, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -62,6 +62,12 @@ const run = async (t) => {
     assert.ok(l.includes('frame 3 (need >= 4)') && l.includes('sr false') && l.includes('missing [6]') && l.includes('build job 6') && l.includes('shell build -1') && l.includes('live-but-unbuilt [9]') && l.includes('fades pending 4:0.5'), l);
     const ok = rcLine({ ready: 9, sr: true, ok: true, cur: 1, nb: [], built: [1], live: [1], jb: -1, sb: -1, fade: [] });
     assert.ok(ok.includes('sr true') && ok.includes('missing []') && ok.includes('fades pending none') && !/undefined/.test(ok), ok);
+  });
+  await t('args: timeoutReport prints the page messages and facts, bounded, never throws', () => {
+    const r = timeoutReport(['[warning] Error while parsing WGSL: 12:3 error: unknown identifier', '[pageerror] boom'], { canvas: { w: 1600, h: 900, cw: 1600, ch: 900 }, gpu: true, adapter: 'apple', ms: NaN, ready: false, state: 'complete' }).join('\n');
+    assert.ok(r.includes('2 error/warning message(s):') && r.includes('Error while parsing WGSL') && r.includes('canvas 1600x900') && r.includes('navigator.gpu yes') && r.includes('no frames averaged') && r.includes('__ready false'), r);
+    assert.ok(timeoutReport([], null).join('\n').includes('0 error/warning message(s)') && timeoutReport(undefined, undefined).join('\n').includes('unreadable'));
+    const big = timeoutReport(Array.from({ length: 100 }, (_, i) => 'x'.repeat(2000) + i), { canvas: null, gpu: false }); assert.ok(big.length <= 43 && big.every((l) => l.length < 700) && big.join('\n').includes('NO') && big.join('\n').includes('canvas none'));
   });
   const diag = {
     why: 'reached', frame: 900, tail: [[1, 2]], samples: [[3, 4]], probeErrors: 0, probeError: 0,

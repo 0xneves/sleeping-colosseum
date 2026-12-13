@@ -147,6 +147,19 @@ export function diagLines(d) {
 }
 // Page errors for the whole run (harness-side listeners): { rejections: {count, first: [text]}, errors: {count, first} } -> two lines, an explicit 0 when none.
 export const errLines = (e) => ['UNHANDLED REJECTIONS', 'PAGE ERRORS'].map((n, i) => { const o = (i ? e?.errors : e?.rejections) || {}, c = Number.isFinite(o.count) ? o.count : null; return c == null ? `${n} n/a` : `${n} ${c}${c ? ': ' + (o.first || []).slice(0, 3).map((t) => JSON.stringify(String(t).slice(0, 300))).join(' | ') : ''}`; });
+// What the page said before a ready timeout (printed ONLY on a timeout): console errors / warnings / page errors / browser log entries (WebGPU shader and pipeline errors arrive here, not as exceptions) and a few page facts.
+// logs: string[]; facts: { canvas: {w,h,cw,ch}|null, gpu: bool, adapter, ms, ready, state } | null. Pure, never throws, bounded (40 messages, 600 chars each).
+export function timeoutReport(logs, facts) {
+  try {
+    const L = [], ls = Array.isArray(logs) ? logs : [];
+    L.push(`page said ${ls.length} error/warning message(s)${ls.length > 40 ? ' (first 40 shown)' : ''}${ls.length ? ':' : ''}`);
+    for (const m of ls.slice(0, 40)) L.push('   ' + String(m).slice(0, 600));
+    if (!facts || typeof facts != 'object') { L.push('page facts: unreadable (page gone or evaluate failed)'); return L; }
+    const c = facts.canvas;
+    L.push(`page facts: canvas ${c ? `${c.w}x${c.h} (css ${c.cw}x${c.ch})` : 'none'}, navigator.gpu ${facts.gpu ? 'yes' : 'NO'}, adapter ${facts.adapter ?? 'none yet (no device)'}, ms/frame ${Number.isFinite(facts.ms) && facts.ms > 0 ? facts.ms.toFixed(1) : 'none (no frames averaged)'}, __ready ${facts.ready}, readyState ${facts.state}`);
+    return L;
+  } catch (e) { return ['timeout report failed: ' + String(e && e.message).slice(0, 200)]; }
+}
 // One compact line for a ready timeout from window.__rc() (DEV page); rc null/undefined = the page exposes none (release page).
 export function rcLine(rc) {
   if (!rc || typeof rc != 'object') return 'ready conditions: none exposed (release page has no window.__rc)';
