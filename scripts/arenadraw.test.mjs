@@ -53,29 +53,40 @@ const run = async (t) => {
       const mz = gen(seedOf(i)), D = hallD(mz), { af } = zones(mz), c = (x, z) => [D[0] + x, D[2] + z];
       assert.equal(ka(af, c(100, 0)), 1); assert.equal(ka(af, c(62.37, -6.3)), 1, 'the arena mouth'); assert.equal(ka(af, c(150, 35)), 1);
       assert.ok(ka(af, c(62.2, -6.3)) > 0.9 && ka(af, c(62.2, -6.3)) < 1, 'just west of the plane: still nearly 1 (the fog step is continuous)'); assert.ok(ka(af, c(61.62, -6.3)) > 0.4 && ka(af, c(61.62, -6.3)) < 0.6, 'half way at 0.75 m');
-      assert.ok(Object.is(ka(af, c(60.8, -6.3)), 0), 'exactly 0 beyond 1.5 m: the hall and the undercroft up to x 60.8 are today\'s'); assert.ok(Object.is(ka([1, 1, -1, -1], c(100, 0)), 0), 'no arena drawn: 0'); assert.ok(Object.is(ka(af, c(100, 42)), 0) || ka(af, c(100, 42)) < 1, 'outside the box');
+      assert.ok(Object.is(ka(af, c(60.8, -6.3)), 0), 'exactly 0 beyond 1.5 m: the hall and the undercroft up to x 60.8 are today\'s'); assert.ok(Object.is(ka([1, 1, -1, -1], c(100, 0)), 0), 'no arena drawn: 0'); assert.ok(Math.abs(af[3] - (D[2] + 40.87)) < 1e-9 && Math.abs(ka(af, c(100, 42)) - (1 - ss(0, 1.5, 42 - 40.87))) < 1e-12 && ka(af, c(100, 42)) > 0.1 && ka(af, c(100, 42)) < 0.2, 'outside the box (1.13 m past its north edge): exactly the ramp value'); assert.ok(Object.is(ka(af, c(100, 43)), 0), 'and exactly 0 from 1.5 m');
+      const { hf } = zones(mz); assert.equal(hf[2], af[0], 'the hall + undercroft box ends where the arena box begins: max(hkf, hka) never dips');
       assert.ok(Math.abs(af[0] + 1.63 - (D[0] + 64)) < 1e-9, 'the shaft weight\'s literal u.af.x + 1.63 is v1\'s hall-local x 64');
     }
     // the camera-level terms and the per-fragment terms read the arena as v1 does (text pins; each fails if the term is taken back out)
-    assert.ok(P.includes('let ha=hka();let hk=max(hkf(),ha);') && P.includes('let hk=max(hkf(),hka());var c=hook('), 'hook + pf: the camera-level factor is max(hall, arena)');
-    assert.ok(P.includes('mix(.011,.03,hk)*(1.-.75*ha)'), 'fog: v1 x .25 (shaders.js:133)'); assert.ok(SOLID_WGSL.includes('u.Q.xyz),u.F.w)*(1.-.6*hka()),120.)'), 'sky x .4 (v1 shaders.js:428)'); assert.ok(SOLID_WGSL.includes('let aw=1.-.66*f32(ina(p));let kc=') && SOLID_WGSL.includes('mix(u.amb.rgb,vec3(.11,.19,.29)*aw,hb)'), 'ambient x .34 (v1 shaders.js:333), in the v1 arm: a maze fragment keeps its text (halllight pins it)');
+    assert.ok(P.includes('let ha=max(hka(),hku());let hk=max(hkf(),ha);') && SOLID_WGSL.includes('fn hku()->f32{return ss(0.,1.5,u.cam.x-u.cam.w);}') && P.includes('let hk=max(hkf(),hka());var c=hook('), 'hook + pf: the camera-level factor is max(hall, arena)');
+    assert.ok(P.includes('mix(.011,.03,hk)*(1.-.75*ha)'), 'fog: v1 x .25 (shaders.js:133)'); assert.ok(SOLID_WGSL.includes('u.Q.xyz),u.F.w)*(1.-.6*max(hka(),hku())),120.)'), 'sky x .4 (v1 shaders.js:428), once for the undercroft and the arena (max)'); assert.ok(SOLID_WGSL.includes('let aw=1.-.66*f32(arn());let kc=') && SOLID_WGSL.includes('mix(u.amb.rgb,vec3(.11,.19,.29)*aw,hb)'), 'ambient x .34 (v1 shaders.js:333), in the v1 arm: a maze fragment keeps its text (halllight pins it)');
     assert.ok(P.includes('let ra=rh;'), 'the arena arm cuts at the hall\'s plane (v1 shaders.js:447: one plane, 14.5 m above the nave floor)'); assert.ok(!/RP\[hB\+2u\]\.x\+24\.5/.test(P), 'no plane above the hall\'s');
     assert.ok(P.includes('(1.-.78*step(u.af.x+1.63,w.x)*f32(ina(w)))'), 'the v1 x > 64 weight .22 (shaders.js:455), arena samples only');
   });
   await t('arena draw: partPlugs (A4): the apse plug while the hall is built and U not; U\'s east plug while U is drawn and the arena is NOT (also with gate.a on and the arena still building); no plug once the arena is drawn; none with the gates off', () => {
-    const m = gen(seedOf(3)), N = m.rooms.length, D = hallD(m), east = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 63.57)) < 1e-9, apse = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 27.7)) < 1e-9;
+    const m = gen(seedOf(3)), N = m.rooms.length, D = hallD(m), east = (q, a) => q.length == 8 && Math.abs(q[0] - (D[0] + (a ? 62.57 : 63.57))) < 1e-9, /* gate.a: U's mesh core ends at 62.37 (the plug 0.2 m past it) */ apse = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 27.7)) < 1e-9;
     for (const a of [0, 1]) { on(a); try {
-      assert.deepEqual(partPlugs(m, new Set([])), []); assert.ok(apse(partPlugs(m, new Set([N]))), 'hall alone: the apse'); assert.ok(east(partPlugs(m, new Set([N, N + 1]))), 'hall + U, arena not drawn (gate.a ' + a + '): the east plug'); assert.ok(east(partPlugs(m, new Set([N + 1]))));
+      assert.deepEqual(partPlugs(m, new Set([])), []); assert.ok(apse(partPlugs(m, new Set([N]))), 'hall alone: the apse'); assert.ok(east(partPlugs(m, new Set([N, N + 1])), a), 'hall + U, arena not drawn (gate.a ' + a + '): the east plug'); assert.ok(east(partPlugs(m, new Set([N + 1])), a));
       assert.equal(unit.parts(m).length, 2 + a); } finally { off(); } }
     on(1); try { assert.deepEqual(partPlugs(m, new Set([N, N + 1, N + 2])), [], 'the arena drawn: the plug goes'); } finally { off(); }
     assert.deepEqual(partPlugs(m, new Set([N, N + 1])), [], 'gates off');
-    assert.match(src('stream.js'), /built\.has\(N \+ 1\) \? built\.has\(N \+ 2\) \? \[\] : q\(63\.57, 5\.75, -6\.3, 1\.75, 1\.7\)/);
+    assert.match(src('stream.js'), /built\.has\(N \+ 1\) \? built\.has\(N \+ 2\) \? \[\] : q\(gate\.a \? 62\.57 : 63\.57, 5\.75, -6\.3, 1\.75, 1\.7\)/);
   });
   await t('arena draw (d): main.js ships the arena: gate.a = 1 right after gate.u (same line: the gate order test), the world box and the respawn rule come from rooms.js (worldBox with the arena, respawnA -> setWorld s2 / x2), PD has a descriptor for every part, the three parts are resident', async () => {
     const mn = src('main.js'); assert.match(mn, /async function main\(\) \{\s*gate\.u = 1; gate\.a = 1;[^\n]*\n\s*gate\.hall = 1;/); assert.match(mn, /bnd = worldBox\(maze\), ra = respawnA\(maze\);/); assert.match(mn, /setWorld\(bnd, SPW, ra\.p, ra\.x\);/); assert.match(mn, /partInfo, respawnA \} from '\.\/rooms\.js'/);
     const { respawnA, worldBox } = await import('../src/rooms.js'); on(1);
     try { const m = gen(seedOf(5)), D = hallD(m), ra = respawnA(m), b = worldBox(m); assert.deepEqual(ra.p, [D[0] + 84.4, D[1] + 5.8, D[2] - 6.3]); assert.equal(ra.x, D[0] + 60); assert.ok(b[1][0] >= D[0] + 156.87 + 2 - 1e-9 && b[1][1] > D[1] + 22 && b[0][2] <= D[2] - 40 - 2 + 1e-9, 'the world box contains the arena'); assert.equal(unit.parts(m).length, 3);
       const st = mk(), have = new Set(), r = update(st, m, D[0] + 120, D[2], have, undefined, undefined, D[1] + 6); assert.equal(r.cur, m.rooms.length + 2, 'the walker on the arena floor is in part 2'); assert.deepEqual(r.res, [m.rooms.length, m.rooms.length + 1, m.rooms.length + 2], 'all three parts resident'); } finally { off(); }
+  });
+  await t('arena place terms (A6b): the arena part\'s own test (arn: sg origin minus D > 60) drives moss x .75, plant desaturation, ambient x .34 and the ramp block scale; the undercroft wet floor is shifted by D.y; below-ground plant ambient and fog moon lobe; the fog / sky factor is one max()', () => {
+    const S = SOLID_WGSL, R = src('render.js');
+    assert.ok(S.includes('fn arn()->bool{return (u32(RP[rb()+2u].w)&16u)>0u&&sg.o.x-RP[rb()].x-6.3>60.;}'), 'arn: hall-block part whose sg origin is past v1\'s hall-local 60');
+    assert.ok(S.includes('mc*select(1.,.75,arn())') && S.includes('if arn(){al=mix(al,vec3(dot(al,vec3(.3,.5,.2))),.4)*.8;}') && S.includes('abs(pL.z+6.3)<2.3&&pL.y<9.5'), 'v1 shaders.js:328, :376, :250');
+    assert.ok(S.includes('p.y-3.3*u0-select(0.,RP[rb()].y,(u32(RP[rb()+2u].w)&16u)>0u&&u0>0.)'), 'the undercroft floor: v1 shaders.js:192 in the hall-local y');
+    assert.ok(S.includes('*select(2.6,1.8,hl)*mix(AMBK,1.,lw(p.y));') && POST_WGSL.includes('m*.3*lw(u.cam.y)'), 'plant ambient x kl; the fog moon lobe cut below ground');
+    assert.ok(R.includes('U[19] = hbx && hp & 1 ? rpd[4 + CAP * RPS] + 6.3 + 27.5 : 1e9'), 'cam.w = world x of hall-local 27.5');
+    const ss = (x) => { const t = Math.min(1, Math.max(0, x / 1.5)); return t * t * (3 - 2 * t); }, ka = (cx, w) => ss(cx - w);
+    assert.equal(ka(10, 27.5 + 10), 0); assert.equal(ka(100, 37.5), 1); assert.ok(ka(28.2, 27.5) > 0 && ka(28.2, 27.5) < 1, 'a ramp, not a step'); assert.equal(ka(5, 1e9), 0, 'no hall drawn: 0');
   });
 };
 export default run;

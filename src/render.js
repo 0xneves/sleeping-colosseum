@@ -114,7 +114,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
     const t = 1 / Math.tan(cam.fov || 0.6), n = 0.15, z = 120; // near 0.15 m (16-bit depth; shaders.js `dd` and `plg` use the same near/far)
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
-    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); U.set(lh, 64); U.set(hbx && hp & 1 ? rpd.subarray(4 + CAP * RPS + 24, 4 + CAP * RPS + 28) : NOHF, HF_AT); U.set(hbx && hp & 4 && hcell[2] ? hcell[2] : NOHF, AF_AT); // (af: the arena's footprint box, while the arena is drawable) the hall map's light matrix and, while the hall is drawable, its cell box (RP hall block float 24..27: the shaders' rt() box): the by-position map choice
+    U.set(vp, 0); U.set(p, 16); U[19] = hbx && hp & 1 ? rpd[4 + CAP * RPS] + 6.3 + 27.5 : 1e9; /* cam.w: world x of v1's hall-local 27.5 (the pool anchor x = D.x - 6.3), shaders.js hku */ U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); U.set(lh, 64); U.set(hbx && hp & 1 ? rpd.subarray(4 + CAP * RPS + 24, 4 + CAP * RPS + 28) : NOHF, HF_AT); U.set(hbx && hp & 4 && hcell[2] ? hcell[2] : NOHF, AF_AT); // (af: the arena's footprint box, while the arena is drawable) the hall map's light matrix and, while the hall is drawable, its cell box (RP hall block float 24..27: the shaders' rt() box): the by-position map choice
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
     device.queue.writeBuffer(ub, 0, U);
     const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
