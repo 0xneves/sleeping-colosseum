@@ -35,7 +35,10 @@ import { CELL, DX, DZ, LH, HALL } from './gen.js';
 import { hallPrims, hallSector, CORE_X0 } from './hall.js';
 import { arenaLists, SECTOR, FU } from './arena.js';
 // THE SWITCHES of the set piece (stream.js re-exports `gate`): hall = the great hall is the streamed unit (id m.rooms.length); u = the UNDERCROFT is its second part (id m.rooms.length + 1) and the hall's apse is open (APSE 0.9, one bay deeper) so the two meet. u off (the page's value until the render slice) = everything exactly as without it.
-export const gate = { hall: 0, u: 0 }, APSE = 0.9;
+export const gate = { hall: 0, u: 0, a: 0 }, APSE = 0.9; // a = the ARENA is part 2 (needs u)
+// THE U / A SEAM (gate.a): U's core ends and A's starts on the plane hall-local x 62.37 = U sample column UA (U .25 m lattice) = A sample column AS (A .5 m lattice, origin 61.87): both grids hold that plane's samples, so exactly one grid answers every point. Measured with the real walker (scripts/undercroft.test.mjs): planes at A column 3 (63.37) leave the walker
+// stopped by U's last 0.15 m (its unrepaired outer layer tapers to 0.18 m of clearance), column 2 (62.87) by A's coarse 0.5 m field in the 2.6 m slot (0.32 m of clearance on the centre line, a 0.3 m capsule); column 1 (62.37, A's first interior column) is walked through.
+export const UA = 141, AS = 1;
 export const TOP = 4.75, VOX = 0.25, ORG = [-30.13, -2.13, -14.13], MX = 1.252, MZ = 0.2661, NY = 30, BOT = ORG[1] + 4 * VOX;
 // The END tunnel's closed east end, past the seam plane x = fin.x: the hall's grid owns x >= fin.x + CORE_OFF (its core, sdf.js), west of that plane the END's own grid answers and its closed end must stay clear of the walker there:
 // WR = the walker radius (src/player.js R), CORE_OFF = the hall core plane past the seam (CORE_X0 samples from the sector origin ORG[0], seam at HALL.x0 in the hall frame = .12 m), OVR = CORE_OFF + 2 WR (a full radius for the capsule, one more for the probe / weathering / blend slack): clearance >= 2 WR = .6 m at the plane; < the sector's 1 m east skirt, so the cap stays inside the grid
@@ -296,7 +299,8 @@ export const roomRecs = (m, id) => roomsOf(m).own[id];
 export const hallD = (m) => [m.fin.D[0], roomsOf(m).info[m.end].fy, m.fin.D[1]]; // the hall's world offset [Dx, Dy, Dz]: Dy = the END court's floor height (its look), so the floor is flat through the door; all three are .25 m lattice multiples
 export const worldBox = (m) => { // the walker's respawn box: the union of the maze extent and the hall footprint (hallD + HALL), 2 m margin; y range fixed
   const D = hallD(m);
-  return [[-2, m.lv ? -3 + LH : -3, mn(-2, D[2] + HALL.z0 - 2)], [mx(m.W * CELL + 2, D[0] + (gate.u ? SECTOR.U.box[1][0] : HALL.x1) + 2), 9, mx(m.H * CELL + 2, D[2] + HALL.z1 + 2)]]; // (gate.u: the undercroft's far end too) a second level (m.lv) reaches |LH| m lower: the walker is not respawned in it
+  const A = gate.a && gate.u, B = SECTOR.A.box; // gate.a: the arena's box (z -40 .. 41, y up to 22: the tiers and the sky above the bowl)
+  return [[-2, m.lv ? -3 + LH : -3, mn(-2, D[2] + (A ? B[0][2] : HALL.z0) - 2)], [mx(m.W * CELL + 2, D[0] + (A ? B[1][0] : gate.u ? SECTOR.U.box[1][0] : HALL.x1) + 2), A ? B[1][1] + D[1] : 9, mx(m.H * CELL + 2, D[2] + (A ? B[1][2] : HALL.z1) + 2)]]; // (gate.u: the undercroft's far end too) a second level (m.lv) reaches |LH| m lower: the walker is not respawned in it
 };
 // THE GREAT HALL AS A STREAMED UNIT. Its id is m.rooms.length (one past the last room: the maze records, their doors and hash() do not know it). hallRec(m) = a room-like record {id, hall: 1, x, z, w, d (cell units of its footprint: the seam plane to HALL.x1, door row +- HALL.z1),
 // doors: [the west door to the END], gate: the END's east door seen from the END (to: the hall)}; it is the END <-> hall ring-1 relation, used by stream.js only while its gate is on. roomInfo(m, hall) = a minimal descriptor (the light / lit-patch descriptor is a later slice).
@@ -305,16 +309,26 @@ export const hallId = (m) => m.rooms.length;
 // THE ROOF LID (sdf.js sdfLid, collision only): the walker's field is capped at the roof plane TOP over the maze footprint (x up to the seam + 1 m, any z), so no part of the capsule can pass the roof plane and nobody stands on a wall rim or a roof.
 // The second level is BELOW the roof plane (nothing rises above it), so the lid covers every maze cell, the stair's and the lower rooms' included.
 export const lidOf = (m) => (x) => x < m.W * CELL + 1;
-const hc = new WeakMap(), hu = new WeakMap(), uc = new WeakMap();
+const hc = new WeakMap(), hu = new WeakMap(), uc = new WeakMap(), ac = new WeakMap();
 // THE UNDERCROFT (gate.u): part 1 of the set piece, id m.rooms.length + 1, behind the hall's apse. Footprint (roomAt): hall-local x HALL.x1 (29, where the hall's own footprint ends) to the U sector's far box edge, the hall's z band. The two grids overlap in x 27.12 .. 27.62 (U's first columns / the hall's last), the plane that decides who answers
 // is the U core (sector.core below: from sample column 2 = x 27.62, the hall's last sample plane; the hall keeps its own core to its grid's end), it is not the footprint. The door pair hall <-> U is the apse threshold, hall-local x 29.5 (arena.js: the 0.3 m step), door row z.
 export const uId = (m) => m.rooms.length + 1;
 const UTH = 29.5;
+export const aId = (m) => m.rooms.length + 2;
+const US = 62.37; // hall-local x of the U / A plane; the arena's door (the ramp, z -6.3) is on it
 export const uRec = (m) => {
-  let u = uc.get(m);
-  if (!u) { const F_ = m.fin, D = hallD(m), x0 = D[0] + HALL.x1, x1 = D[0] + SECTOR.U.box[1][0]; uc.set(m, u = { id: uId(m), hall: 1, arch: 'undercroft', x: x0 / CELL, z: (F_.z + HALL.z0) / CELL, w: (x1 - x0) / CELL, d: (HALL.z1 - HALL.z0) / CELL, box: [x0, x1, F_.z + HALL.z0, F_.z + HALL.z1], doors: [{ side: 3, cx: (D[0] + UTH) / CELL, cz: F_.row, type: 1, to: hallId(m) }] }); }
+  const a = gate.a ? 1 : 0; let k = uc.get(m); k || uc.set(m, k = []); let u = k[a]; // gate.a: the footprint ends on the U / A plane and a second door leads to the arena
+  if (!u) { const F_ = m.fin, D = hallD(m), x0 = D[0] + HALL.x1, x1 = D[0] + (a ? US : SECTOR.U.box[1][0]); k[a] = u = { id: uId(m), hall: 1, arch: 'undercroft', x: x0 / CELL, z: (F_.z + HALL.z0) / CELL, w: (x1 - x0) / CELL, d: (HALL.z1 - HALL.z0) / CELL, box: [x0, x1, F_.z + HALL.z0, F_.z + HALL.z1], doors: [{ side: 3, cx: (D[0] + UTH) / CELL, cz: F_.row, type: 1, to: hallId(m) }, ...a ? [{ side: 1, cx: (D[0] + US) / CELL - 1, cz: (D[2] - 6.3) / CELL - 0.5, type: 1, to: aId(m) }] : []] }; }
   return u;
 };
+// THE ARENA (gate.a): part 2, id m.rooms.length + 2. Footprint = the sector's box in x from the U / A plane, z -40.13 .. 40.87 (the bowl and the plain), the door back to U at the ramp (z -6.3).
+export const aRec = (m) => {
+  let r = ac.get(m);
+  if (!r) { const D = hallD(m), B = SECTOR.A.box, x0 = D[0] + US, x1 = D[0] + B[1][0], z0 = D[2] + B[0][2], z1 = D[2] + B[1][2]; ac.set(m, r = { id: aId(m), hall: 1, arch: 'arena', x: x0 / CELL, z: z0 / CELL, w: (x1 - x0) / CELL, d: (z1 - z0) / CELL, box: [x0, x1, z0, z1], doors: [{ side: 3, cx: (D[0] + US) / CELL, cz: (D[2] - 6.3) / CELL - 0.5, type: 1, to: uId(m) }] }); }
+  return r;
+};
+// v1's respawn rule (97kb-giant player.js:10) in this world: a walker who leaves the world box at hall-local x > 60 respawns at the arena's pose (SECTOR.A.rs), else at the maze spawn. { p: [x, y, z] world, x: the world x beyond which it applies }; null without gate.a.
+export const respawnA = (m) => { if (!(gate.a && gate.u)) return null; const D = hallD(m); return { p: SECTOR.A.rs.map((v, i) => v + D[i]), x: D[0] + 60 }; };
 export const hallRec = (m) => {
   let h = hc.get(m);
   if (!h) { const F_ = m.fin, id = hallId(m); hc.set(m, h = { id, hall: 1, arch: 'hall', x: m.W, z: (F_.z + HALL.z0) / CELL, w: (F_.D[0] + HALL.x1) / CELL - m.W, d: (HALL.z1 - HALL.z0) / CELL, box: [m.W * CELL, F_.D[0] + HALL.x1, F_.z + HALL.z0, F_.z + HALL.z1], doors: [{ side: 3, cx: m.W, cz: F_.row, type: 2, to: m.end }], gate: { side: 1, cx: F_.cx, cz: F_.row, type: 2, to: id } }); }
@@ -323,14 +337,15 @@ export const hallRec = (m) => {
   if (!v) hu.set(m, v = { ...h, doors: [...h.doors, { side: 1, cx: (hallD(m)[0] + UTH) / CELL - 1, cz: m.fin.row, type: 1, to: uId(m) }] });
   return v;
 };
-export const roomInfo = (m, id) => id == hallId(m) ? hallInfo(m) : id == uId(m) && gate.u ? uInfo(m) : roomsOf(m).info[id];
+export const roomInfo = (m, id) => id == hallId(m) ? hallInfo(m) : id == uId(m) && gate.u ? uInfo(m) : id == aId(m) && gate.u && gate.a ? aInfo(m) : roomsOf(m).info[id];
+const aInfo = (m) => { const c = roomsOf(m), D = hallD(m), a = aRec(m); return c.a ||= { id: a.id, arch: 'arena', hall: 1, fy: D[1] + SECTOR.A.rs[1], cell: [a.box[0], a.box[2], a.box[1], a.box[3]], doors: [{ to: uId(m), side: 3, type: 1, w: 2.6, h: 2.7, p: [D[0] + US, D[1] + 4.4, D[2] - 6.3] }] }; };
 // The descriptor `build` draws a PART with (main.js): the hall's own; U's is the HALL's (one frame, one light block: flag 16, the pool / breach / nave constants, the noise frame) with the cell box widened to the union of the two footprints, so every reader of the block's cell box (the shaders' rt, plg, hf: the v1-look zone and the set-piece shadow window) sees hall + U.
 export const partInfo = (m, id) => { const h = roomInfo(m, hallId(m)); return id == hallId(m) ? h : { ...h, id, cell: [h.cell[0], h.cell[1], roomInfo(m, id).cell[2], h.cell[3]] }; };
-const uInfo = (m) => { const c = roomsOf(m), D = hallD(m), u = uRec(m); return c.u ||= { id: u.id, arch: 'undercroft', hall: 1, fy: D[1] + FU, cell: [u.x * CELL, u.box[2], (u.x + u.w) * CELL, u.box[3]], doors: [{ to: hallId(m), side: 3, type: 1, w: 4.6, h: 2.6, p: [D[0] + UTH, D[1] + FU, D[2]] }] }; };
+const uInfo = (m) => { const c = roomsOf(m), D = hallD(m), u = uRec(m); return c['u' + !!gate.a] ||= { id: u.id, arch: 'undercroft', hall: 1, fy: D[1] + FU, cell: [u.x * CELL, u.box[2], (u.x + u.w) * CELL, u.box[3]], doors: [{ to: hallId(m), side: 3, type: 1, w: 4.6, h: 2.6, p: [D[0] + UTH, D[1] + FU, D[2]] }] }; };
 const hallInfo = (m) => { const c = roomsOf(m), F_ = m.fin, D = hallD(m), h = hallRec(m); return c.hall ||= { id: h.id, arch: 'hall', hall: 1, fy: D[1], cell: [h.x * CELL, F_.z + HALL.z0, (h.x + h.w) * CELL, F_.z + HALL.z1], doors: [{ to: m.end, side: 3, type: 2, w: F_.w, h: F_.h, p: [F_.x, D[1], F_.z] }] }; };
 export const roomSector = (m, id) => {
   const c = roomsOf(m);
-  const sk = gate.u && id >= hallId(m) ? 'u' + id : id; // gate.u: the hall (open apse) and the undercroft are cached apart from the closed-apse hall
+  const sk = gate.u && id >= hallId(m) ? 'u' + (gate.a ? 'a' : '') + id : id; // gate.u: the hall (open apse) and the undercroft are cached apart from the closed-apse hall; gate.a: U's core ends at the arena
   if (c.sec[sk]) return c.sec[sk];
   if (id == hallId(m)) {
     const D = hallD(m), H = hallSector(hallPrims({ top: m.fin.h - D[1], apse: gate.u ? APSE : 0, w: m.fin.w })), prims = new F(H.prims);
@@ -340,7 +355,12 @@ export const roomSector = (m, id) => {
   if (gate.u && id == uId(m)) { // the undercroft: arena.js SECTOR.U with the records arenaLists forms from the open-apse hall list (no hall skin), all moved by D; core = from sample column 2 (x 27.62, the hall's last sample plane) to the grid's end, whole height / depth
     const D = hallD(m), S = SECTOR.U, { prims: P0, count } = arenaLists(hallPrims({ top: m.fin.h - D[1], apse: APSE, w: m.fin.w })).U, prims = new F(P0);
     for (let i = 0; i < count; i++) for (let a = 0; a < 3; a++) prims[i * 12 + 4 + a] += D[a];
-    return c.sec[sk] = { origin: S.origin.map((v, a) => v + D[a]), dims: S.dims, vox: S.vox, os: S.os, lift: S.lift, prims, n: count, own: count, core: [[2, 0, 0], S.dims], hall: 1, part: 1 };
+    return c.sec[sk] = { origin: S.origin.map((v, a) => v + D[a]), dims: S.dims, vox: S.vox, os: S.os, lift: S.lift, prims, n: count, own: count, core: [[2, 0, 0], gate.a ? [UA, S.dims[1], S.dims[2]] : S.dims], hall: 1, part: 1 };
+  }
+  if (gate.u && gate.a && id == aId(m)) { // the arena: arena.js SECTOR.A (.5 m voxels, bake 1 m) with arenaLists(...).A (no hall skin: asserted) moved by D; core from sample column AS (x 62.37) to the grid's end
+    const D = hallD(m), S = SECTOR.A, { prims: P0, count } = arenaLists(hallPrims({ top: m.fin.h - D[1], apse: APSE, w: m.fin.w })).A, prims = new F(P0);
+    for (let i = 0; i < count; i++) for (let a = 0; a < 3; a++) prims[i * 12 + 4 + a] += D[a];
+    return c.sec[sk] = { origin: S.origin.map((v, a) => v + D[a]), dims: S.dims, vox: S.vox, os: S.os, lift: 0, prims, n: count, own: count, core: [[AS, 0, 0], S.dims], hall: 1, part: 2 };
   }
   const o = m.rooms[id], lo = [o.x * CELL - 1, BOT + (o.lv || o.arch == 'stair' ? LH : 0), o.z * CELL - 1], hi = [(o.x + o.w) * CELL + 1, BOT + (NY - 1) * VOX + (o.lv ? LH : 0), (o.z + o.d) * CELL + 1], // a lower room: the same box lowered by |LH|; the stair: both levels
     k = lo.map((v, a) => Math.floor((v - ORG[a]) / VOX + 1e-9)), dims = hi.map((v, a) => Math.ceil((v - ORG[a]) / VOX - 1e-9) - k[a] + 1), origin = k.map((v, a) => ORG[a] + v * VOX),

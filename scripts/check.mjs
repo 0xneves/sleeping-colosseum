@@ -211,6 +211,7 @@ await suite('./stream.test.mjs');
 await suite('./setpiece.test.mjs');
 await suite('./closed.test.mjs');
 await suite('./undercroft.test.mjs');
+await suite('./arena-walk.test.mjs');
 await suite('./boot.test.mjs');
 await suite('./sector.test.mjs');
 console.log(`${pass} passed, ${fail} failed, ${soft} soft-failed`);

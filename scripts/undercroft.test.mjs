@@ -5,7 +5,7 @@
 // The hall grid is a window of the real one (same lattice, same last sample plane x 27.62: the part the walk and the seam read); U is the whole grid.
 import assert from 'node:assert/strict';
 import { gen, CELL } from '../src/gen.js';
-import { roomsOf, roomSector, hallD, hallId, uId, worldBox, lidOf, TOP, VOX } from '../src/rooms.js';
+import { roomsOf, roomSector, hallD, hallId, uId, aId, worldBox, lidOf, TOP, VOX } from '../src/rooms.js';
 import { S1_ORIGIN, hallPrims } from '../src/hall.js';
 import { area, arenaLists, SECTOR, FU } from '../src/arena.js';
 import { STRIDE, BOX, ZONE } from '../src/layout.js';
@@ -21,14 +21,15 @@ export const picks = () => { const o = [], need = new Set(); for (let i = 0; i <
 
 // The walker's world of a maze: the hall grid window (hall-local x >= wx0 .. the grid's end, y -1 .. 10, |z| <= 8) and, with gate.u, the whole U grid; registered as main.js does (hall first, U added), lid and respawn box as the page wires them. on = gate.u.
 export const world = (m, on, wx0 = -4, ucore = 0) => {
-  gate.hall = 1; gate.u = on ? 1 : 0;
-  const D = hallD(m), hs = roomSector(m, hallId(m)), us = on ? roomSector(m, uId(m)) : null;
+  gate.hall = 1; gate.u = on ? 1 : 0; gate.a = on > 1 ? 1 : 0; // on = 2: the arena is part 2 too (U's core then ends at the U / A plane)
+  const D = hallD(m), hs = roomSector(m, hallId(m)), us = on ? roomSector(m, uId(m)) : null, as = on > 1 ? roomSector(m, aId(m)) : null;
   const i0 = Math.floor((wx0 - S1_ORIGIN[0]) / VOX), j0 = Math.ceil((-1 - S1_ORIGIN[1]) / VOX), j1 = Math.floor((10 - S1_ORIGIN[1]) / VOX), k0 = Math.ceil((-8 - S1_ORIGIN[2]) / VOX), k1 = Math.floor((8 - S1_ORIGIN[2]) / VOX);
   const dims = [hs.dims[0] - i0, j1 - j0 + 1, k1 - k0 + 1], origin = [hs.origin[0] + i0 * VOX, hs.origin[1] + j0 * VOX, hs.origin[2] + k0 * VOX], SH = { dims, origin, vox: VOX, core: [[0, 0, 0], dims] };
-  const key = m.seed + ':' + on + ':' + wx0, g =GC.get(key) || (GC.set(key, { H: drain(collideG(SH, evalGridCPU(hs.prims, hs.n, dims, origin, VOX, D))), U: us && drain(collideG(us, evalGridCPU(us.prims, us.n, us.dims, us.origin, us.vox, D))) }), GC.get(key));
+  const key = m.seed + ':' + on + ':' + wx0, g =GC.get(key) || (GC.set(key, { H: drain(collideG(SH, evalGridCPU(hs.prims, hs.n, dims, origin, VOX, D))), A: as && drain(collideG(as, evalGridCPU(as.prims, as.n, as.dims, as.origin, as.vox, D))), U: us && drain(collideG(us, evalGridCPU(us.prims, us.n, us.dims, us.origin, us.vox, D))) }), GC.get(key));
   collideAdd(SH, g.H, false); if (us) collideAdd(ucore ? { ...us, core: ucore } : us, g.U, true); // ucore: a MUTATION of U's core (the control of the seam test)
+  if (as) collideAdd(as, g.A, true);
   sdfPlugs([]); sdfLid(TOP, lidOf(m)); pl.setWorld(worldBox(m), [SENT, SENT, SENT]);
-  return { m, D, hs, us, SH, g };
+  return { m, D, hs, us, as, SH, g };
 };
 const spawnAt = (D, x, y, z) => { pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [D[0] + x, D[1] + y, D[2] + z]; pl.P[11] = pl.P[1] + pl.EYE; for (let i = 0; i < 40; i++) pl.step(0, 0, 0, 0, 0, 1 / 60); };
 
@@ -43,13 +44,14 @@ export const walk = (w, route = ROUTE, secs = 40) => {
     for (; n < secs * 60; n++) {
       const yaw = Math.atan2(wz - P[2], wx - P[0]), px = P[0]; pl.step(1, 0, yaw, 0, 0, 1 / 60); r.frames++;
       if (P[0] === SENT || P[1] - D[1] < -2.2 || Math.abs(P[0] - px) > 0.3) { r.ok = 0; r.at = `respawn / fell / jumped at ${[P[0], P[1] - D[1], P[2] - D[2]].map((v) => v.toFixed(2))}`; return r; }
-      r.minY = Math.min(r.minY, P[1] - D[1]); r.maxX = Math.max(r.maxX, P[0] - D[0]);
+      r.minY = Math.min(r.minY, P[1] - D[1]); r.top = Math.max(r.top ?? -1e9, P[1] - D[1]); r.maxX = Math.max(r.maxX, P[0] - D[0]);
       if (r.frames % 6 == 0) { r.minC = Math.min(r.minC, ceil()); r.minW = Math.min(r.minW, span(yaw)); }
       const dist = Math.hypot(wx - P[0], wz - P[2]);
       if (dist < 0.3) { ok = 1; break; }
       if (dist < best - 0.01) { best = dist; stall = 0; } else if (++stall > 240) break;
     }
     if (!ok) { r.ok = 0; r.at = `stopped ${Math.hypot(wx - P[0], wz - P[2]).toFixed(2)} m short of ${[x, fl, z]} at ${[P[0] - D[0], P[1] - D[1], P[2] - D[2]].map((v) => v.toFixed(2))}`; return r; }
+    r.end = [P[0] - D[0], P[1] - D[1], P[2] - D[2]]; if (fl == null) continue; // fl null: no floor expectation (the tiers)
     r.floors.push(P[1] - D[1] - fl); r.maxErr = Math.max(r.maxErr, Math.abs(P[1] - D[1] - fl));
   }
   return r;
