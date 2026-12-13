@@ -60,6 +60,10 @@ export const decorGeo = () => {
   return { geo, v, sh };
 };
 export const HPOSE = [[-19, -3, 0.1], [-9.5, 1, 0.75], [-3, -3.6, 0.42], [-21, 9.6, -0.07], [21.5, -4.2, Math.PI - 0.22]]; // v1's five camera poses (x, z, yaw) in the great hall's local frame: the hall is dressed around them
+// v1's sector rows (quality.js SECTORS) for the three parts, hall-local: c / d / ds = decor centre / reject / scree half extents, f / fs = flora reject / scatter, P = camera poses [x, z, yaw] (clearings), B = rubble cone centre (3rd ZONE record), H = hall (megaliths, fungi), s = share of the plant cap, z = piece scale, w = wild (lit tiers planted), l = lift (v1 K.lift), y = floor scan start, e = seed (flora; decor = e - 4), fy = decor scan start less 1.7
+export const PK = [{ c: [0, 0], d: [22.5, 11.3], ds: [22, 11], f: [22.3, 10.8], fs: [22, 10.5], P: HPOSE, B: [-5.5, -0.4], H: 1, s: 1, z: 1, y: 3.6, e: 11, fy: 1.9 },
+  { c: [45, 0], d: [18, 8], ds: [17, 7.5], f: [19, 8], fs: [18.5, 7.5], P: [[31.6, -1.1, 0.5]], B: [16.1017, 0.1022], H: 0, s: 0.1, z: 0.55, y: 3.2, e: 14, fy: 1.5 },
+  { c: [108, 0], d: [44, 34], ds: [40, 31], f: [43, 33], fs: [42, 32], P: [[69.3, -6.3, 0.15], [100, -2, 0.115], [66.4, 5.7, 0.06]], B: [151, 4.5], H: 0, s: 0.3, z: 0.42, w: 1, y: 16.5, e: 13, fy: 14.8 }];
 export const RCAP = 56; // rubble pieces per room at quality 1 (twice that in the END court)
 // Generator (yield = slice boundary: one per placement attempt, each attempt is bounded work, the exact seating is the costly part). Rubble rests on the room's floor (dens > 0 is rock): a fan under the light well and the moonlit patch, small heaps at the descriptor's rubble anchors, scree along the wall bases, a fallen drum or broken column. Low (<~0.55 m), not collidable, kept off the door corridors and the door-to-door lanes.
 // Returns { inst: F32 (12 f32 each: pos, hash | scale, floorY | quat), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 6] }.
@@ -90,10 +94,11 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
     return 1;
   };
   const at = (c, d) => { const a = U(0, 6.28), q = Math.sqrt(r()) * d; return [c[0] + mcos(a) * q, c[1] + msin(a) * q]; }, sz = (big) => big ? 0.15 + 0.4 * r() ** 1.5 : 0.1 + 0.25 * r() ** 2.2;
+  const K = PK[o.pt | 0]; // the part's v1 sector parameters
   if (o.hall) { // the great hall (v1 makeDecor): a collapse cone of many small and few large pieces around the third ZONE record, fallen megaliths (each with a leaner now and then), scree where rock meets the floor
     SPEC.forEach((s) => shapeGeo(r, s)); // v1 draws its five shapes from this stream (seed 7) first: the placements below continue it
     const ha = (x, z, s, t = s > 1 ? 0.3 : 0.15) => { // v1 makeDecor add: hall-local, rejects only the box, the nave lane and the poses, then draws kind, scale, yaw, tilt axis, seating
-      if (mabs(x) > 22.5 || mabs(z) > 11.3 || (s > 0.3 && mabs(z) < 1.1 && x < 18.5) || HPOSE.some(([a, b]) => mhypot(x - a, z - b) < 2.5 + s)) return 0;
+      if (mabs(x - K.c[0]) > K.d[0] || mabs(z - K.c[1]) > K.d[1] || (s > 0.3 && mabs(z) < 1.1 && x < 18.5) || K.P.some(([a, b]) => mhypot(x - a, z - b) < 2.5 + s)) return 0;
       const g = floorY(dens, x, z, fy + 1.7);
       if (!(g === g)) return 0;
       const k = r() * 5 | 0, sc = [s * U(0.8, 1.3), s * U(0.55, 1), s * U(0.7, 1.2)], h = U(0, 3.14), a = norm([U(-t, t), 1, U(-t, t)]), q = [...a.map((c) => c * msin(h)), mcos(h)], [x1, y1, z1, w1] = q, row = [2 * (x1 * y1 + w1 * z1), 1 - 2 * (x1 * x1 + z1 * z1), 2 * (y1 * z1 - w1 * x1)];
@@ -102,10 +107,10 @@ export function* rubbleG(o, dens, G, qf = 1, ex = dens) { // ex: the exact densi
       out[k].push([x, g - low - (r() < 0.2 ? sc[1] * 0.3 : s * U(0, 0.1)), z, r(), ...sc, g, ...q]);
       return 1;
     };
-    const ring = (a, b) => { const t = U(0, 6.28), d = U(a, b); return [-5.5 + mcos(t) * d, -0.4 + msin(t) * d * 0.8]; };
-    for (let i = 0, m = 160; i < 900 && m > 0; i++) { yield; m -= ha(...ring(0, 4.6), 0.15 + 1.5 * r() ** 3); }
-    for (let i = 0, m = 9; i < 900 && m > 0; i++) { yield; const s = U(1.1, 2.6), c = r() < 0.45 ? ring(2.5, 5) : [U(-17, 17), (r() < 0.5 ? -1 : 1) * (r() < 0.6 ? U(2, 4.8) : U(7.5, 10.5))]; ha(...c, s) && (m--, r() < 0.5 && ha(c[0] + s * 0.65, c[1] + s * 0.4, s * 0.7, 0.5)); }
-    for (let i = 0, m = 200; i < 900 && m > 0; i++) { yield; const x = U(-22, 22), z = U(-11, 11), s = 0.15 + 0.75 * r() ** 2; m -= (r() < 0.25 || [0, 1, 2, 3, 4].some((j) => dens(x + mcos(j * 1.26) * 0.8, 0.5, z + msin(j * 1.26) * 0.8) > 0)) && ha(x, z, s); }
+    const ring = (a, b) => { const t = U(0, 6.28), d = U(a, b); return [K.B[0] + mcos(t) * d, K.B[1] + msin(t) * d * 0.8]; };
+    for (let i = 0, m = K.H ? 160 : 28; i < 900 && m > 0; i++) { yield; m -= ha(...ring(0, K.H ? 4.6 : 2.4), 0.15 + 1.5 * r() ** 3); }
+    for (let i = 0, m = 9 * K.H;i < 900 && m > 0; i++) { yield; const s = U(1.1, 2.6), c = r() < 0.45 ? ring(2.5, 5) : [U(-17, 17), (r() < 0.5 ? -1 : 1) * (r() < 0.6 ? U(2, 4.8) : U(7.5, 10.5))]; ha(...c, s) && (m--, r() < 0.5 && ha(c[0] + s * 0.65, c[1] + s * 0.4, s * 0.7, 0.5)); }
+    for (let i = 0, m = K.H ? 200 : 36; i < 900 && m > 0; i++) { yield; const x = K.c[0] + U(-K.ds[0], K.ds[0]), z = K.c[1] + U(-K.ds[1], K.ds[1]), s = 0.15 + 0.75 * r() ** 2; m -= (r() < 0.25 || [0, 1, 2, 3, 4].some((j) => dens(x + mcos(j * 1.26) * 0.8, 0.5, z + msin(j * 1.26) * 0.8) > 0)) && ha(x, z, s); }
   } else {
   for (let i = 0, m = mround(U(7, 12)); i < 90 && m > 0; i++) { yield; m -= add(...at(r() < 0.6 ? cc : lc, U(0.8, 1.9)), sz(r() < 0.25)); } // the debris fan under the well and its patch
   if (end) for (let i = 0; i < 8; i++) for (let j = 0, m = 1 + (r() < 0.6); j < 6 && m > 0; j++, yield) m -= add(...at([lc[0] + 3.9 * mcos(i * 0.7854), lc[1] + 3.9 * msin(i * 0.7854)], 0.4), sz(0) * 0.8); // low scree at the stone bases

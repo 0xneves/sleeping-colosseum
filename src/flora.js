@@ -2,7 +2,7 @@
 // vertex = 8 f32 (pos, u = 0 base..1 tip | normal, material 0 leaf 1 petal 2 flower centre, blended in at the petal bases); instance = 12 f32 (pos, hash | scale, length, kind + tint, 0 | quat).
 import { rng, norm, cross, add, sub, scale, len, dot } from './util.js';
 import { F32 } from './quality.js';
-import { floorY, inDoor, rubbleG, HPOSE } from './decor.js';
+import { floorY, inDoor, rubbleG, HPOSE, PK } from './decor.js';
 import { POOL, RUBBLE, AISLE } from './light.js';
 import { LH } from './gen.js';
 
@@ -168,20 +168,20 @@ export const plantGeo = () => { const g = plantMeshes(rng(11), 0), geo = new F32
 // Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Fireflies: v1's 64 anchors (fl.an). d0: world density (grid); op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
 const HCAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (v1 flora.js CAP; the last 300 grass / 100 ferns are the aisle patch's)
 export function* growHall(D, d0, op, sc, G, V, qf = 1) {
-  const dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), nc = sc.dims.map((d) => M.round(d * sc.vox / sc.os));
+  const K = PK[sc.part | 0], dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), nc =sc.dims.map((d) => M.round(d * sc.vox / sc.os));
   const lit = (x, y, z) => { const c = [x + D[0], y + D[1], z + D[2]].map((v, i) => M.floor((v - sc.origin[i]) / sc.os)); return op[4 * (c[0] + nc[0] * (c[1] + nc[1] * c[2])) + 1] / 255; }; // moon-cone openness 0..1
-  const dec = yield* rubbleG({ hall: 1, cell: [-22.5, -11.3, 22.5, 11.3], fy: 1.9, sigil: {}, growth: { seed: 7 }, doors: [{ side: 3, p: [-27, 0, 0], w: 4 }], lit: [0, 0, 0], open: [0, 1, 0], ch: 0, litBox: [0, 0, 0, 0] }, dens, G, qf); // fy 1.9: the floor scan starts at y 3.6 (over the rubble heap)
-  let r = rng(11);
+  const dec = yield* rubbleG({ hall: 1, pt: sc.part | 0, cell: [K.c[0] - K.d[0], K.c[1] - K.d[1], K.c[0] + K.d[0], K.c[1] + K.d[1]], fy: K.fy, sigil: {}, growth: { seed: K.e - 4 }, doors: [{ side: 3, p: [-27, 0, 0], w: 4 }], lit: [0, 0, 0], open: [0, 1, 0], ch: 0, litBox: [0, 0, 0, 0] }, dens, G, qf); // fy 1.9: the floor scan starts at y 3.6 (over the rubble heap)
+  let r = rng(K.e);
   plantMeshes(r, 0); // v1 draws its plant meshes from this stream first: the placements below are v1's
-  const U = (a, b) => a + (b - a) * r(), cap = HCAP.map((c) => M.round(c * qf)), lim = cap.map((c, k) => c - [300, 100, 0, 0, 0][k]), out = cap.map(() => []), rub = [];
+  const U = (a, b) => a + (b - a) * r(), cap = HCAP.map((c) => M.round(c * qf * K.s)), lim = cap.map((c, k) => c - K.H * [300, 100, 0, 0, 0][k]), out = cap.map(() => []), rub = [];
   for (let i = 0; i < dec.inst.length; i += 12) rub.push([dec.inst[i], dec.inst[i + 2], 0.85 * M.max(dec.inst[i + 4], dec.inst[i + 6]) + 0.05]);
-  const pose = (x, z, d) => HPOSE.some((p) => M.hypot(x - p[0], z - p[1]) < d); // v1's camera-pose clearings
+  const pose = (x, z, d) => K.P.some((p) => M.hypot(x - p[0], z - p[1]) < d); // v1's camera-pose clearings
   const put = (k, x, z, s, tint) => {
-    if (out[k].length >= lim[k] || M.abs(x) > 22.3 || M.abs(z) > 10.8) return 0;
-    if (pose(x, z, 2.5 + s * 0.4) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the nave lane (the entrance's line) and the moon pool stay bare
-    const g = floorY(dens, x, z, 3.6), l = g === g ? lit(x, g + 0.35, z) : 0;
-    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < 0.45 || l > 0.58)) || (k < 2 && l > 0.58 && r() < 0.85)) return 0; // flowers only at the lit edge; the fully lit floor stays bare stone
-    out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (out[k].length >= lim[k] || M.abs(x - K.c[0]) > K.f[0] || M.abs(z - K.c[1]) > K.f[1]) return 0;
+    if (pose(x, z, 2.5 + s * 0.4 + 3 * (K.w | 0)) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the nave lane (the entrance's line) and the moon pool stay bare
+    const g = floorY(dens, x, z, K.y), l = g === g ? lit(x, g + 0.35, z) : 0;
+    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < 0.45 || l > 0.58)) || (k < 2 && l > 0.58 && !K.w && r() < 0.85)) return 0; // flowers only at the lit edge; the fully lit floor stays bare stone (the wild arena plants its tiers too)
+    out[k].push([x, g - 0.01, z, r(), s *= K.z, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
   const hv = (i, j) => { const t = S(i * 127.1 + j * 311.7) * 43758.5; return t - M.floor(t); }, sm = (t) => t * t * (3 - 2 * t);
@@ -189,7 +189,7 @@ export function* growHall(D, d0, op, sc, G, V, qf = 1) {
   const patch = (x, z) => { const f = 0.62 * vn(x / 4.5 + 3, z / 4.5) + 0.38 * vn(x / 1.9, z / 1.9 + 5); return M.min(1, M.max(0, (f - 0.45) / 0.25)); }; // low-frequency growth patches 0..1
   const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.9, 0.5, z + S(i * 1.05) * 0.9) > 0);
   const cluster = (x, z) => { // one drift: lush in the moonlight, thin and low in the shade
-    const g = floorY(dens, x, z, 3.6);
+    const g = floorY(dens, x, z, K.y);
     if (!(g === g)) return 0;
     const l = lit(x, g + 0.35, z), t = r(), at = (d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; }, tn = () => t + (r() - 0.5) * 0.25, lush = l >= 0.4;
     for (let i = lush ? U(4, 9) : r() < 0.5 ? U(1, 3) : 0; i-- > 0;) put(1, ...at(1.3), lush ? U(0.9, 1.6) : U(0.6, 1.1), tn());
@@ -197,16 +197,16 @@ export function* growHall(D, d0, op, sc, G, V, qf = 1) {
     if (lush) { const [fx, fz] = at(0.6), f = r(), a = U(0.7, 1.3); for (let i = U(3, 9); i-- > 0;) { const q = U(0, 6.28), d = M.sqrt(r()) * a; put(2, fx + C(q) * d, fz + S(q) * d, U(0.9, 1.4), f + r() * 0.12); } } // flowers: a small drift of one colour
     return 1;
   };
-  HPOSE.forEach((p) => { for (let j = 0; j < 9; j++) { const d = U(2.8, 8), a = p[2] + U(-0.6, 0.6); cluster(p[0] + C(a) * d, p[1] + S(a) * d); } }); // foreground for every view (v1)
+  K.P.forEach((p) => { for (let j = 0; j < 9 * K.z; j++) { const d = U(2.8, 8), a = p[2] + U(-0.6, 0.6); cluster(p[0] + C(a) * d, p[1] + S(a) * d); } }); // foreground for every view (v1)
   for (let i = 0; i < 16000 && (out[0].length < lim[0] || out[1].length < lim[1]); i++) {
     if (i % 250 == 249) yield;
-    const x = U(-22, 22), z = U(-10.5, 10.5), g = floorY(dens, x, z, 3.6);
+    const x = K.c[0] + U(-K.fs[0], K.fs[0]), z = K.c[1] + U(-K.fs[1], K.fs[1]), g = floorY(dens, x, z, K.y);
     if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z) ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
   }
   for (let i = 0; i < 26; i++) { const a = U(0, 6.28), d = U(0.6, 3.4); cluster(RUBBLE[0] + C(a) * d, RUBBLE[1] + S(a) * d); } // dress the rubble cone
   for (let i = 0; i < 12; i++) { const a = U(0, 6.28), d = U(2.4, 4.4); cluster(POOL[0] + C(a) * d, POOL[2] + S(a) * d); } // and the pool rim
   lim[0] += 300; lim[1] += 100; yield;
-  { const r0 = r; r = rng(16); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
+  { const r0 = r; r = rng(K.e + 5); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
   // hanging growth: ceiling underside (first rock above air, bisected) near the breach rim and under the arcade arches
   const ceil = (x, z) => {
     for (let y = 2.5, a = 0; y < 21; y += 0.2) {
@@ -260,8 +260,8 @@ export function* growHall(D, d0, op, sc, G, V, qf = 1) {
     if (!h || h[0][1] > 3.4 || M.abs(h[0][0]) > 22 || M.abs(h[0][2]) > 10.5 || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2) || (lit(...add(h[0], scale(h[1], 0.4))) > (relax ? 0.45 : 0.28) && r() > 0.1)) return 0;
     return mush(h, fg.length & 1 ? 0 : 1);
   };
-  for (const p of HPOSE) { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p[2] + U(-0.6, 0.6); k += fgTry(p[0] + C(a) * d, p[1] + S(a) * d, 1); } yield; } // a focal glow in every view (v1: 3 per pose, up to 80 tries)
-  for (let i = 0; i < 4000 && fg.length < 34; i++) {
+  for (const p of K.H ? HPOSE : []) { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p[2] + U(-0.6, 0.6); k += fgTry(p[0] + C(a) * d, p[1] + S(a) * d, 1); } yield; } // a focal glow in every view (v1: 3 per pose, up to 80 tries)
+  for (let i = 0; i < 4000 * K.H && fg.length < 34; i++) {
     if (i % 100 == 99) yield;
     fgTry(U(-22, 22), U(-10.5, 10.5), 0);
   }
