@@ -88,6 +88,15 @@ export const slot = (S, jb, r, now) => {
 export const hallWin = (m, ids) => ps(m).some((p) => ids.includes(p.id)); // some part is drawable (today: the hall)
 export const partBox = (m, id) => { const { origin: o, dims: d, vox: v } = roomSector(m, id); return [o.map((c) => Math.floor(c * 10) / 10), o.map((c, a) => Math.ceil((c + d[a] * v) * 10) / 10)]; };
 export const hallBox = (m) => partBox(m, unit.parts(m)[0].id); // the hall's window (the first part's), gate on or off
+// ONE set-piece shadow map, TWO windows (A5): W_HU = the box of the drawn hall + undercroft parts, W_A = the arena's box. The walker's hall-local x picks one: below WB[0] the hall + U window, above WB[1] the arena's, inside the band (a 4 m stretch of the ramp tunnel, where neither
+// can be seen) the previous choice stays: standing or dithering anywhere never flips, a flip happens only outside the band, one way each (0 = W_HU, 1 = W_A). `p` = [x, y, z] world; no previous choice: the nearer half of the band.
+export const WB = [62, 66];
+export const windowFor = (m, p, prev) => { const x = p[0] - hallD(m)[0]; return x > WB[1] ? 1 : x < WB[0] ? 0 : prev ?? +(x >= (WB[0] + WB[1]) / 2); };
+// The set-piece window box for the drawable ids and a window choice: the arena's box when it is chosen AND drawn, else the union of the drawn hall + U boxes (the whole drawn unit when neither: a lone part); 0 when no part is drawable.
+export const pieceBox = (m, ids, sel) => {
+  const N = m.rooms.length, ps = unit.parts(m).filter((p) => ids.includes(p.id)), a = ps.filter((p) => p.id == N + 2), hu = ps.filter((p) => p.id < N + 2), use = sel && a.length ? a : hu.length ? hu : ps;
+  return use.length ? use.map((p) => partBox(m, p.id)).reduce((a, b) => [a[0].map((v, k) => Math.min(v, b[0][k])), a[1].map((v, k) => Math.max(v, b[1][k]))]) : 0;
+};
 export const shadowBox = (m, ids) => {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   ids = ids.filter((id) => id < m.rooms.length); // the hall (id m.rooms.length) has no place in the maze window
@@ -108,8 +117,10 @@ export const gateQuad = (m, info, ids, built) => [...ids].includes(m.end) ? ps(m
 export const partPlugs = (m, built) => {
   if (!gate.u || !gate.hall) return [];
   const D = hallD(m), N = m.rooms.length, q = (x, y, z, hw, hh) => [D[0] + x, D[1] + y, D[2] + z, hw, 0, 1, hh, 0];
-  return built.has(N + 1) ? unit.parts(m).length < 3 ? q(63.57, 5.75, -6.3, 1.75, 1.7) : [] : built.has(N) ? q(27.7, 4.4, 0, 5.05, 4.7) : [];
+  return built.has(N + 1) ? built.has(N + 2) ? [] : q(63.57, 5.75, -6.3, 1.75, 1.7) : built.has(N) ? q(27.7, 4.4, 0, 5.05, 4.7) : []; // the east plug shows while U is drawn and the arena is NOT (not built yet, or no arena part at all); it goes when A is drawn
 };
+// The openness bake step (metres) of a built room: a sector that names one keeps it (U .5 = OPEN_STEP, the arena 1 over its .5 m voxels); the hall's and the maze rooms' sectors name none: the quality constant `step`.
+export const partOs = (sc, step) => sc.os ?? step;
 export const plugsOf = (m, info, ids, built) => {
   const quads = [], boxes = [];
   ids = [...ids]; // may be an iterator (Map.keys()): read twice below

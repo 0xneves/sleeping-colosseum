@@ -50,7 +50,7 @@ const run = async (t) => {
     assert.equal(typeof L.LOW_GLOW, 'number'); assert.equal(typeof L.LOW_AMB, 'number'); assert.equal(typeof L.lowK, 'function');
     assert.equal(rd('light.js').split('LOW_GLOW =').length, 2); assert.equal(rd('light.js').split('LOW_AMB =').length, 2);
     for (const f of ['main.js', 'shaders.js', 'stream.js', 'rooms.js', 'flora.js', 'render.js']) assert.ok(!/LOW_(GLOW|AMB) =/.test(rd(f)), f + ' does not redefine the constants');
-    assert.ok(/bakeGlow\(op, dens, origin, dims\.map\(\(d\) => d \* vox\), OPEN_STEP, \[c\], pd \? pd\.glow : undefined, pd \? 1 : lowK\(c\[1\]\)\)/.test(rd('main.js')), 'main.js: the lowK of the cluster height, 1 for the hall');
+    assert.ok(/bakeGlow\(op, dens, origin, dims\.map\(\(d\) => d \* vox\), OS, \[c\], pd \? pd\.glow : undefined, pd \? 1 : lowK\(c\[1\]\)\)/.test(rd('main.js')), 'main.js: the lowK of the cluster height, 1 for the hall');
     assert.equal(L.lowK(BOT + 0.01), 1); assert.equal(L.lowK(0), 1); assert.equal(L.lowK(-0.25), 1); assert.equal(L.lowK(BOT - 0.01), L.LOW_GLOW); assert.equal(L.lowK(-8), L.LOW_GLOW);
     const o = [-1.25, 0.25, -1.25], sz = [10, 2, 3], cl = [[3.2, 0.05, 0.25, 0, 1, 0, 0, 0.1]], bake = (k) => bakeGlow(bakeOpen(open, o, sz, 0.5), open, o, sz, 0.5, cl, undefined, k);
     const a = bake(undefined), b = bake(1), c = bake(L.LOW_GLOW);

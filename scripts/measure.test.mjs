@@ -110,7 +110,7 @@ export default async (t) => {
     assert.deepEqual(roomBlock(roomInfo(m, m.rooms[3].id), 0).length, 36);
   });
   await t('render: the undercroft (part 1) draws from slot CAP + 1 with the HALL\'s block (nff 0), the hall block\'s cell box is the union of the drawn parts, the 64 anchors lie after the last part block (no overlap, no overrun), deleting U restores the hall\'s own box', async () => {
-    const { makeRenderer, PARTS } = await import('../src/render.js'), { CAP } = await import('../src/stream.js'), { gate, partInfo, hallId, uId, roomSector: rs, roomInfo: ri } = await import('../src/rooms.js'), noop = () => {}, pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop }, W = [];
+    const { makeRenderer, PARTS } = await import('../src/render.js'), { CAP } = await import('../src/stream.js'), { gate, partInfo, hallId, uId, aId, roomSector: rs, roomInfo: ri } = await import('../src/rooms.js'), noop = () => {}, pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop }, W = [];
     const res = (o) => ({ ...o, destroy: noop, createView: () => ({}), getBindGroupLayout: () => ({}), getCompilationInfo: async () => ({ messages: [] }) });
     const dev = { features: new Set(), queue: { writeBuffer: (b, o, d) => W.push(d), writeTexture: noop, submit: noop }, createSampler: res, createBindGroup: res, createShaderModule: res, createRenderPipeline: res, createComputePipelineAsync: async () => res(),
       createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }), createBuffer: (d) => res(d), createTexture: (d) => res(d) };
@@ -127,6 +127,12 @@ export default async (t) => {
       assert.ok(blk(CAP + 2).every((v) => v === 0), 'the third part slot is empty');
       draw.del(uId(m)); assert.deepEqual(blk(CAP), h0, 'U gone: the hall block is its own again'); assert.ok(blk(CAP + 1).every((v) => v === 0));
       draw.del(N);
-    } finally { gate.u = 0; gate.hall = 0; }
+      // A4: the arena (part 2, slot CAP + 2) carries the hall's block with the hall's OWN cell box (the west-end terms read it); its footprint is not part of the hall block's union; deleting it changes nothing in the hall block
+      gate.a = 1; draw.add(N, mkPart(N, 0)); draw.add(uId(m), mkPart(uId(m), 1)); draw.add(aId(m), mkPart(aId(m), 2));
+      { const hb = blk(CAP), a2 = blk(CAP + 2), ux2 = ri(m, uId(m)).cell[2];
+        assert.deepEqual(hb.slice(24, 28), [cell[0], cell[1], ux2, cell[3]].map(Math.fround), 'hall + U box only, the arena\'s x1 never in it'); assert.ok(ri(m, aId(m)).cell[2] > ux2 + 50, 'the arena footprint reaches far past it');
+        assert.deepEqual(a2.slice(0, 24), blk(CAP + 1).slice(0, 24), 'the arena reads the hall\'s block'); assert.equal(a2[23], 0, 'no fireflies'); assert.deepEqual(a2.slice(24, 28), cell.map(Math.fround), 'the arena block keeps the hall\'s own cell box');
+        draw.del(aId(m)); assert.deepEqual(blk(CAP), hb, 'deleting the arena changes nothing in the hall block'); assert.ok(blk(CAP + 2).every((v) => v === 0)); draw.del(uId(m)); draw.del(N); }
+    } finally { gate.a = 0; gate.u = 0; gate.hall = 0; }
   });
 };

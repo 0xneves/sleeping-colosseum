@@ -15,6 +15,7 @@ const AMB = [0.08, 0.128, 0.18, 0]; // night-sky ambient (linear), scaled by ope
 const BOUNCE = 0.3; // bounce strength off each room's moonlit patch (shader: point source above the patch centre)
 const RPS = 36; // floats per room in the room-params buffer RP (9 vec4, layout in shaders.js SOLID_WGSL); RP[0] is the header
 export const PARTS = 3, partSlot = (i) => CAP + i; // the set piece (the hall = part 0, later the undercroft and the arena) has at most PARTS parts; part i renders in slot CAP + i, after the CAP maze slots (the maze slots 0..CAP-1 are untouched)
+export const UB = 352, HF_AT = 80, AF_AT = 84; // the shaders' struct U in bytes (shaders.js UD) and the float offsets of its hf / af boxes (320 / 336 B)
 const NB = 4; // bloom levels (1/2 .. 1/16 resolution)
 // Render targets of a W x H canvas, scene colour format F (4 B rg11b10ufloat when the device renders it, else rgba16float): [4x depth (depth16unorm: near 0.15, step d*d/(0.15*65535) m), 4x colour, resolved colour, half-res shafts (rgb + nearest distance), bloom chain]. The view distance (post `dd`) is rebuilt from the 4x depth, so the colour needs no alpha.
 export const rts = (W, H, F) => [['depth16unorm', 1, 4, 16 | 4], [F, 1, 4, 16], [F, 1, 1, 20], ['rgba16float', 2, 1, 20], ...[...Array(NB)].map((_, k) => [F, 2 ** (k + 1), 1, 20])].map(([format, k, sampleCount, usage]) => ({ size: [Math.ceil(W / k), Math.ceil(H / k)], format, sampleCount, usage }));
@@ -44,14 +45,14 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const sd = { primitive: { cullMode: 'none' }, depthStencil: { ...ds('depth16unorm'), depthBiasSlopeScale: 2 } }; // depth-only moon pass: room meshes
   const ps = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vs' } }), psi = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vi' } });
   const sb = (a) => mkBuf(device, a.byteLength, BU.STORAGE, a), SMS = q.sm;
-  const ub = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST), ub3 = mkBuf(device, 336, BU.UNIFORM | BU.COPY_DST); // 336 B = the shaders' struct U (shaders.js UD: lh = the hall map's light matrix at 256, hf = the hall footprint cell box at 320); ub2 / ub3 = the maze / hall shadow pass's (the light matrix first)
+  const ub = mkBuf(device, UB, BU.UNIFORM | BU.COPY_DST), ub2 = mkBuf(device, UB, BU.UNIFORM | BU.COPY_DST), ub3 = mkBuf(device, UB, BU.UNIFORM | BU.COPY_DST); // UB = 352 B = the shaders' struct U (shaders.js UD: lh = the set-piece map's light matrix at 256, hf = the hall + undercroft cell box at 320, af = the arena's cell box at 336); ub2 / ub3 = the maze / hall shadow pass's (the light matrix first)
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
   const tex = await bakeNoise(device), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smh = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), smhv = smh.createView(); // the great hall's own shadow map (same size: Q.sm^2 x 2 B more GPU memory)
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
-  const U = new Float32Array(84), NOHF = [1, 1, -1, -1], R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
+  const U = new Float32Array(UB / 4), NOHF = [1, 1, -1, -1], R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0, ng = 0, gs = 0; // lm = the maze window's light matrix (maze map: every room but the set piece); hbx / lh = the set piece's own window box and light matrix; hd / hp = bitmasks over the parts (bit i = part i): hd "the set-piece map needs rendering" (only part meshes are drawn into it), hp the part is drawable (part 0, the hall: its beam motes are drawn)
   U.set([...MOON, 0, ...MC, 0, ...AMB, 0, 0, 0, BOUNCE], 20);
   // Room params: header = rock top y, slot count (the stream cap), fireflies per slot, motes per slot (the global instance caps NFF / q.nmt split over the slots); a freed slot is all zero (flags 0 = not drawn, no sprites)
@@ -61,7 +62,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   rpd.set([TOP, CAP, FPR, MPR]); device.queue.writeBuffer(rpb, 0, rpd);
   const park = (s, f) => { rpd.fill(0, bo(s), bo(s) + RPS); f && rpd.set(f, bo(s)); device.queue.writeBuffer(rpb, 0, rpd); };
   // THE HALL BLOCK'S CELL BOX (floats 24..27 = the shaders' hf / rt / plg / hkf box and the set-piece shadow zone) is the union of the drawn parts' cell boxes (x only grows: the parts share the z band): hall alone = the hall's own, hall + U = to U's far end. Rewritten whenever a part comes or goes.
-  const hfix = () => { const c = hcell[0]; if (!c) return; const u = [...c]; for (let k = 1; k < PARTS; k++) hp >> k & 1 && hcell[k] && (u[2] = Math.max(u[2], hcell[k][2])); rpd.set(u, bo(CAP) + 24); device.queue.writeBuffer(rpb, 0, rpd); };
+  const hfix = () => { const c = hcell[0]; if (!c) return; const u = [...c]; for (let k = 1; k < PARTS - 1; k++) hp >> k & 1 && hcell[k] && (u[2] = Math.max(u[2], hcell[k][2])); rpd.set(u, bo(CAP) + 24); device.queue.writeBuffer(rpb, 0, rpd); };
   const bg1 = (pl, ...e) => device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: e.map(([binding, buffer]) => ({ binding, resource: buffer.size ? { buffer } : buffer })) });
   const gbuf = mkBuf(device, 32, BU.STORAGE | BU.COPY_DST), pgs = rp({ layout: 'auto', ...sd, vertex: { module: mod, entryPoint: 'vl' } }), bgg = bg1(pgs, [0, ub2], [6, gbuf]); // the END east door occluder, maze shadow pass only (vl on the light matrix in ub2)
   const bgq = bg1(pq,[0, ub], [8, smv], [9, cmp], [13, rpb], [16, smhv]), bgk = bg1(pk, [0, ub]), bgl = bg1(ppl, [0, ub], [6, pbuf]);
@@ -71,7 +72,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     pt >= 0 || placeSigil(i, dens); // the room's sigil goes on a real wall (the room's CPU density grid)
     pt == 0 && fl.an && rpd.set(fl.an, ANB); // the hall's (part 0) 64 firefly anchors (4 f32 each) follow the last part block: RP[1 + (CAP + PARTS) * 9 + k]
     park(s, pt >= 0 ? hallBlock(i, pt ? 0 : NFF) : roomBlock(i, main)); // every part carries the hall's block (one frame, one v1 look: main.js passes partInfo, whose cell box is the union of the parts); only the hall has fireflies (nff)
-    pt >= 0 && (hcell[pt] = i.cell);
+    pt >= 0 && (hcell[pt] = i.ab || i.cell); // the arena (part 2) keeps its own footprint apart (rooms.js partInfo ab): it is the shaders' af box, never part of the hall block's
     let z0 = 0; while (z0 < n && prims[z0 * STRIDE] !== 5) z0++; // ZONE records trail the geometry
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
@@ -113,7 +114,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, -d(r, p), -d(up, p), d(f, p), 1];
     const t = 1 / Math.tan(cam.fov || 0.6), n = 0.15, z = 120; // near 0.15 m (16-bit depth; shaders.js `dd` and `plg` use the same near/far)
     const vp = mul([t * H / W, 0, 0, 0, 0, t, 0, 0, 0, 0, z / (n - z), -1, 0, 0, z * n / (n - z), 0], V);
-    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); U.set(lh, 64); U.set(hbx && hp & 1 ? rpd.subarray(4 + CAP * RPS + 24, 4 + CAP * RPS + 28) : NOHF, 80); // the hall map's light matrix and, while the hall is drawable, its cell box (RP hall block float 24..27: the shaders' rt() box): the by-position map choice
+    U.set(vp, 0); U.set(p, 16); U[31] = (performance.now() - t0) / 1000; U.set(lm, 36); U.set(lh, 64); U.set(hbx && hp & 1 ? rpd.subarray(4 + CAP * RPS + 24, 4 + CAP * RPS + 28) : NOHF, HF_AT); U.set(hbx && hp & 4 && hcell[2] ? hcell[2] : NOHF, AF_AT); // (af: the arena's footprint box, while the arena is drawable) the hall map's light matrix and, while the hall is drawable, its cell box (RP hall block float 24..27: the shaders' rt() box): the by-position map choice
     U.set([...f, 2 / (t * H), ...r.map((x) => x * W / (H * t)), 0, ...up.map((x) => x / t), 0], 52); // sky ray basis
     device.queue.writeBuffer(ub, 0, U);
     const row = (i) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];

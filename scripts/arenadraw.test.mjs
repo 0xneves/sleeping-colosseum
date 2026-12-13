@@ -1,0 +1,62 @@
+// THE ARENA DRAWN (slices A4 / A5, gate.a): the zone boxes (the v1-look zone hf = hall + undercroft, the arena's own af), the uniform block (352 B), the part plugs, the shadow windows. Pure: no GPU; the shaders and the renderer are read as text, the rules are checked on their JS twins.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gen, CELL, HALL } from '../src/gen.js';
+import { hallD, hallId, uId, aId, partInfo, roomInfo } from '../src/rooms.js';
+import { gate, unit, partPlugs } from '../src/stream.js';
+import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { UB, HF_AT, AF_AT } from '../src/render.js';
+
+const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0, src = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
+const on = (a = 1) => { gate.hall = 1; gate.u = 1; gate.a = a; }, off = () => { gate.a = 0; gate.u = 0; gate.hall = 0; };
+// JS twin of the shaders' zone tests: box = [x0, z0, x1, z1] (a box with x0 > x1 matches nothing: the "empty" box NOHF = [1, 1, -1, -1])
+export const inb = (b, x, z) => x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3];
+export const inh = (hf, af, x, z) => inb(hf, x, z) || inb(af, x, z); // shaders.js inh: the set-piece map and the v1-look sample zone
+export const zones = (m) => { on(); try { return { hf: partInfo(m, uId(m)).cell, hall: partInfo(m, hallId(m)).cell, af: partInfo(m, aId(m)).ab }; } finally { off(); } };
+
+const run = async (t) => {
+  await t('arena draw: the uniform block is 352 B: lh at 256, hf at 320, af at 336 (WGSL struct offsets computed from the text = the JS constants), the three buffers and the float array are UB', () => {
+    const sz = { 'mat4x4<f32>': 64, V4: 16 }, st = /struct U\{([^}]*)\}/.exec(SOLID_WGSL)[1].split(',').map((f) => f.split(':')), off_ = {}; let o = 0;
+    for (const [n, ty] of st) off_[n] = o, o += sz[ty];
+    assert.equal(o, 352); assert.equal(UB, 352); assert.equal(off_.lh, 256); assert.equal(off_.hf, 320); assert.equal(off_.af, 336); assert.equal(HF_AT * 4, off_.hf); assert.equal(AF_AT * 4, off_.af);
+    assert.ok(POST_WGSL.length && /struct U\{vp/.test(SOLID_WGSL) && !/struct U\{vp[^}]*\}[^]*struct U\{vp/.test(POST_WGSL.split('fn ')[0]), 'one struct U (the shared UD text)');
+    const r = src('render.js'); assert.equal((r.match(/mkBuf\(device, UB, BU\.UNIFORM \| BU\.COPY_DST\)/g) || []).length, 3, 'ub, ub2, ub3'); assert.match(r, /new Float32Array\(UB \/ 4\)/); assert.ok(!/\b336\b/.test(r.replace(/\/\/[^\n]*/g, '')), 'no stale 336 in the code of render.js');
+    assert.match(r, /U\.set\(hbx && hp & 1 \? rpd\.subarray\(4 \+ CAP \* RPS \+ 24, 4 \+ CAP \* RPS \+ 28\) : NOHF, HF_AT\); U\.set\(hbx && hp & 4 && hcell\[2\] \? hcell\[2\] : NOHF, AF_AT\)/);
+    assert.match(r, /for \(let k = 1; k < PARTS - 1; k\+\+\) hp >> k & 1 && hcell\[k\]/, 'the hall block\'s box is the union of the parts 0..1 only: the arena is never in it'); assert.match(r, /hcell\[pt\] = i\.ab \|\| i\.cell/);
+  });
+  await t('arena draw: the zone test (JS twin of inh) for 20 seeds: hall / U / arena points are inside the right box, EVERY maze east-edge point (world x W*CELL-3 .. W*CELL, any z) is outside both, and a single union box would swallow them', () => {
+    let swallowed = 0;
+    for (let i = 0; i < 20; i++) {
+      const m = gen(seedOf(i)), D = hallD(m), { hf, af, hall } = zones(m), W = m.W * CELL, H = m.H * CELL;
+      assert.equal(hf[0], W, 'the hall block\'s west edge is the maze seam plane'); assert.equal(hall[2], D[0] + HALL.x1, 'the hall box ends at the hall\'s far wall'); assert.ok(hf[2] > hall[2], 'hf is widened to U\'s far end'); assert.equal(hf[2], D[0] + 62.37, 'with the arena, U\'s footprint ends on the U / A plane (rooms.js uRec)'); assert.equal(af[0], hf[2], 'the two zone boxes meet on that plane');
+      const un = [Math.min(hf[0], af[0]), Math.min(hf[1], af[1]), Math.max(hf[2], af[2]), Math.max(hf[3], af[3])];
+      for (let z = -3; z <= H + 3; z += 1.5) for (const dx of [3, 2, 1, 0.5, 0.01, 0, -0.1, -0.5, -1]) { const x = W - dx; if (x >= W && z >= hf[1] && z <= hf[3]) continue; /* the END door band: hf by today's design */ assert.ok(!inh(hf, af, x, z), `maze point ${x},${z}`); !inb(un, x, z) || swallowed++; } // x up to W + 1: the last column's outer skin (the room grid's 1 m skirt)
+      assert.ok(inh(hf, af, D[0], D[2]) && !inb(af, D[0], D[2]), 'the nave: hf only'); assert.ok(inh(hf, af, D[0] + 40, D[2]) && !inb(af, D[0] + 40, D[2]), 'the undercroft: hf only');
+      assert.ok(inb(hf, D[0] + 62, D[2] - 6.3) && !inb(af, D[0] + 62, D[2] - 6.3), 'the ramp tunnel x 62: hf'); assert.ok(inb(af, D[0] + 62.5, D[2] - 6.3) && !inb(hf, D[0] + 62.5, D[2] - 6.3), 'x 62.5: af');
+      for (const [x, z] of [[108, 0], [100, 35], [100, -38], [150, 0], [70, 30]]) assert.ok(inb(af, D[0] + x, D[2] + z) && !inb(hf, D[0] + x, D[2] + z), `arena point ${x},${z}`);
+      assert.ok(!inh(hf, af, D[0] + 160, D[2]) && !inh(hf, af, D[0] + 100, D[2] + 42), 'beyond the arena box: neither');
+      assert.equal(D[0] + 61, W + 88, 'hbw\'s arena cut step(hx+88., p.x) is hall-local x 61 (hx = the hall block x0 = W*CELL)');
+    }
+    assert.ok(swallowed > 100, 'NEGATIVE CONTROL: one union box of hf and af (z -40 .. 41, x to 157) contains maze east-edge points (' + swallowed + '): the two-box design is what keeps them out');
+  });
+  await t('arena draw: the west-end terms keep the hall + U box (hkf / rt / plg / hbw read hf, the hall block), and only inh / the shaft march / plg\'s arena term read af', () => {
+    for (const W of [SOLID_WGSL, POST_WGSL]) { const body = W.replace(/\/\/[^\n]*/g, ''); for (const fn of ['hkf', 'rt', 'hbw']) { const m = new RegExp('fn ' + fn + '\\([^]*?\\n').exec(body); if (m) assert.ok(!/u\.af/.test(m[0]), fn + ' must not read u.af'); } }
+    const uses = (SOLID_WGSL + POST_WGSL).replace(/\/\/[^\n]*/g, '').split('\n').filter((l) => /u\.af/.test(l)).map((l) => l.slice(0, 40)); assert.ok(uses.length >= 3 && uses.length <= 8, 'af is read by ina, plg and the shaft march only: ' + uses.length + ' lines');
+    assert.match(SOLID_WGSL, /fn hkf\(\)->f32\{let c=u\.cam\.xz;return step\(u\.hf\.x,u\.hf\.z\)/); assert.ok(/fn rt\(w:V3\)->f32\{let B=1u\+u32\(RP\[0\]\.y\)\*9u;let c=RP\[B\+6u\];/.test(SOLID_WGSL), 'rt reads the hall block box');
+  });
+  await t('arena draw: partPlugs (A4): the apse plug while the hall is built and U not; U\'s east plug while U is drawn and the arena is NOT (also with gate.a on and the arena still building); no plug once the arena is drawn; none with the gates off', () => {
+    const m = gen(seedOf(3)), N = m.rooms.length, D = hallD(m), east = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 63.57)) < 1e-9, apse = (q) => q.length == 8 && Math.abs(q[0] - (D[0] + 27.7)) < 1e-9;
+    for (const a of [0, 1]) { on(a); try {
+      assert.deepEqual(partPlugs(m, new Set([])), []); assert.ok(apse(partPlugs(m, new Set([N]))), 'hall alone: the apse'); assert.ok(east(partPlugs(m, new Set([N, N + 1]))), 'hall + U, arena not drawn (gate.a ' + a + '): the east plug'); assert.ok(east(partPlugs(m, new Set([N + 1]))));
+      assert.equal(unit.parts(m).length, 2 + a); } finally { off(); } }
+    on(1); try { assert.deepEqual(partPlugs(m, new Set([N, N + 1, N + 2])), [], 'the arena drawn: the plug goes'); } finally { off(); }
+    assert.deepEqual(partPlugs(m, new Set([N, N + 1])), [], 'gates off');
+    assert.match(src('stream.js'), /built\.has\(N \+ 1\) \? built\.has\(N \+ 2\) \? \[\] : q\(63\.57, 5\.75, -6\.3, 1\.75, 1\.7\)/);
+  });
+};
+export default run;
+if (process.argv[1] && process.argv[1].endsWith('arenadraw.test.mjs')) {
+  let p = 0, f = 0;
+  await run(async (n, fn) => { try { await fn(); p++; console.log('ok', n.slice(0, 90)); } catch (x) { f++; console.log('FAIL', n.slice(0, 90), x.stack.split('\n').slice(0, 4).join(' | ')); } });
+  console.log(`${p} passed, ${f} failed`); process.exit(f || !p ? 1 : 0);
+}
