@@ -1,4 +1,6 @@
 import { SOLID_WGSL, POST_WGSL } from './shaders.js';
+import { GIANT_WGSL } from './giantsh.js';
+import { makeGiantGfx } from './giantgfx.js';
 import { mkBuf } from './gpu.js';
 import { bakeNoise } from './bake.js';
 import { STRIDE } from './layout.js';
@@ -24,7 +26,7 @@ const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c
 // Streamed rooms: draw.add(id, room = {sec, prims, n, mesh, vb, dt, op, info (rooms.js descriptor), main (on the main path)}) / draw.del(id) / draw.win(box) / draw.plugs(list) change what is drawn; the moon shadow map (q.sm, ONE sliding ortho window) is re-rendered only when a room or the window changed. q = quality tier row (steps, sm).
 export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const HDR = device.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float', rp = (d) => device.createRenderPipeline(d), TU = GPUTextureUsage, BU = GPUBufferUsage;
-  const mod = device.createShaderModule({ code: SOLID_WGSL });
+  const mod = device.createShaderModule({ code: SOLID_WGSL + GIANT_WGSL }); // the stone giant's entries share the scene's shade / msb / bond (giantsh.js)
   const err = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (err.length) throw new Error('solid WGSL: ' + err.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   const post = device.createShaderModule({ code: POST_WGSL.replace('STEPS=24', 'STEPS=' + q.steps) });
@@ -51,6 +53,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smh = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), smhv = smh.createView(); // the great hall's own shadow map (same size: Q.sm^2 x 2 B more GPU memory)
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+  const gx = makeGiantGfx(device, mod, HDR); // the giant's own pipelines, mesh and 2048^2 shadow map: built once at load (a pass only runs while the arena is drawn and the camera is in it)
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const U = new Float32Array(UB / 4), NOHF = [1, 1, -1, -1], R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0, ng = 0, gs = 0; // lm = the maze window's light matrix (maze map: every room but the set piece); hbx / lh = the set piece's own window box and light matrix; hd / hp = bitmasks over the parts (bit i = part i): hd "the set-piece map needs rendering" (only part meshes are drawn into it), hp the part is drawable (part 0, the hall: its beam motes are drawn)
@@ -77,13 +80,14 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
-    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg], [16, smhv]]; // bindings shared by every scene pipeline
+    const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg], [16, smhv], ...gx.res]; // bindings shared by every scene pipeline (17, 18: the giant's uniform and shadow map, read by the scene's shade)
     const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
     pt >= 0 && (hp |= 1 << pt, hfix());
+    pt == 2 && gx.bind(ce); // the arena part's bindings: the giant is shaded with its sg / density / openness (arn() true), drawn only while it is
     R.set(id, { slot: s, hall: i.hall, part: pt, mesh, dec, fl, kill: [ib, pb, sg, vb, dt, ot, ibuf, fib], bg: bg1(pipe, ...ce, [4, ib], [5, vb]), bgi: bg1(pi, ...ce, [6, ibuf], [7, dgb]), bgl: bg1(pfl, [0, ub], [6, fib], [7, pgb], ...pick(8, 9, 11, 12, 13, 15, 16)), sm: bg1(ps, [0, pt >= 0 ? ub3 : ub2], [4, ib], [5, vb]), smi: bg1(psi, [0, pt >= 0 ? ub3 : ub2], [6, ibuf], [7, dgb]) }); // a part's shadow bind groups carry the set-piece map's own uniform
     pt >= 0 ? (hd |= 1 << pt) : (dirty = 1); // a part mesh is no caster of the maze map: its arrival only re-renders the set-piece map
   };
-  const del = (id) => { const r = R.get(id); if (r) r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.part >= 0 ? (hp &= ~(1 << r.part), hcell[r.part] = 0, hfix()) : (dirty = 1); };
+  const del = (id) => { const r = R.get(id); if (r) r.part == 2 && gx.bind(0), r.kill.forEach((b) => b.destroy()), R.delete(id), park(r.slot), r.slot < CAP && slots.push(r.slot), r.part >= 0 ? (hp &= ~(1 << r.part), hcell[r.part] = 0, hfix()) : (dirty = 1); };
   // Far-room shells: SH id -> {n (index count), bg, kill, wb (well + fade uniform)}; fade 0..1 = dither fade-out while the full room takes over
   const SH = new Map(), F1 = new Float32Array(4);
   const shs = {
@@ -130,6 +134,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
       if (!h && go) sp.setPipeline(pgs), sp.setBindGroup(0, bgg), sp.draw(6, 1); // the END east door's plug: closes the tunnel's open east end in the maze map while the hall stands behind it (the colour pass never draws it)
       sp.end();
     }
+    gx.pre(enc, hp & 4 && cam.p[0] - (rpd[bo(CAP + 2)] + 6.3) > 60); // the giant's shadow map (when a mass moved) and uploads: nothing unless the arena is drawn and the camera is past hall-local x 60 (v1 giantgfx.js:183); rpd[bo(CAP + 2)] + 6.3 = D.x
     const pass = enc.beginRenderPass({
       ...tw({ beginningOfPassWriteIndex: 0 }),
       colorAttachments: [{ view: msaa.createView(), resolveTarget: hdr.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'discard' }],
@@ -146,10 +151,12 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     for (const r of R.values()) pass.setBindGroup(0, r.bgi), dr(pass, r.dec.draws);
     pass.setPipeline(pfl);
     for (const r of R.values()) pass.setBindGroup(0, r.bgl), dr(pass, r.fl.draws);
+    gx.draw(pass); // the stone giant (after the foliage, before the sky: depth-tested, MSAA)
     pass.setPipeline(psh); for (const { bg, n } of SH.values()) pass.setBindGroup(0, bg), pass.draw(n); // far-room shells (no culling: a few hundred triangles each)
     if (np) pass.setPipeline(ppl), pass.setBindGroup(0, bgl), pass.draw(6, np); // door plugs: unlit fog-dark quads, depth-tested
     pass.setPipeline(pk); pass.setBindGroup(0, bgk); pass.draw(3); // night sky where nothing was drawn
     pass.setPipeline(pq); pass.setBindGroup(0, bgq); pass.draw(6, CAP * (FPR + MPR) + (hp & 1) * (NFF + q.nmt)); // sprites last, depth-tested against the rooms; the hall's own slot (CAP, part 0) adds v1's 260 fireflies then its q.nmt motes, numbered after every room's instances (the instances before them keep their ids)
+    gx.dust(pass); // the giant's shards and dust puffs (alpha blended, after the sprites)
     pass.end();
     const rp = (v, bind, pl, ld = 'clear') => { const q = enc.beginRenderPass({ colorAttachments: [{ view: v, loadOp: ld, storeOp: 'store' }] }); q.setPipeline(pl); q.setBindGroup(0, bind); q.draw(3); q.end(); };
     rp(shv, bgs, psf);

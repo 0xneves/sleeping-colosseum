@@ -13,6 +13,7 @@ import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, lp, bobT, bob } from './player.js';
+import { setD, step as gStep, seek as gSeek, D as gD } from './giantw.js';
 import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
 
 /* global DEV */
@@ -32,6 +33,7 @@ async function main() {
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze), ra = respawnA(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox) + U + the arena
+  setD(hallD(maze)); const aid = maze.rooms.length + 2; // the stone giant (giantw.js) lives in the hall's frame, world = local + D; aid = the arena part's id (it is stepped and drawn only while that part is drawable)
   setWorld(bnd, SPW, ra.p, ra.x); sdfLid(TOP, lidOf(maze)); // collision only: nothing of the walker passes the roof plane (setWorld: v1's respawn rule, past world x ra.x the arena's pose, else the maze spawn)
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
@@ -98,6 +100,7 @@ async function main() {
     if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__tp = (a) => { place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); fly = 1; ready = 0; window.__ready = false; }; // harness: teleport the camera (streaming follows it); __ready comes back when its room + ring 1 are drawable
+  window.__gs = (a) => gSeek(...a); // harness: a = [t, x, y, z]: the giant's simulation at t seconds with the walker's feet at world x, y, z (--giant); the camera pose is __tp's
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;
@@ -202,6 +205,7 @@ async function main() {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
         sr0 && step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt); // the walker waits (menu / title) until its room and ring 1 are drawable
+        sr0 && rooms.has(aid) && P[0] - gD[0] > 60 && gStep(dt, P[0], P[1], P[2]); // the giant: only while the arena is drawn and the walker is past hall-local x 60 (nothing runs in the maze or the hall); a paused page never reaches this branch
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);

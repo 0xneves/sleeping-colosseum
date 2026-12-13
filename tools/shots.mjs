@@ -36,7 +36,7 @@ import { extras } from '../scripts/views.mjs';
 import { pngStats } from './pngstats.mjs';
 import { gate, EXIT_NO_STAMP } from './stamp.mjs';
 import { sizeSuffix, archViews, walkArg, govLive, measureReport } from './viewport.mjs';
-import { parseArgs, seedLabel, genText, rcLine, timeoutReport, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
+import { parseArgs, giantCall, seedLabel, genText, rcLine, timeoutReport, READY_MS, diagLines, errLines, benchMeasureGate, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, canvasText, canvasScale, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, SETTLE_POLL_MS, msDecision, msText } from './args.mjs';
 
 const root = resolve(import.meta.dirname || new URL('..', import.meta.url).pathname);
 const A = process.argv.slice(2), flag = (k) => A.includes(k);
@@ -47,7 +47,7 @@ if (!bm.ok) { console.error(bm.message); process.exit(EXIT_REFUSED); }
 if (bm.banner) console.log(bm.banner);
 // The option parsing lives in tools/args.mjs (testable without launching). probe: separate DEV page after all shots (see header); --bench: DEV page for the shots themselves; --viewport: every shot at every size, -WxH suffix unless the single default 1600x900;
 // --seed=N[,M...] (several mazes, one launch; --poses without --seed uses seed 1), --views=spawn,lit,door,end, --dev (shots from the DEV page: build timings in the output); default run = the room views of seed 1.
-const { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList } = parseArgs(A);
+const { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, plan, wantViews, seedList, giant } = parseArgs(A);
 let [W, H] = vps[0];
 const viewNames = vn || VIEWS, seedTxt = seedLabel(seedList);
 if (process.platform !== 'darwin') { console.error(`HARNESS FAILED: unsupported platform ${process.platform}: the quiet harness only launches hidden Chrome on macOS (open -g -j); refusing to start a visible browser`); process.exit(2); }
@@ -202,6 +202,7 @@ try {
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
       await waitReady(`seed ${seed} view ${n}`, 50, () => '', false); // any failure here ends as a ready timeout (as before: no detached retry)
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
+      if (giant) { await page.evaluate((a) => window.__gs(a), giantCall(giant, cm(V[n]))); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); } // --giant: seek the giant's simulation (window.__gs), then a few frames draw it
       const readyMs = Math.round(performance.now() - (i ? t1 : tl)); // ready ms stays the time to __ready (plus the few frames), taken before the settle wait
       if (!adapter) adapter = await page.evaluate(() => window.__gpu);
       // Internal resolution: read the canvas (read-only), and wait (--settle ms, polled every SETTLE_POLL_MS) until its backing store is back at full size; the wake capture runs during the wait and is stopped before the shot. Not part of the ready ms.

@@ -7,10 +7,10 @@ import { pathToFileURL } from 'node:url';
 export const minifyWGSL = (s) => s
   .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ')
   .replace(/\s+/g, ' ').replace(/ ?([{}()[\];,:=<>*/@]) ?/g, '$1').trim();
-// esbuild plugin: minify every template literal in src/shaders.js (WGSL only lives there; no ${} allowed).
+// esbuild plugin: minify every template literal in src/shaders.js and src/giantsh.js (WGSL only lives there; no ${} allowed).
 const wgslPlugin = {
   name: 'wgsl-min',
-  setup: (b) => b.onLoad({ filter: /src[\\/]shaders\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
+  setup: (b) => b.onLoad({ filter: /src[\\/](shaders|giantsh)\.js$/ }, (o) => ({ contents: readFileSync(o.path, 'utf8').replace(/`([^`]*)`/g, (_, w) => '`' + minifyWGSL(w) + '`'), loader: 'js' })),
 };
 
 const SOFT = 160000; // soft size target: the release build warns above it, never fails

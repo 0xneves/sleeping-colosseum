@@ -53,8 +53,18 @@ export function parseArgs(A) {
   const wantViews = vn !== undefined || tps.length > 0 || (!menu && !cams.length && !poses.length);
   const seedList = seeds || [DEFAULT_SEED]; // no --seed: the room views, the poses, --cam and --menu all use the one fixed maze (never a random one)
   const budget = budgetArg(A), settle = settleArg(A);
-  return { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList };
+  return { budget, settle, label, bench, probe, pr, dsf0, tier, govs, vps, seeds, menu, cams, tps, vn, measure, devPage, poses, plan, wantViews, seedList, giant: giantArg(A) };
 }
+// --giant=t[,x,y,z]: before every view's shot the page seeks the stone giant's simulation to t seconds (window.__gs, src/main.js); the walker stands at the world feet x,y,z, default = under the camera of that view (feet = eye - 1.75). undefined when absent; [t] or [t, x, y, z].
+export const giantArg = (A) => {
+  const v = optArg(A, '--giant');
+  if (v === undefined) return undefined;
+  const a = v.split(',').map(Number);
+  if (!(a.length == 1 || a.length == 4) || a.some((n) => !Number.isFinite(n)) || a[0] < 0) throw new Error('--giant takes t or t,x,y,z (t >= 0 seconds, world feet position)');
+  return a;
+};
+// The page call of --giant for one view: cam = [x, y, z, ...] of the view; -> the argument of window.__gs: [t, x, y, z].
+export const giantCall = (g, cam) => (g.length == 4 ? g : [g[0], cam[0], cam[1] - 1.75, cam[2]]);
 // The seed a pose / cam / menu page is loaded with, as printed on every row; 'random' when the page gets a random maze (no seed in its URL; no longer reachable from parseArgs).
 export const seedLabel = (seedList) => (seedList.length ? String(seedList[0]) : 'random');
 // --bench launches Chrome with --disable-gpu-vsync --disable-frame-rate-limit: GPU readbacks and fences starve, so a --measure walk run in the same launch measures an artefact. Pure, on the raw argv, decided before the stamp gate / build / server / Chrome.

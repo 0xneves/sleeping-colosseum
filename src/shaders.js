@@ -203,7 +203,7 @@ z=clamp(z,0.,1.);return z*z*(3.-2.*z);}
 fn mossM(p:V3,n:V3,d:f32,nz:V2,o:f32,j:f32)->f32{
 let top=ss(.5,.95,n.y);let fl=top*(1.-ss(.1,.4,p.y));let vt=1.-top;
 let hl=(u32(RP[rb()+2u].w)&16u)>0u;let h1=hr(RP[rb()+2u].z,3.,9.);let h2=hr(RP[rb()+2u].z,5.,9.);let h=1.-ss(0.,2.,p.y);let g=.5*d+.22*ss(-.3,.9,-n.z)*vt+.62*h*h*vt+.4*(top-fl)+select(.1+.5*h1,.5,hl)*j*(1.-.5*fl)+.3*h*(1.-ss(1.5,6.,length(p.xz-RP[rb()].xz)))*select(1.,0.,hl)+fl*select(.12*ss(.54,.68,nz.x)*(.3+.7*h2),.25*ss(.48,.62,nz.x),hl); // the great hall (hl, flag 16) takes v1's joint, floor-edge and no pool-wall terms
-return ss(0.,.5,g+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
+return ss(0.,.5,g+MX+(nz.x-.5)*1.7+(nz.y-.5)*1.1-.66-.5*sg.h.w-(1.-o)*.7);}
 // Floor puddles: x = puddle (flat floor, more under the breach), y = wet halo (darkened ring). nz = low-frequency noise.
 fn wetM(p:V3,n:V3,d:f32,nz:f32,j:f32,mo:f32)->V2{
 let u0=sg.h.w*step(sg.h.w,.5);let k8=(u32(RP[rb()+2u].w)&8u)>0u;let fl=ss(.86,.96,n.y)*(1.-ss(.15,.35,p.y-3.3*u0-select(0.,RP[rb()].y,(u32(RP[rb()+2u].w)&16u)>0u&&u0>0.)))*select(1.,step(p.y,RP[rb()+2u].x-.1),k8); // the undercroft floor (lift .45) lies at 1.5 m in v1's frame (+ the hall's D.y here: the pool anchor's y): wetter there; flag 8 (the cistern): the sunk basin floor is all water, its causeway and rim dry
@@ -223,6 +223,7 @@ fn inh(w:V3)->bool{return (w.x>=u.hf.x&&w.x<=u.hf.z&&w.z>=u.hf.y&&w.z<=u.hf.w)||
 fn sx(h:bool,uv:V2,z:f32)->f32{if h{return textureSampleCompareLevel(SMH,CS,uv,z);}return textureSampleCompareLevel(SM,CS,uv,z);}
 fn msb(q:V3,b:f32)->f32{
 let h=inh(q);var M=u.lm;if h{M=u.lh;}let c=M*vec4(q,1.);let uv=vec2(c.x*.5+.5,.5-c.y*.5);var kr=vec2(1.);if h{kr=vec2(${HALL_PEN[0]},${HALL_PEN[1]})*vec2(length(vec3(M[0].x,M[1].x,M[2].x)),length(vec3(M[0].y,M[1].y,M[2].y)))*(.5/.0052);} // the hall's kernel: v1's world-space radius (light.js HALL_PEN, metres along the two map axes) on the hall's own map scale; the maze keeps .0052 (x1)
+if TQ.w>.5&&(c.z<0.||any(abs(c.xy)>vec2(1.))){return 1.;} // GIANT: above / outside the set-piece window the static map has nothing valid for a giant fragment: lit (v1 shaders.js:207); the giant's own map decides (gz)
 let rot=6.28*fract(sin(dot(PX,vec2(12.9898,78.233)))*43758.5);var s=0.;
 for(var k=0;k<6;k=k+1){let a=f32(k)*2.4+rot;s=s+sx(h,uv+vec2(cos(a),sin(a))*sqrt((f32(k)+.5)/6.)*.0052*kr,c.z-.0009-b);}
 return s/6.*step(abs(c.x),1.)*step(abs(c.y),1.)*step(0.,c.z)*step(c.z,1.)*lw(q.y);} // lw: no moon below the ground level's rock (a lower room has no roof in the map); 0 (in shadow) outside the window: the sampler clamps to the edge texel and a point nearer the moon than the box reads as lit, so the surfaces the window does not cover (the hall seen from the maze, the maze seen from the hall) get no moon instead of a random one; every maze surface is inside the maze window, where this is 1
@@ -310,7 +311,7 @@ fn shade(p:V3,n0:V3,d:V3,fw:f32,bd:V4,one:f32,seam:bool,dm:f32,ao:f32,mr:f32)->V
 var n=n0;let dist=length(d);
 let hD=select(vec3(0.),RP[rb()].xyz-vec3(-6.3,0.,-3.6),(u32(RP[rb()+2u].w)&16u)>0u);let pq=p-hD; // pq: the procedural position (detail volume, heights): the hall's local frame (world - D), p itself for every room
 // ---- detail volume: world-space only (domain-warped, rotated per octave so nothing tiles visibly)
-let sA=tx(pq,.09);let pw=pq+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
+let pt=select(pq,TQ.xyz,TQ.w>.5);let sA=tx(pt,.09);let pw=pt+(sA.rgb-.5)*.9;let pr=vec3(pw.x*.8+pw.z*.6,pw.y,pw.z*.8-pw.x*.6);
 let fg=u32(RP[rb()+2u].w);let hl=(fg&16u)>0u;let sB=tx(pw,select(.7+.5*hr(RP[rb()+2u].z,8.,5.),.9,hl));let sC=tx(pr.zyx,4.1);let sD=tx(pr.yzx,17.);let sE=tx(vec3(pw.x,pw.y*.2,pw.z),.8);
 // joints: chipped, rounded edges, recessed dark groove
 let amp=1./(1.+fw*18.);let rk=1.-ss(.6,1.,mr);
@@ -333,12 +334,12 @@ let jn=clamp(gd*.6+(1.-ss(0.,.1,e2))*.4,0.,1.); // no crack term: its width come
 let rg=mix(.5,sC.a,aC)*.75+mix(.5,sD.a,aD)*.25;
 let jm=jn*mix(.3,1.4,hr(bd.y,12.,3.))*(.5+sC.b+sB.r*.3);
 var mo=mossM(p-vec3(0.,hD.y,0.),n,dm,vec2(sA.r*.55+sB.r*.3+sC.r*.15,rg),mr,jm);mo=clamp(mo*(1.+(rg-.5)*1.4),0.,1.);
-let ng=n0;let oc=occ(p,ng);let wt=wetM(p-vec3(0.,hD.y,0.),n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(select(0.,1.,mr>.35&&abs(mr-.9)>.01),1.,hl);
+let ng=n0;var oc=occ(p,ng);if TQ.w>.5{oc=vec3(1.25*sqrt(ao),.85,1.);}let wt=wetM(p-vec3(0.,hD.y,0.),n,dm,sA.b*.7+sB.r*.3,1.-ss(0.,.3,e2),oc.z)*select(select(0.,1.,mr>.35&&abs(mr-.9)>.01),1.,hl);
 mo=mo*(1.-wt.x);
 let lit=ss(-.2,.6,dot(n,u.moon.xyz));
 let lv=sA.g*.55+sB.g*.3+sC.r*.15;
 let lich=ss(.74,.86,lv+(rg-.5)*.1)*(1.-mo)*(.35+.65*lit)*(1.-gd);
-let wall=1.-ss(.3,.8,n.y);
+let wall=(1.-ss(.3,.8,n.y))*(1.-HQ);
 let st=ss(select(.46+.16*hr(RP[rb()+2u].z,3.,5.),.55,hl),.78,sE.g)*wall*ss(.3,.6,sA.b)*(.15+.8*dm+select(0.,.6*ss(8.8,11.2,pq.y)*(1.-ss(11.2,11.5,pq.y)),hl))*(1.-mo);
 hf=hf-lich*.002; // no moss relief: a derivative bump of its steep edge stamped 2x2-quad stairs on rocks
 // hc is continuous across prim seams; hf (frame groove/tilt, moss, lichen) is not, so its slope is dropped on the quads that straddle a seam
@@ -350,7 +351,7 @@ let vv=(.72+.56*hr(bd.y,6.,1.))*(1.-.1*(1.-one))*(1.+flr*(hr(bd.y,9.,1.)-.5)*.9)
 var al=vec3(.108,.107,.102)*mix(vec3(1.12,1.,.86),vec3(.86,1.,1.14),hh)*vec3(1.,1.+(sA.r-.5)*.12,1.)*vv;
 al=al*ao*(.8+.4*sA.a)*mix(.72,1.,ss(0.,2.5,pq.y))*(.85+.3*mix(.5,sC.b,aC))*(.88+.24*sB.r)*(.9+.2*sE.r)*(.86+.28*mix(.5,sD.g,aD))*(1.-.45*pit)*(1.-.3*flr*sA.g);
 let top=ss(.45,.95,n.y);al=mix(al,vec3(.2,.2,.19),top*(.004+.02*sA.r)*(1.-mo));al=al*(1.-.3*rk)*(1.-.4*rk*top);
-al=al*(1.+.3*ch*(1.-gd));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
+al=al*(1.+.3*ch*(1.-gd)*(1.-2.*TQ.w));al=al*(1.+flr*((sC.g-.5)*.7+(sB.g-.5)*.5)*aC);
 let hx=RP[rb()+6u].x;let hb=hbw(p); // the END court's stone tint (flag 2) fades out along the hall's entrance passage (flag 16: from its seam plane to the nave face): no step at the seam
 al=al*mix(vec3(1.),vec3(.6,.7,.88),max(select(0.,1.,(fg&2u)>0u),select(0.,1.-ss(hx+.3,hx+3.7,p.x),(fg&16u)>0u)))*mix(vec3(1.),select(vec3(.46,.48,.52),vec3(.55,.57,.6),hl),st)*mix(vec3(1.),(.86+.28*hr(RP[rb()+2u].z,4.,5.))*mix(vec3(1.,.97,.92),vec3(.93,.98,1.06),hr(RP[rb()+2u].z,5.,5.)),mix(1.,0.,hb)); // the per-room palette factor: the hall (v1 has none) carries the END's only along the entrance passage, on the same ramp as the tint above, 1 in the nave
 al=mix(al,vec3(.26,.28,.25),lich*.5*select(0.,1.,sD.b>.35));
@@ -363,13 +364,14 @@ al=mix(al,mc*select(1.,.75,arn()),ss(0.,.6,mo)*.9); // v1 shaders.js:328: the ar
 al=al*(1.-.5*wt.x-.5*wt.y*(1.-wt.x));
 // ---- light: baked moon shadow x key, cool sky ambient x openness x contact AO, fake bounce off the moon pool
 let nl=dot(ng,u.moon.xyz);let l=dot(n,u.moon.xyz);
-let sh=msb(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))),.004*(1.-clamp(nl,0.,1.)))*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),sg.h.w);
+var gz=1.;if arn(){gz=gsm(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))));} // GIANT: the giant's own moon shadow on the arena (giantsh.js gsm; 1 = lit when it is off); only the arena part pays the lookup
+let sh=msb(p+ng*(.04+.08*(1.-clamp(nl,0.,1.))),.004*(1.-clamp(nl,0.,1.)))*gz*ss(0.,.08,nl)*max(ss(0.,.12,oc.z),max(sg.h.w,TQ.w)); // TQ.w = it is the giant (open sky: the static cone bake does not know it)
 let aw=1.-.66*f32(arn());let kc=mix(u.mc.rgb,vec3(1.27,1.23,1.18),hb);let key=kc*max(l,0.)*sh*(.3+.7*oc.x)*(.72+.56*hr(bd.y,21.,3.));let ab=mix(mix(u.amb.rgb,vec3(.11,.19,.29)*aw,hb),vec3(.19),.55*sg.h.w); // v1 shaders.js:333: the arena sector (origin x > 60) takes the ambient x .34 (the arena's own box: ina; it sits in the v1 arm, so a maze fragment keeps its text; the arena has no lift, sg.h.w = 0 there); hb: the great hall's fragment takes v1's key colour, ambient, bounce (light.js V1) by its weight (0 in the maze and on the hall's outer skin, 1 in the nave); every maze fragment keeps the page-wide uniforms
 let v=-d/dist;
 let hz=normalize(vec3(u.moon.x,0.,u.moon.z));
 let amb=ab*(mix(1.4+.9*oc.y,1.85+.5*oc.y,hb)*mix(vec3(.85,.76,.7),vec3(1.),n.y*.5+.5)*(1.+.3*dot(n,hz))+1.2*oc.y*pow(1.-max(dot(n,v),0.),4.))*oc.x*oc.x*(.45+.55*oc.x);
 let pc=RP[rb()].xyz+vec3(0.,.4,0.)-p;let pl=length(pc);let bo=kc*mix(vec3(1.,.96,.88),vec3(.82,.9,1.),hb)*mix(u.fog.w,.4,hb)*clamp(dot(n,pc)/pl*.8+.2,0.,1.)/(1.+pl*pl*mix(.6,.004,hb))*oc.x;
-let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(mix(.022,.05,hb),mix(.12,.14,hb),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01);
+let ws=max(wt.x,st*.8);let sp=pow(max(dot(n,normalize(u.moon.xyz+v)),0.),mix(28.,70.,ws))*mix(mix(.022,.05,hb),mix(.12,.14,hb),ws)*(.4+1.2*sC.g)*(1.-mo)*sh*select(1.,0.,abs(mr-.9)<.01)*(1.-TQ.w);
 let gc=glc(GL)*mix(GLOWK,3.3,hb)*oc.x;let kl=mix(AMBK,1.,lw(p.y));
 al=mix(al,vec3(dot(al,vec3(.3,.5,.2)))*vec3(1.,.97,.93),.7*step(abs(mr-.9),.01));let kb=al*(key+bo);var col=mix(kb,vec3(dot(kb,vec3(.3,.5,.2))),mix(.55,0.,hb))+al*(amb*kl+gc+sg.h.w*ab*mix(.55+.45*oc.x,.4+.6*oc.x,hb)*(.8+.4*n.y))+kc*sp;
 let wa=ss(.12,.9,wt.x)*select(1.,hb,hl); // the hall's sky mirror fades in along its entrance passage with hb (0 at the seam, 1 in the nave); a maze fragment multiplies by 1

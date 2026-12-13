@@ -2,7 +2,7 @@
 // IN (walker, camera, ground model): world -> local = minus D. OUT (masses, footfalls for the renderer): local -> world = plus D. Rotations (RM, the quaternions in X) and the shape table SH are frame independent and are NOT copied: read them from giant.js.
 // Nothing here allocates per call. Not imported by the page yet (G1: simulation only); the renderer slice uploads masses() / events(). Named imports only: the release bundle keeps just what the page uses of giant.js (the DEV-only exports fall away).
 import { ST, LIMB, I, SH, RM, X, EV, step as gStep, seek as gSeek, near as gNear, collide as gCollide, reset as gReset, setGround as gSetGround, arenaGround } from './giant.js';
-export { ST, LIMB, I, SH, RM }; // the very same arrays and slot names (local frame for the ST / LIMB slots that hold positions: OX OZ HX HZ WX WZ, LIMB x z)
+export { ST, LIMB, I, SH, RM }; // the very same arrays and slot names. ST / LIMB slots that hold positions are in the LOCAL (hall) frame, y included (add D, D.y varies per maze): ST[4] OX, ST[5] OZ, ST[9] GA (ground y), ST[24] WX, ST[25] WZ, ST[43] WY (walker echo), ST[37] HX, ST[38] HZ, ST[39] HDY (head); LIMB per limb (12 floats): x, z at +0..1, swing start +2..3, target +4..5, ground y at +11. ST[35] (pelvis y) and ST[36] (head top) are written only in DEV builds: never read them in shipped code. The ring slots of events() never filled read as position D with strength 0.
 export const NM = 17, NE = 8, E = 45 / 35;
 export const D = new Float64Array(3); // live offset; setD() writes it
 export const XW = new Float32Array(NM * 7), EW = new Float32Array(NE * 5); // world copies for the GPU (positions + D, quaternions / time / strength untouched)
