@@ -138,7 +138,7 @@ const f2 = (a) => a.map((v) => v.toFixed(2)).join(',');
 
 export default async (t) => {
   const HALLS = env('CLOSED_HALL', '0') == '1' ? [false, true] : [false], FLOODS = +env('CLOSED_FLOODS', 2), HEADTOP = H[2] + R; // the capsule's top above its feet
-  await t('closed: src/main.js wires the lid right after setWorld (sdfLid(TOP, lidOf(maze)))', () => assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /setWorld\(bnd, SPW\); sdfLid\(TOP, lidOf\(maze\)\)/));
+  await t('closed: src/main.js wires the lid right after setWorld (sdfLid(TOP, lidOf(maze)))', () => assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /setWorld\(bnd, SPW, ra\.p, ra\.x\); sdfLid\(TOP, lidOf\(maze\)\)/)); // A4: + the arena's respawn pose and its x
   for (const [si, seed] of SEEDS.entries()) for (const hall of HALLS) {
     let w;
     await t(`closed: seed ${seed} ${hall ? 'hall built' : 'END door plugged'}: the lid leaves no free capsule placement above the roof plane over the maze footprint (lattice), no standable rim at TOP - 0.3, nothing fits above the seam`, () => {

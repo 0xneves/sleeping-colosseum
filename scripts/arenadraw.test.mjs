@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gen, CELL, HALL } from '../src/gen.js';
 import { hallD, hallId, uId, aId, partInfo, roomInfo } from '../src/rooms.js';
-import { gate, unit, partPlugs } from '../src/stream.js';
+import { gate, unit, partPlugs, mk, update } from '../src/stream.js';
 import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
 import { UB, HF_AT, AF_AT } from '../src/render.js';
 
@@ -52,6 +52,12 @@ const run = async (t) => {
     on(1); try { assert.deepEqual(partPlugs(m, new Set([N, N + 1, N + 2])), [], 'the arena drawn: the plug goes'); } finally { off(); }
     assert.deepEqual(partPlugs(m, new Set([N, N + 1])), [], 'gates off');
     assert.match(src('stream.js'), /built\.has\(N \+ 1\) \? built\.has\(N \+ 2\) \? \[\] : q\(63\.57, 5\.75, -6\.3, 1\.75, 1\.7\)/);
+  });
+  await t('arena draw (d): main.js ships the arena: gate.a = 1 right after gate.u (same line: the gate order test), the world box and the respawn rule come from rooms.js (worldBox with the arena, respawnA -> setWorld s2 / x2), PD has a descriptor for every part, the three parts are resident', async () => {
+    const mn = src('main.js'); assert.match(mn, /async function main\(\) \{\s*gate\.u = 1; gate\.a = 1;[^\n]*\n\s*gate\.hall = 1;/); assert.match(mn, /bnd = worldBox\(maze\), ra = respawnA\(maze\);/); assert.match(mn, /setWorld\(bnd, SPW, ra\.p, ra\.x\);/); assert.match(mn, /partInfo, respawnA \} from '\.\/rooms\.js'/);
+    const { respawnA, worldBox } = await import('../src/rooms.js'); on(1);
+    try { const m = gen(seedOf(5)), D = hallD(m), ra = respawnA(m), b = worldBox(m); assert.deepEqual(ra.p, [D[0] + 84.4, D[1] + 5.8, D[2] - 6.3]); assert.equal(ra.x, D[0] + 60); assert.ok(b[1][0] >= D[0] + 156.87 + 2 - 1e-9 && b[1][1] > D[1] + 22 && b[0][2] <= D[2] - 40 - 2 + 1e-9, 'the world box contains the arena'); assert.equal(unit.parts(m).length, 3);
+      const st = mk(), have = new Set(), r = update(st, m, D[0] + 120, D[2], have, undefined, undefined, D[1] + 6); assert.equal(r.cur, m.rooms.length + 2, 'the walker on the arena floor is in part 2'); assert.deepEqual(r.res, [m.rooms.length, m.rooms.length + 1, m.rooms.length + 2], 'all three parts resident'); } finally { off(); }
   });
 };
 export default run;

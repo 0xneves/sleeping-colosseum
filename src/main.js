@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, GRID } from './gen.js';
-import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf, partInfo } from './rooms.js';
+import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf, partInfo, respawnA } from './rooms.js';
 import { gate, partOs, mk, update, nbrs, roomAt, shadowBox, hallWin, pieceBox, windowFor, coreOf, plugsOf, gateQuad, partPlugs, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
@@ -21,7 +21,7 @@ const $ = (i) => document.getElementById(i);
 const PD = [{ slab: 6, x0: 1, nf: hallD, top: (o, n, v) => o[1] + n * v, step: 1, grow: growHall, glow: V1.GLOW_R, sigil: 0, pal: (m) => m.end, lift: 0 }, { slab: 6, x0: 1, nf: hallD, top: (o, n, v) => o[1] + n * v, step: 1, grow: 0, glow: V1.GLOW_R, sigil: 0, pal: (m) => m.end, lift: 0.45 }, { slab: 18, x0: 1, nf: hallD, top: (o, n, v) => o[1] + n * v, step: 1, grow: 0, glow: V1.GLOW_R, sigil: 0, pal: (m) => m.end, lift: 0 }], NOGROW = { fl: { fg: [], inst: new Float32Array(0), draws: [] }, dec: { inst: new Float32Array(0), draws: [] } };
 const thrw = (s) => { throw new Error(s); }; // a part id with no descriptor must stop the build, not fall through as a maze room
 async function main() {
-  gate.u = 1; // the undercroft is part 1 of the set piece (id = maze.rooms.length + 1) and the hall's apse is open (rooms.js roomSector): hall first, then U (ring 1 of the hall), both resident; the apse is plugged until U is drawn (stream.js partPlugs)
+  gate.u = 1; gate.a = 1; // (gate.a: the arena is part 2, id = maze.rooms.length + 2: the ramp's far end, walker respawn rule, world box; it queues behind the hall and U, resident like them) the undercroft is part 1 of the set piece (id = maze.rooms.length + 1) and the hall's apse is open (rooms.js roomSector): hall first, then U (ring 1 of the hall), both resident; the apse is plugged until U is drawn (stream.js partPlugs)
   gate.hall = 1; // the great hall is a streamed unit of this page (id = maze.rooms.length): roomAt claims it, END <-> hall is ring 1, it is resident once live (stream.js); built by `build` below (sector.hall)
   const canvas = $('c');
   const g = await initGPU(canvas);
@@ -31,8 +31,8 @@ async function main() {
   const qs = new URLSearchParams(location.search), sq = qs.get('seed'), seed = (/^\d+$/.test(sq) ? +sq : crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0, maze = gen(seed, GRID, GRID, 1), V = views(maze);
   const fp = await fieldPipes(g.device), tier = getTier(), q = Q[tier], dev = g.device, dbg = DEV && (window.__dbg = { device: dev, tier, seed, frames: 0, cells: 0, rooms: [], ev: 0, pump: 0, pumpN: 0, pumpMax: 0, preN: 0, preMax: 0, cx: [], cp: [], sn: 0, js: {}, wl: [], we: 0, jb: 0, r: 0, pre: '', why: '', d: 0, shT: 0 }); // cx: jobs cancelled (evicted while building) [room, frame, frames spent]; sn: shell builds; js: room -> job starts; wl: finished GPU-promise waits [room, stage, frames, ms]; we: the open wait; jb: the running job's meta (A1 stall probe, window.__walk diag)
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
-  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox)
-  setWorld(bnd, SPW); sdfLid(TOP, lidOf(maze)); // collision only: nothing of the walker passes the roof plane
+  const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze), ra = respawnA(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox) + U + the arena
+  setWorld(bnd, SPW, ra.p, ra.x); sdfLid(TOP, lidOf(maze)); // collision only: nothing of the walker passes the roof plane (setWorld: v1's respawn rule, past world x ra.x the arena's pose, else the maze spawn)
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)
