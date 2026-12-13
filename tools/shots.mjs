@@ -130,7 +130,7 @@ try {
   await page.exposeFunction('__harnessRej', (t) => tally.note('rej', t)); // unhandled promise rejections (page-side 'unhandledrejection' listener, survives navigations)
   await page.evaluateOnNewDocument(() => { addEventListener('unhandledrejection', (e) => { try { window.__harnessRej(String(e.reason && e.reason.stack || e.reason)); } catch {} }); });
   const cdp = await page.createCDPSession();
-  try { await cdp.send('Log.enable'); cdp.on('Log.entryAdded', ({ entry: e }) => { if (e && (e.level == 'error' || e.level == 'warning')) blogs.push(`[log:${e.source}] ${e.text}`); }); } catch {} // browser-side entries (GPU / device messages) join the same list; printed only by the per-shot log dump or a ready timeout
+  try { await cdp.send('Log.enable'); cdp.on('Log.entryAdded', ({ entry: e }) => { if (e && (e.level == 'error' || e.level == 'warning')) blogs.push(`[log:${e.source}] ${e.text}`); }); } catch {} // browser-side entries (GPU / device messages): their own list, cleared with `logs` between shots; only the ready-timeout report reads it (the per-shot log dump prints `logs` alone)
   let dsf = dsf0;
   if (tier) await page.evaluateOnNewDocument((t) => { try { localStorage.setItem('97.q', t); } catch {} }, tier); // forced tier, before the page's scripts run
   const setVp = () => cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: dsf, mobile: false });
@@ -159,7 +159,7 @@ try {
   };
   const shoot = async ({ name: n, kind, cam }) => {
     const sx = sizeSuffix(vps, [W, H]);
-    logs.length = 0;
+    logs.length = blogs.length = 0;
     // start / pause load the page with no camera flags (start screen); 'pause' then opens the pause menu through the page's __go hook (no real pointer lock)
     const tl = performance.now(); // load time = navigation start -> window.__ready (works on the release page)
     const qp = [seedList.length ? 'seed=' + seedList[0] : '', kind == 'cam' ? 'cam=' + encodeURIComponent(cam) : kind == 'pose' ? 'pose=' + encodeURIComponent(n) : '', budget ? 'b=' + budget : ''].filter(Boolean).join('&');
@@ -190,7 +190,7 @@ try {
   };
   const shootViews = async (seed) => {
     const m = gen(seed, 10, 10, 1), c = roomsOf(m), dn = (x, y, z) => evalDensityCPU(c.recs, c.n, x, y, z), V = { ...roomViews(m, dn), ...archViews(m, dn), ...extraViews(seed) }, viewNames = [...(vn || VIEWS).filter((n) => V[n] || console.log(`seed ${seed}: no ${n} view (archetype absent)`) || 0), ...tps.map((t, i) => { const c = t.split(',').map(Number); V['tp' + (i + 1)] = { name: 'tp' + (i + 1), room: m.end, position: c.slice(0, 3), yaw: c[3], pitch: c[4], fov: c[5] ?? 0.7 }; return 'tp' + (i + 1); })], r4 = (v) => +v.toFixed(4), cm = (v) => [...v.position, v.yaw, v.pitch, v.fov].map(r4), sx = sizeSuffix(vps, [W, H]);
-    logs.length = 0;
+    logs.length = blogs.length = 0;
     const tl = performance.now();
     // Same mechanism as the pose / walk page loads (see shoot, walkSeed): the wake capture starts before the navigation and runs through ready, the frames after it, the settle and frame-average waits; it is stopped (in-flight capture awaited) only right before the real screenshot, and restarted after it for the next view's teleport.
     let stopWake = keepAwake();
@@ -229,7 +229,7 @@ try {
   // --walk[=N] (needs --dev): per seed a fresh page, then the page's own walker sprints through the first N rooms of the main path (window.__walk); prints the statistics.
   const walkN = walkArg(A) || (measure.length ? 10 : 0);
   const walkSeed = async (seed) => {
-    logs.length = 0;
+    logs.length = blogs.length = 0;
     await page.goto(`${base}?seed=${seed}`, { waitUntil: 'load' });
     // A hidden page's rAF runs at ~1 Hz until something captures it: keep it observed with a tiny capture every 200 ms (from before __ready until the walk ends).
     const stopWake = keepAwake();
@@ -251,7 +251,7 @@ try {
   // --measure: per configuration (viewport + device scale factor) and seed, a fresh page, the shipped start screen until the first room is walkable, then __go('lock') (play state: the governor and the device pixel ratio apply) and the page's own walker through walkN rooms
   // of the main path (window.__walk). The hidden page is kept observed from BEFORE the navigation (a 200 ms capture), so rAF is not throttled. One `MEASURE {json}` line per configuration.
   const measureOne = async (cfg, seed, gov, old = 0, slow = 0) => { // old: the page keeps the base (distance-only) build order, ?old=1 (DEV), for the BEFORE column of walk.plugs
-    [W, H] = [cfg.w, cfg.h]; dsf = cfg.dsf; await setVp(); logs.length = 0;
+    [W, H] = [cfg.w, cfg.h]; dsf = cfg.dsf; await setVp(); logs.length = blogs.length = 0;
     const stopWake = keepAwake(), tn = performance.now();
     try {
       await page.goto(`${base}?seed=${seed}${old ? '&old=1' : ''}${slow ? '&slow=1' : ''}`, { waitUntil: 'load' });

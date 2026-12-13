@@ -151,8 +151,8 @@ export const errLines = (e) => ['UNHANDLED REJECTIONS', 'PAGE ERRORS'].map((n, i
 // logs: string[]; facts: { canvas: {w,h,cw,ch}|null, gpu: bool, adapter, ms, ready, state } | null. Pure, never throws, bounded (40 messages, 600 chars each).
 export function timeoutReport(logs, facts) {
   try {
-    const L = [], ls = Array.isArray(logs) ? logs : [];
-    L.push(`page said ${ls.length} error/warning message(s)${ls.length > 40 ? ' (first 40 shown)' : ''}${ls.length ? ':' : ''}`);
+    const L = [], all = Array.isArray(logs) ? logs : [], gp = (m) => /gpu|shader|wgsl|pipeline|validation|device|dawn/i.test(String(m)), ls = [...all.filter(gp), ...all.filter((m) => !gp(m))]; // GPU / shader messages first: a flood of console warnings cannot push them out of the 40-line cap
+    L.push(`page said ${ls.length} error/warning message(s)${ls.length > 40 ? ' (first 40 shown, GPU / shader messages first)' : ''}${ls.length ? ':' : ''}`);
     for (const m of ls.slice(0, 40)) L.push('   ' + String(m).slice(0, 600));
     if (!facts || typeof facts != 'object') { L.push('page facts: unreadable (page gone or evaluate failed)'); return L; }
     const c = facts.canvas;
