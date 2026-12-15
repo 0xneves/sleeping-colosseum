@@ -79,23 +79,25 @@ function layout() {
   for (let c = 0; c < 5; c++) kf(c);
   const qT = W[10], qP = W[11], qF = W[12], qS = W[13], sh = W[14] * sin(S[3] * 420), qA = 1 - qS, qL = 1 - qT, hu = S[48], bw = S[49], u0 = mn(1, S[3] / 0.3), dq = 1 - u0 * u0 * (3 - 2 * u0);
   // the torso set (stele halves, lintels = shoulders, head) is laid out in BODY coordinates (forward, left, up) and turned into world rows by the loop below. hu = hunch while walking, bw = the bow while holding, S[46] = the drop onto the supports
-  const pf = -3.3 * (1 - qF) + S[17] - 2 * bw, pm = S[16], py = S[9] + PY0 + (PY1 - PY0) * qP + S[10] + 0.2 * sh - 1.2 * hu - 1.5 * bw - 1.2 * dq - S[46];
-  const th = (4 + 58 * qT - 10 * hu - 16 * bw) * PI / 180 + S[10] * 0.01, c = cos(th), ay = sin(th), tw = pm * 0.05, ro = pm * 0.04 + sh * 0.01, tf = pf + c * (LL + LH), tl = pm + 2.2 * qL, tu = py + ay * (LL + LH), ws = 5.2;
+  const kn = S[1] > 4 ? ss(S[56] / 3.5) : 0; // the ending: the kneel, 0..1 over its first 3.5 s (the pelvis drops 4 m and backs off 3.5 m from the walker, the torso leans 12 deg further down (th is the angle above the horizontal), the head nods 0.35 rad, the feet draw back 7 m so the legs fold into a kneel: every limb stays inside its IK range, see scripts/giantend.test.mjs)
+  const pf = -3.3 * (1 - qF) + S[17] - 2 * bw - 3.5 * kn, pm = S[16], py = S[9] + PY0 + (PY1 - PY0) * qP + S[10] + 0.2 * sh - 1.2 * hu - 1.5 * bw - 1.2 * dq - S[46] - 4 * kn;
+  const th = (4 + 58 * qT - 10 * hu - 16 * bw - 12 * kn) * PI / 180 + S[10] * 0.01, c = cos(th), ay = sin(th), tw = pm * 0.05, ro = pm * 0.04 + sh * 0.01, tf = pf + c * (LL + LH), tl = pm + 2.2 * qL, tu = py + ay * (LL + LH), ws = 5.2;
   Q[0] = pf + c * LL / 2; Q[1] = pm; Q[2] = py + ay * LL / 2; Q[9] = pf + c * (LL + LH / 2); Q[10] = tl; Q[11] = py + ay * (LL + LH / 2); // stele lower, upper (it slides sideways and kinks while it lies broken)
   Q[3] = tw; Q[12] = tw + 0.5 * qL; Q[4] = Q[13] = 1; Q[5] = Q[14] = ro; Q[6] = Q[15] = c; Q[7] = Q[16] = 0; Q[8] = Q[17] = ay;
   for (let k = 0; k < 2; k++) { // shoulder slabs: askew and overlapping while lying, capping the stele when standing; the R one stays dropped and tilted ~30 deg
     const sd = k ? -1 : 1, q = 18 + 9 * k, dw = -0.3 + S[10] * 0.3 + 0.5 * qA * (k ? 1 : -0.5) + 2.4 * qL * k, tk = k ? mn(1, 1.3 * qT) : qT, dr = k ? 1.5 * tk * tk : -0.3 * qT, yw = (k ? -0.8 : 0.5) * qA, lq = k ? 0.1 + 0.45 * tk : 0.1;
     Q[q] = tf + c * dw; Q[q + 1] = tl + ws * sd; Q[q + 2] = tu + ay * dw - dr + sd * sh * 0.7; Q[q + 3] = 0; Q[q + 4] = 1; Q[q + 5] = -sd * lq * 3.3; Q[q + 6] = c; Q[q + 7] = yw; Q[q + 8] = ay - lq * 0.5;
   }
-  const yh = S[12], cy = cos(yh), hp = S[13] + 0.55 * qA - 0.35 * bw, cp = cos(hp), spp = sin(hp), ha = -3.2 + 5 * qS, hz = 3.4 * qS - 0.3; // head: a hood thrust out in front of the chest, turns and nods; it lolls aside while lying
+  const yh = S[12], cy = cos(yh), hp = S[13] + 0.55 * qA - 0.35 * bw - 0.35 * kn, cp = cos(hp), spp = sin(hp), ha = -3.2 + 5 * qS, hz = 3.4 * qS - 0.3; // head: a hood thrust out in front of the chest, turns and nods; it lolls aside while lying
   Q[36] = tf + c * ha + ay * hz + hu * 0.6 + bw * 1.6; Q[37] = pm; Q[38] = tu + ay * ha - c * hz - hu * 0.8 - bw * 0.8; Q[39] = sin(yh); Q[40] = cy; Q[41] = 0; Q[42] = -spp * cy; Q[43] = spp * sin(yh); Q[44] = cp;
   for (let i = 0; i < 15; i++) { const o = i * 3, a = Q[o], b = Q[o + 1], d = Q[o + 2], e = i % 3 ? 0 : 1; Q[o] = a * fx + b * lx + e * S[4]; Q[o + 1] = d; Q[o + 2] = a * fz + b * lz + e * S[5]; }
   for (let i = 0; i < 5; i++) Q[i * 9 + 1] -= SKT[i] * dq;
   S[39] = Q[37]; S[37] = Q[36]; S[38] = Q[38];
   const px = S[4] + fx * pf + lx * pm, pz = S[5] + fz * pf + lz * pm; // the pelvis (hips)
   for (let i = 0; i < 4; i++) {
-    const sd = i & 1 ? -1 : 1, o = i * 12, arm = i < 2, l = arm ? LA : LG, yaw = CT[o + 8], gx = CT[o], gz = CT[o + 1], x = CT[o + 6];
-    const ur = mn(1, mx(0, (S[3] - RA[i]) / (RB[i] - RA[i]))), gy = CT[o + 11] - SKL[i] * (1 - ur * ur * (3 - 2 * ur)) + (CT[o + 7] ? LIFT[i] * (S[1] > 1 || arm * 0.2) * pw(sin(PI * pw(x, 1.4)), 1.4) : 0), wy = gy + WY;
+    const sd = i & 1 ? -1 : 1, o = i * 12, arm = i < 2, l = arm ? LA : LG, yaw = CT[o + 8], x = CT[o + 6]; let gx = CT[o] - (arm ? 0 : fx * 7 * kn), gz = CT[o + 1] - (arm ? 0 : fz * 7 * kn);
+    if (kn && !arm) { const rr = er(gx, gz), rc = RCL[i]; if (rr > rc) { gx = CX + (gx - CX) * rc / rr; gz = gz * rc / rr; } } // a foot drawn back keeps its plinth on the flat floor
+    const ur = mn(1, mx(0, (S[3] - RA[i]) / (RB[i] - RA[i]))), gy = CT[o + 11] - SKL[i] * (1 - ur * ur * (3 - 2 * ur)) + (CT[o + 7] ? LIFT[i] * (S[1] > 1 || arm * 0.2) * pw(sin(PI * pw(x, 1.4)), 1.4) : 0) + (S[1] > 4 && i == S[62] ? 5.5 * (ss(S[56] / 2) - ss((S[56] - 2) / 3.5)) : 0), wy = gy + WY; // the ending's hand: up 5.5 m over E 0..2, down onto the floor over E 2..5.5
     let jx, jy, jz, pxx, pyy, pzz;
     if (arm) { // shoulder joint = under the outer end of its lintel; the elbow bends out (toppled column) when lying, back along the flank while rising, out a little when standing
       const jf = tf - c * 3 + ay * 5.3, ju = tu - ay * 3 - c * 5.3 - i * qT + (5 + 0.5 * i) * qL, jl = pm + sd * (ws - 1.2 - 0.3 * i); // the shoulder joint sits on the chest's front corner, below its slab
@@ -103,7 +105,7 @@ function layout() {
       const o2 = (i ? 1 : 0.3) * qL + 0.05 * qT; pxx = lx * sd * (0.9 - 0.4 * qT) + fx * o2; pyy = 0.3 * qT; pzz = lz * sd * (0.9 - 0.4 * qT) + fz * o2;
     } else { // knees tuck up when lying, point forward when standing
       jx = px + lx * 4.6 * sd; jy = py - 0.85; jz = pz + lz * 4.6 * sd;
-      pxx = fx * qP; pyy = 0.9 * (1 - qP); pzz = fz * qP;
+      pxx = fx * qP; pyy = 0.9 * (1 - qP) + 2 * kn; pzz = fz * qP;
     }
     // two equal bones joint -> elbow -> wrist, elbow toward the pole; raw distance and angle are logged for the tests
     const dx = gx - jx, dy = wy - jy, dz = gz - jz, d0 = sq(dx * dx + dy * dy + dz * dz) || 1e-9, dmx = 2 * l * DMF, dmn = 2 * l * sin(AMIN / 2), d = mn(dmx, mx(dmn, d0)), ux = dx / d0, uy = dy / d0, uz = dz / d0;
@@ -249,7 +251,7 @@ export function step(dt, wx, wy, wz) {
       S[1] = 5; S[56] = S[58] = 0; S[62] = a; S[20] = tx; S[21] = tz; S[22] = CT[o]; S[23] = CT[o + 1];
     }
   } else {
-    S[56] += dt; const o = S[62] * 12, h = ss((S[56] - 2) / 3.5); // the hand walks to its target over E 2..5.5 (layout() lifts it before and sets it down)
+    S[56] += dt; const o = S[62] * 12, h = ss(S[56] / 4.5); // the hand walks to its target over E 0..4.5 (layout() lifts it 5.5 m over E 0..2 and sets it down over E 2..5.5)
     CT[o] = S[22] + (S[20] - S[22]) * h; CT[o + 1] = S[23] + (S[21] - S[23]) * h; CT[o + 11] = G(CT[o], CT[o + 1]);
     S[49] += (1 - S[49]) * (1 - ex(-0.35 * dt)); // the bow stays on
   }
