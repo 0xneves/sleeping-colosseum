@@ -88,11 +88,24 @@ export default async (t) => {
     const gsrc = readFileSync(new URL('../src/giant.js', import.meta.url), 'utf8'); assert.equal((gsrc.match(/S\[0\] \+= /g) || []).length, 1, 'the giant clock advances in step() only (the tremor reads nothing else)');
     assert.match(main, /import \{ P, step, setWorld, settle, rc,/); assert.match(main, /import \{ tremor \} from '\.\/giantgfx\.js'/);
   });
+  await t('giantpage ending (T10, by text: the page logic is inline, factoring it would cost bytes): freeze, fade 6..9, one navigation after 9.5, clear, all inside the unpaused non-fly branch after the giant\'s frame call, reading only ST[1] and ST[56]', () => {
+    const fr = body(main, main.indexOf('const frame = (now)')), ip = fr.indexOf('if (!paused) {'), pb = body(fr, ip), fi = pb.indexOf('if (fly) {'), nf = pb.slice(pb.indexOf('} else {', fi)), gi = nf.indexOf('gFrame('), ei = nf.indexOf('const E = ST[1] > 4 ? ST[56] : -1;');
+    assert.ok(ip > 0 && gi > 0 && ei > gi, 'the ending block sits in the non-fly branch of if (!paused), after gFrame');
+    assert.ok(pb.indexOf('if (fly) {') < pb.indexOf('const E = ST[1]') && !body(pb, fi).includes('ST[56]'), 'not in the fly branch');
+    const st = [...nf.matchAll(/ST\[([^\]]+)\]/g)].map((m) => m[1]).filter((x) => x != 'GI.T'); assert.deepEqual([...new Set(st)].sort(), ['1', '56'], 'only the literals');
+    assert.match(nf, /canvas\.style\.opacity = E < 0 \? '' : mmax\(0, mmin\(1, \(9 - E\) \/ 3\)\)/, 'opacity 1 up to E = 6, linear to 0 at E = 9, cleared outside the ending');
+    assert.match(nf, /if \(E > 9\.5 && !nv\) nv = location\.href = seedUrl\(location, crypto\.getRandomValues\(new Uint32Array\(1\)\)\[0\]\)/, 'once, E > 9.5, a fresh seed');
+    assert.match(nf, /if \(E >= 0 \|\| canvas\.style\.opacity\)/, 'the style is written only while the ending runs or a fade has to be cleared');
+    assert.match(pb, /const en = ST\[1\] > 4, fw = en \? 0 : .*rt = en \? 0 : /); assert.match(pb, /cam\.yaw, !en && keys\.Space, !en && \(keys\.ShiftLeft \|\| keys\.ShiftRight\), dt\)/, 'the walker\'s input is zero in the ending');
+    assert.match(main, /if \(document\.pointerLockElement !== canvas \|\| ST\[1\] > 4\) return;/, 'mouse look is ignored');
+    assert.ok(!/setTimeout|setInterval/.test(nf), 'no timers'); assert.match(readFileSync(new URL('../template.html', import.meta.url), 'utf8'), /html,body\{[^}]*background:#000[;}]/, 'black behind the canvas');
+  });
   await t('giantpage release: the release build ships the giant (sim, wrapper, gfx, shader) with collision and tremor, none of the DEV entries (v1\'s list, v2\'s names); the dev build still has them', () => {
     const r = build(), h = readFileSync(new URL('../dist/.giantpage.html', import.meta.url), 'utf8');
     assert.equal(r.status, 0, r.stderr); assert.ok(/total .*\(release/.test(r.stdout), r.stdout.slice(-200));
     for (const m of ['giant.js', 'giantw.js', 'giantgfx.js', 'giantsh.js']) assert.ok(new RegExp('src/' + m + ': [1-9]\\d*').test(r.stdout), m + ' is in the bundle');
     for (const bad of [/__bench/, /__dbg/, /__off/, /__dtry/, /["']dbg["']/, /\bFRZ\b/, /\bEVN\b/, /\bHTOP\b/, /\bNEAR\b/]) assert.ok(!bad.test(h), String(bad) + ' must not ship'); // (the harness hooks __tp / __go / __gs / __ready are shipped by design since the hall slices)
+    assert.ok(/ST\[1\]>4/.test(h.replace(/\s/g, '')) || /\[1\] ?> ?4/.test(h), 'the ending freeze ships'); assert.ok(/\[1\]>4\?\w+\[56\]:-1;/.test(h) && /\.style\.opacity=\w+<0\?"":/.test(h) && /\w+>9\.5&&!\w+&&\(\w+=location\.href=\w+\(location,crypto\.getRandomValues\(new Uint32Array\(1\)\)\[0\]\)\)/.test(h), 'the fade and the once-guarded navigation ship (minified shape)'); assert.ok(!/<[^>]*>[^<]*(game over|the end|you win)[^<]*</i.test(h), 'no words added');
     const d = build('--dev'), hd = readFileSync(new URL('../dist/.giantpage.html', import.meta.url), 'utf8');
     assert.equal(d.status, 0, d.stderr); assert.ok(/\bFRZ\b/.test(hd) && /__dbg/.test(hd) && hd.length > h.length, 'the dev build keeps the DEV slots'); build(); // leave the release build in the scratch file
   });

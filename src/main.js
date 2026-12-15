@@ -115,7 +115,7 @@ async function main() {
   document.addEventListener('pointerlockerror', () => go('idle')); // a refused lock (browsers whose requestPointerLock returns no promise): the paused menu falls to the click prompt
   document.addEventListener('pointerlockchange', () => go(document.pointerLockElement ? 'lock' : 'unlock'));
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas) return;
+    if (document.pointerLockElement !== canvas || ST[1] > 4) return; // the ending (giant mode 5) freezes the look
     L[0] += e.movementX * 0.0025;
     L[3] = mmax(-1.5, mmin(1.5, L[3] - e.movementY * 0.0025));
   });
@@ -163,7 +163,7 @@ async function main() {
     const s = [...a].sort((x, y) => x - y), av = (l) => l.length ? l.reduce((x, y) => x + y, 0) / l.length : null;
     return { mean: av(a), p50: s[n >> 1], p95: s[mmin(n - 1, mround(n * 0.95))], worst: s[n - 1], gpu: av(gs), gpuN: gs.length, ts: !!g.ts, n: gv.n, w: canvas.width, h: canvas.height };
   };
-  const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, paused = +!dbgc, gl = 0, TR = new Float64Array(3); // paused: a menu is open (true = simulation frozen, rendering continues)
+  const iv = []; let gv = GOV0, pd = 0, ivs = 0, ready = 0, busy = 0, nv = 0, paused = +!dbgc, gl = 0, TR = new Float64Array(3); // paused: a menu is open (true = simulation frozen, rendering continues)
   const resize = () => {
     if (DEV && window.__off) return [canvas.width, canvas.height] = [canvas.clientWidth, canvas.clientHeight].map((v) => mmax(1, mround(v * (st == 1 ? devicePixelRatio || 1 : 1) * q.scale))); // bench: pre-governor sizing
     const p = st == 1; // a menu is open: ratio 1 keeps the title scene at 60 fps on Retina
@@ -201,12 +201,15 @@ async function main() {
     if (!paused) {
       for (let i = 0; i < 6; i += 3) L[i + 1] = lp(L[i + 1], L[i], dt, 0.02), L[i + 2] = lp(L[i + 2], L[i + 1], dt, 0.02);
       cam.yaw = L[2]; cam.pitch = L[5];
-      const fw = kd('KeyW', 'ArrowUp') - kd('KeyS', 'ArrowDown'), rt = kd('KeyD', 'ArrowRight') - kd('KeyA', 'ArrowLeft'), cy = mcos(cam.yaw), sy = msin(cam.yaw);
+      const en = ST[1] > 4, fw = en ? 0 : kd('KeyW', 'ArrowUp') - kd('KeyS', 'ArrowDown'), rt = en ? 0 : kd('KeyD', 'ArrowRight') - kd('KeyA', 'ArrowLeft'), cy = mcos(cam.yaw), sy = msin(cam.yaw);
       if (fly) {
         if (DEV) { const s = dt * (keys.ShiftLeft ? 12 : 4); cam.p[0] += (cy * fw - sy * rt) * s; cam.p[1] += (kd('KeyE') - kd('KeyQ')) * s; cam.p[2] += (sy * fw + cy * rt) * s; }
       } else {
-        sr0 && step(fw, rt, cam.yaw, keys.Space, keys.ShiftLeft || keys.ShiftRight, dt); // the walker waits (menu / title) until its room and ring 1 are drawable
+        sr0 && step(fw, rt, cam.yaw, !en && keys.Space, !en && (keys.ShiftLeft || keys.ShiftRight), dt); // the walker waits (menu / title) until its room and ring 1 are drawable
         gl = gFrame(dt, P, settle, sr0 && rooms.has(aid) && P[0] - gD[0] > 60, rc); // the giant (giantw.frame = v1 main.js 154-161): only while the arena is drawn and the walker is past hall-local x 60 (nothing runs in the maze or the hall); it pushes the walker out of it, a respawn resets it; a paused page never reaches this branch
+        const E = ST[1] > 4 ? ST[56] : -1; // the wordless ending (giant mode 5, clock E in s): the screen fades to black over E 6..9 (the page background is black), then a new maze loads; a respawn leaves the mode and clears the fade
+        if (E > 9.5 && !nv) nv = location.href = seedUrl(location, crypto.getRandomValues(new Uint32Array(1))[0]);
+        if (E >= 0 || canvas.style.opacity) canvas.style.opacity = E < 0 ? '' : mmax(0, mmin(1, (9 - E) / 3));
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);
