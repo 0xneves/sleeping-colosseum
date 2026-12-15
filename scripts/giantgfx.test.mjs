@@ -100,7 +100,7 @@ export default async (t) => {
     for (const [b, n, k] of [[17, 'GU', 'var<uniform>'], [18, 'GSM', 'var'], [19, 'GV', 'var<storage,read>'], [20, 'GX', 'var<storage,read>']]) assert.ok(sh.includes(`@group(0)@binding(${b}) ${k} ${n}`), 'giantsh binding ' + b);
     const all = SOLID_WGSL.replace(/\/\/[^\n]*/g, ''); for (const b of [17, 18, 19, 20]) assert.ok(!new RegExp(`@binding\\(${b}\\)`).test(all), 'binding ' + b + ' is free in the scene module');
     assert.deepEqual(gx.PMB.filter((b) => b > 16), [17, 18]); assert.deepEqual(gx.PDB.filter((b) => b > 16), [17, 18]);
-    assert.ok(/res: \[\[17, gub\], \[18, tv\]\]/.test(js) && js.includes('e(19, vb), e(20, xb)') && js.includes('e(0, sub), e(19, vb), e(20, xb)'), 'giantgfx entries');
+    assert.ok(/get res\(\) \{ return \[\[17, gub\], \[18, tv \|\| dv\]\]; \}/.test(js) && js.includes('e(19, vb), e(20, xb)') && js.includes('e(0, sub), e(19, vb), e(20, xb)'), 'giantgfx entries');
     assert.ok(js.includes('mkBuf(device, 80, U.UNIFORM') && js.includes('GU = new Float32Array(20)') && sh.includes('struct GS{lm:mat4x4<f32>,on:V4}'), 'GU = 16 + 4 floats = 80 B');
     assert.ok(js.includes('sub = mkBuf(device, 352,') && /UB = 352/.test(rj), 'the shadow pass uniform is as large as the shaders\' struct U (render.js UB)');
     assert.ok(rj.includes('...gx.res]') && rj.includes('gx.bind(ce)') && rj.includes('gx.bind(0)') && rj.includes('gx.pre(enc,') && rj.includes('gx.draw(pass)') && rj.includes('gx.dust(pass)'), 'render.js hooks');

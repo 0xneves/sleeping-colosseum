@@ -86,10 +86,16 @@ function flora() {
 }
 const res = (h) => clamp(ceil(4 * h), 4, 26);
 // all masses -> {vb Float32Array, ib Uint32Array}. Uses the DORMANT pose (reset) for the moss that grew while the giant lay down: du = world up in each mass's local frame.
-export function genMesh() {
-  reset(); DU = []; V = []; F = [];
+// G5: split in two so the page can build the mesh late and in slices. prep() is the only part that touches the giant's simulation (reset, a 17 s seek, reset: the dormant and the standing pose -> DU, DD): the page runs it at load, before anything seeks the giant; mesh() is pure of the simulation
+// and yields after every mass (the page pumps one mass per frame when the arena part is built); genMesh() = both, run to the end (the same bytes as before).
+function prep() {
+  reset(); DU = [];
   for (let m = 0; m < NM; m++) DU.push([RM[m * 9 + 1], RM[m * 9 + 4], RM[m * 9 + 7]]);
   seek(17, 84.5, 5.8, 0); DD = DU.map((_, m) => [RM[m * 9 + 1], RM[m * 9 + 4], RM[m * 9 + 7]]); reset(); // faces that look down in the standing pose (under overhangs) get darker
+}
+export function genMesh() { prep(); const it = mesh(); let r; while (!(r = it.next()).done); return r.value; }
+function* mesh() {
+  V = []; F = [];
   for (M = 0; M < NM; M++) {
     const m = M, [hx, hy, hz, tp, kd, sd, br] = SH.subarray(m * 8, m * 8 + 7), r = rng(sd + 1), ta = (y) => tp < 1 ? 1 + (tp - 1) * (y + hy) / (2 * hy) : 1 + (1 / tp - 1) * (hy - y) / (2 * hy), bone = m > 4 && (m - 5) % 3 < 2;
     KD = m < 2 ? 2 : kd == 1 && bone ? 1 : 0; SEED = sd;
@@ -119,6 +125,7 @@ export function genMesh() {
       const h = [hx, hy, hz], du = DU[m].map(abs), k = du.indexOf(max(...du)), sg = DU[m][k] > 0 ? -1 : 1, o = (k + 1) % 3, o2 = (k + 2) % 3; KD = 0;
       for (let i = 0; i < 4; i++) { const w = [0, 0, 0].map(() => (0.5 + 0.6 * r()) * (m < 5 ? 1.2 : 1.1)), c = [0, 0, 0]; c[k] = sg * (h[k] + 0.3 - w[k]); c[o] = (r() * 2 - 1) * max(0, h[o] - w[o]) * 0.9; c[o2] = (r() * 2 - 1) * max(0, h[o2] - w[o2]) * 0.9; piece(8 + i, w, [1, 1], 0.25, 0, 1, [3, 3, 3], c, 0, 0x81 << (i & 1), 0.7); }
     }
+    yield;
   }
   flora();
   return { vb: new Float32Array(V), ib: new Uint32Array(F), nv: V.length / NV };
@@ -163,22 +170,41 @@ export function tremor(out, T, x, z) {
 // PMB / PDB = the shared scene bindings (render.js `ce` + 17, 18) the giant's colour pipelines read statically (auto layouts: a bind group holds exactly those): vg + fg reach the scene's shade (u, T, S, SM, CS, DT, SC, OP, RP, sg, SMH) and gsm (GU, GSM); vd + fd reach msb (u, SM, CS, SMH) and gsm.
 export const PMB = [0, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18], PDB = [0, 8, 9, 16, 17, 18];
 export function makeGiantGfx(device, mod, HDR) {
-  const U = GPUBufferUsage, m = genMesh(), GU = new Float32Array(20), XC = new Float32Array(X.length); // GU: giant light matrix + [on, clock T, wake time] (binding 17); sub: the shadow pass's own scene uniform (struct U is 352 B; only vp, the first 16 floats of GU, is read)
-  const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 352, U.UNIFORM | U.COPY_DST), vb = mkBuf(device, m.vb.byteLength, U.STORAGE, m.vb), ib = mkBuf(device, m.ib.byteLength, U.INDEX, m.ib), xb = mkBuf(device, 1180, U.STORAGE | U.COPY_DST);
+  const U = GPUBufferUsage, GU = new Float32Array(20), XC = new Float32Array(X.length); // GU: giant light matrix + [on, clock T, wake time] (binding 17); sub: the shadow pass's own scene uniform (struct U is 352 B; only vp, the first 16 floats of GU, is read)
+  prep(); // the only simulation touch (see genMesh): at load, so the dormant / standing poses are taken before anything seeks the giant
+  const gub = mkBuf(device, 80, U.UNIFORM | U.COPY_DST), sub = mkBuf(device, 352, U.UNIFORM | U.COPY_DST), xb = mkBuf(device, 1180, U.STORAGE | U.COPY_DST);
   device.queue.writeBuffer(xb, 636, SH);
-  const tx = device.createTexture({ size: [SZ, SZ], format: 'depth16unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), tv = tx.createView();
+  // G5, lazy: the 2048^2 shadow map (8 MiB), the mesh (about 100 ms of CPU) and its buffers (1.6 MB) are made when the arena part is first built (make(), render.js add), the mesh one mass per frame; a visitor who never gets there pays none of it.
+  // Until then binding 18 of every scene bind group is a 1x1 placeholder (only the arena part's fragments read the giant map, behind arn() and GU.on.x, and the arena part is bound to the real one).
+  const dv = device.createTexture({ size: [1, 1], format: 'depth16unorm', usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
+  let tv, it, mh, vb, ib, bgs, dp, cx = 0, bgm, bgd, on = 0, t0 = 0; // tv: the real shadow view (after make); it: the mesh generator in flight; mh: the finished mesh; cx: the arena part's bindings (0 = none)
   const rp = (v, f, o) => device.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: v }, fragment: f ? { module: mod, entryPoint: f, targets: [{ format: HDR, blend: o.blend }] } : undefined, ...o.p }); // v / f = WGSL entries
   const pm = rp('vg', 'fg', { p: { primitive: { cullMode: 'back' }, multisample: { count: 4 }, depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' } } });
   const ps = rp('vg', 0, { p: { depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 3 } } });
   const pd = rp('vd', 'fd', { blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } }, p: { multisample: { count: 4 }, depthStencil: { format: 'depth16unorm', depthWriteEnabled: false, depthCompare: 'less-equal' } } }); // dust: lit matte chips + dust, alpha blended (fd)
-  const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bg = (p, en) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: en }), bgs = bg(ps, [e(0, sub), e(19, vb), e(20, xb)]);
-  const dp = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
-  let bgm, bgd, on = 0, t0 = 0;
+  const e = (b, r) => ({ binding: b, resource: r.size ? { buffer: r } : r }), bg = (p, en) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: en });
+  const mk = () => { // the colour / dust bind groups need both the arena's bindings and the finished mesh; whichever comes last builds them. No arena part (0) or no mesh yet: nothing is drawn
+    const f = (l) => cx && cx.filter((c) => l.includes(c[0])).map((c) => e(c[0], c[1]));
+    bgm = cx && mh ? bg(pm, [...f(PMB), e(19, vb), e(20, xb)]) : 0; bgd = cx && mh ? bg(pd, [...f(PDB), e(20, xb)]) : 0;
+  };
+  const fin = (r) => { // the mesh is complete: its buffers and the shadow pass's bind group
+    mh = r; it = 0; vb = mkBuf(device, mh.vb.byteLength, U.STORAGE, mh.vb); ib = mkBuf(device, mh.ib.byteLength, U.INDEX, mh.ib); bgs = bg(ps, [e(0, sub), e(19, vb), e(20, xb)]); mk();
+  };
+  const pump = (all) => { let r; do r = it.next(); while (all && !r.done); r.done && fin(r.value); }; // one mass (or, all: the rest) of the mesh
   return {
-    res: [[17, gub], [18, tv]], // appended to every scene pipeline's shared bindings (the scene's moon visibility reads the giant shadow)
-    bind(ce) { const f = (l) => ce.filter((c) => l.includes(c[0])).map((c) => e(c[0], c[1])); bgm = ce && bg(pm, [...f(PMB), e(19, vb), e(20, xb)]); bgd = ce && bg(pd, [...f(PDB), e(20, xb)]); }, // ce = the ARENA part's shared bindings (its own sg / density / openness: the giant is shaded with the arena's look); 0 = the arena is gone: nothing is drawn
+    get res() { return [[17, gub], [18, tv || dv]]; }, // appended to every scene pipeline's shared bindings (the scene's moon visibility reads the giant shadow): the placeholder before the arena part is built (make), the real map for the arena part
+    // the arena part is being built (render.js add, before its bindings are collected): create the shadow map, start the mesh. Once.
+    make() {
+      if (tv) return;
+      tv = device.createTexture({ size: [SZ, SZ], format: 'depth16unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView();
+      dp = { colorAttachments: [], depthStencilAttachment: { view: tv, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
+      it = mesh();
+    },
+    bind(c) { cx = c; mk(); }, // c = the ARENA part's shared bindings (its own sg / density / openness: the giant is shaded with the arena's look); 0 = the arena is gone: nothing is drawn
     // before the scene pass: re-render the giant shadow when a mass moved (or the giant just came on); upload clock + footfalls for the dust. go = the arena is drawn and the camera is past hall-local x 60. Nothing at all otherwise (no pass, no upload).
+    // Mesh in flight: one mass per frame; if the giant may already be seen (go) the rest is built now (a one-off hitch instead of an arena without its giant).
     pre(enc, go) {
+      it && pump(go && cx);
       const o = +!!(go && bgm), mv = o != on; let mx = mv;
       if (ST[1] == 1) t0 = ST[0] - ST[3] * 15.8; else if (!ST[1]) t0 = 1e9; else if (t0 > 1e8) t0 = 0; // the wake time (the rise lasts 15.8 s); asleep: no grit; a giant first seen already awake (a harness seek: giant.js seek wakes it at t 0) woke at 0
       on = o; GU[16] = o; GU[17] = ST[0]; GU[18] = t0;
@@ -188,13 +214,13 @@ export function makeGiantGfx(device, mod, HDR) {
         if (mx) {
           fitShadow(GU, P, D);
           device.queue.writeBuffer(xb, 0, P); device.queue.writeBuffer(sub, 0, GU, 0, 16);
-          const p = enc.beginRenderPass(dp); p.setPipeline(ps); p.setBindGroup(0, bgs); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(m.ib.length); p.end();
+          const p = enc.beginRenderPass(dp); p.setPipeline(ps); p.setBindGroup(0, bgs); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(mh.ib.length); p.end();
         }
         device.queue.writeBuffer(xb, 476, events());
       }
       (o || mv) && device.queue.writeBuffer(gub, 0, GU);
     },
-    draw(pass) { if (on) { pass.setPipeline(pm); pass.setBindGroup(0, bgm); pass.setIndexBuffer(ib, 'uint32'); pass.drawIndexed(m.ib.length); } },
+    draw(pass) { if (on) { pass.setPipeline(pm); pass.setBindGroup(0, bgm); pass.setIndexBuffer(ib, 'uint32'); pass.drawIndexed(mh.ib.length); } },
     dust(pass) { if (on) { pass.setPipeline(pd); pass.setBindGroup(0, bgd); pass.draw(6, 212); } }, // after the sky: 48 debris + 8 x 20 shards and puffs + 4 contact shadows
   };
 }

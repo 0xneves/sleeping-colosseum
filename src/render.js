@@ -53,7 +53,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
   const smt = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
   const smh = device.createTexture({ size: [SMS, SMS], format: 'depth16unorm', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }), smhv = smh.createView(); // the great hall's own shadow map (same size: Q.sm^2 x 2 B more GPU memory)
   const smv = smt.createView(), cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
-  const gx = makeGiantGfx(device, mod, HDR); // the giant's own pipelines, mesh and 2048^2 shadow map: built once at load (a pass only runs while the arena is drawn and the camera is in it)
+  const gx = makeGiantGfx(device, mod, HDR); // the giant's own pipelines at load; its mesh and 2048^2 shadow map when the arena part is first built (gx.make) (a pass only runs while the arena is drawn and the camera is in it)
   const PG = plantGeo(), DG = decorGeo(), pgb = sb(PG.geo), dgb = sb(DG.geo), dr = (pass, d) => { for (const [n, f, c, i] of d) c && pass.draw(n, c, f, i); }; // shared plant / rubble geometry; instanced draws [vertexCount, firstVertex, instanceCount, firstInstance]
   const U = new Float32Array(UB / 4), NOHF = [1, 1, -1, -1], R = new Map(), pbuf = mkBuf(device, 2048, BU.STORAGE | BU.COPY_DST);
   let lm = lightMatrix(MOON, [[-63.4, -2.2, -40.2], [156.9, 22.2, 40.9]]), dirty = 1, np = 0, wk = '', hk = '', hbx = 0, lh = lm, hd = 1, hp = 0, ng = 0, gs = 0; // lm = the maze window's light matrix (maze map: every room but the set piece); hbx / lh = the set piece's own window box and light matrix; hd / hp = bitmasks over the parts (bit i = part i): hd "the set-piece map needs rendering" (only part meshes are drawn into it), hp the part is drawable (part 0, the hall: its beam motes are drawn)
@@ -80,6 +80,7 @@ export async function makeRenderer({ device, ctx, format, ts }, canvas, q) {
     const sg = mkBuf(device, 64, BU.UNIFORM, new Float32Array([...sgData(sec, z0, n), s, 0, 0, 0])), ib = sb(mesh.idx), pb = mkBuf(device, Math.max(prims.byteLength, 16), BU.STORAGE, prims);
     const on = sec.dims.map((d) => Math.round(d * sec.vox / sec.os)), ot = device.createTexture({ size: on, dimension: '3d', format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: ot }, op, { bytesPerRow: on[0] * 4, rowsPerImage: on[1] }, on);
+    pt == 2 && gx.make(); // the arena part: the giant's shadow map and mesh are created now (once), before gx.res is read
     const ce = [[0, ub], [1, pb], [2, tex], [3, smp], [8, smv], [9, cmp], [10, dt.createView()], [11, lin], [12, ot.createView()], [13, rpb], [15, sg], [16, smhv], ...gx.res]; // bindings shared by every scene pipeline (17, 18: the giant's uniform and shadow map, read by the scene's shade)
     const ibuf = sb(dec.inst.length ? dec.inst : new Float32Array(12)), fib = sb(fl.inst.length ? fl.inst : new Float32Array(12)), pick = (...k) => ce.filter((c) => k.includes(c[0])); // an empty storage binding is invalid: one dummy instance, never drawn (count 0)
     pt >= 0 && (hp |= 1 << pt, hfix());
