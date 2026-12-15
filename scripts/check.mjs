@@ -216,6 +216,7 @@ await suite('./arena-walk.test.mjs');
 await suite('./giant.test.mjs');
 await suite('./giantgfx.test.mjs');
 await suite('./giantw.test.mjs');
+await suite('./giantend.test.mjs');
 await suite('./giantwalk.test.mjs');
 await suite('./giantflow.test.mjs');
 await suite('./giantpage.test.mjs');

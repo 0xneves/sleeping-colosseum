@@ -95,7 +95,9 @@ export const sim = (w, secs, o = {}) => {
       for (let i = 0; i < 4; i++) r.mouth = Math.min(r.mouth, hy(X[(7 + 3 * i) * 7] - MOUTH[0], X[(7 + 3 * i) * 7 + 2] - MOUTH[2]) - hy(SH[(7 + 3 * i) * 8], SH[(7 + 3 * i) * 8 + 2]));
     }
     if (mode == 3 && !ST[I.FRZ]) r.noFoot = Math.max(r.noFoot, t - tEv); else tEv = t;
-    if (mode == 4 && pmode != 4) tHold = t; pmode = mode;
+    if (mode == 4 && pmode != 4) tHold = t;
+    if (mode == 5 && pmode != 5) { const e5 = Math.atan2(P[2] - D[2] - ST[I.OZ], P[0] - D[0] - ST[I.OX]) - ST[I.H]; r.err5 = Math.abs(e5 - TAU * Math.round(e5 / TAU)); r.pm5 = pmode; } // the ending (mode 5) is one way: how well it faced the walker, and from which mode, at the moment it began
+    pmode = mode;
     if (k % 10 == 0 && mode >= 2) { // the giant's body (pelvis origin, local) and every plinth footprint corner inside the flat floor of the field; penetration of the sampled masses into the field
       r.org = Math.max(r.org, erl(ST[I.OX], ST[I.OZ]));
       for (let i = 0; i < 4; i++) { const b = 7 + 3 * i, R = quat(b); for (const [a, c] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) { const x = X[b * 7] + R[0][0] * a * SH[b * 8] + R[2][0] * c * SH[b * 8 + 2], z = X[b * 7 + 2] + R[0][2] * a * SH[b * 8] + R[2][2] * c * SH[b * 8 + 2]; if (!(F.at(x + 0.25, z + 0.25) || F.at(x - 0.25, z + 0.25) || F.at(x + 0.25, z - 0.25) || F.at(x - 0.25, z - 0.25))) { r.foot++; r.footAt ??= [x.toFixed(1), z.toFixed(1), er(x, z).toFixed(2), mode, (k * DT).toFixed(0)]; } r.out = Math.max(r.out, er(x, z)); } }
@@ -136,7 +138,9 @@ const bad = (r, o) => {
   if (r.air > LIM.airStep) f.push('airborne ' + r.air.toFixed(1) + ' s'); if (r.airRise > LIM.airRise) f.push('airborne in the rise ' + r.airRise.toFixed(1) + ' s'); if (r.noFoot > LIM.noFoot) f.push('walking without a step for ' + r.noFoot.toFixed(1) + ' s');
   if (r.above > LIM.above) f.push('mass ' + r.whoA + ' in the field by ' + r.above.toFixed(2) + ' m'); if (r.below > LIM.below) f.push('below the floor by ' + r.below.toFixed(2)); if (r.belowR > LIM.belowR) f.push('buried (dormant / rise) by ' + r.belowR.toFixed(2));
   if (r.mouth < 2.9) f.push('plinth within ' + r.mouth.toFixed(1) + ' m of the respawn point'); if (r.ov) f.push('walker overlapped x' + r.ov); if (!r.esc) f.push('no escape path'); if (r.jump) f.push('walker thrown ' + r.jump + ' times'); if (r.world) f.push('walker out of the world x' + r.world); if (r.bad > LIM.bad) f.push('unresolved frames ' + r.bad);
-  if (r.mode != 4) f.push('ends in mode ' + r.mode); else if (r.holdFor < LIM.hold) f.push('holds only ' + r.holdFor.toFixed(1) + ' s'); if (r.err > LIM.err) f.push('faces ' + (r.err * 57.3).toFixed(1) + ' deg off');
+  // the end state is the hold (mode 4: held >= 20 s, facing the walker) or, when the walker stood nearer than 4 m for 0.4 s, the ending (mode 5, one way: the giant kneels and no longer follows the walker, so it must have been facing it, from a hold, when it began)
+  if (r.mode == 5) { if (r.pm5 != 4) f.push('the ending began from mode ' + r.pm5); if (r.err5 > LIM.err) f.push('the ending began ' + (r.err5 * 57.3).toFixed(1) + ' deg off the walker'); }
+  else { if (r.mode != 4) f.push('ends in mode ' + r.mode); else if (r.holdFor < LIM.hold) f.push('holds only ' + r.holdFor.toFixed(1) + ' s'); if (r.err > LIM.err) f.push('faces ' + (r.err * 57.3).toFixed(1) + ' deg off'); }
   return f;
 };
 const worst = (A, k) => A.reduce((m, r) => Math.max(m, r[k]), 0);

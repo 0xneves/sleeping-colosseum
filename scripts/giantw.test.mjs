@@ -13,9 +13,9 @@ const snap = () => Buffer.concat([X, ST, LIMB, EV].map((a) => Buffer.from(a.buff
 const f32 = Math.fround;
 
 export default async (t) => {
-  await t('giant.js is pinned: sha256 of src/giant.js = the v1 module (97kb-giant@c3b3e4d); a difference for v2 goes into giantw.js, not into this file', () => {
+  await t('giant.js is pinned: sha256 of src/giant.js = the v1 module (97kb-giant@c3b3e4d) plus v2 slice G6 (the ending, mode 5); other differences for v2 go into giantw.js, not into this file', () => {
     const h = createHash('sha256').update(readFileSync(new URL('../src/giant.js', import.meta.url))).digest('hex');
-    assert.equal(h, '60db4de4b0da42d7cdf620419a89efcf6a9092274dc60858becca333345f8d9d');
+    assert.equal(h, '9e485e687c939eab8067fd1c17e6706e9d88964d1c5b57fad4b8a5af06d46276');
   });
   await t('giantw: re-exports the very arrays of giant.js, adds no export to giant.js and changes no state shape', () => {
     assert.deepEqual(Object.keys(g).sort(), ['EV', 'I', 'IKA', 'JLIM', 'LIMB', 'RM', 'SH', 'ST', 'X', 'arenaGround', 'collide', 'near', 'reset', 'seek', 'setGround', 'step']);

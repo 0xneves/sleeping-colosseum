@@ -235,6 +235,7 @@ export default async (t) => {
     }
     assert.ok(seen > 6 && Math.hypot(ST[I.OX] - 119.5, ST[I.OZ]) > 3, 'it advanced');
     assert.equal(bad, 0, 'plants within 3 m of a walker who walks up to it');
+    assert.equal(ST[I.MODE], 5, 'the walker who stays under 4 m of the holding giant ends in the one-way ending (it was 4 before the ending existed)');
     g.reset();
   });
 
@@ -281,7 +282,7 @@ export default async (t) => {
     let worst = 0;
     for (let a = 0; a < 12; a++) {
       const th = a * Math.PI / 6, w = [108 + 20.5 * Math.cos(th), 20.5 * Math.sin(th) / E];
-      g.reset(); for (let k = 0; k < 60 * 100; k++) { g.step(DT, w[0], FA, w[1]); for (let i = 0; i < 4; i++) worst = Math.max(worst, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E)); }
+      g.reset(); for (let k = 0; k < 60 * 100; k++) { g.step(DT, w[0], FA, w[1]); for (let i = 0; i < 4; i++) worst = Math.max(worst, Math.hypot(LIMB[i * 12] - 108, LIMB[i * 12 + 1] * E)); if (ST[I.MODE] == 5) g.reset(); } // mode 5 (the ending) is one way and static: start the giant over so the walkers keep testing a giant that moves
       assert.ok(finite());
     }
     assert.ok(worst <= 22 + 1e-6, 'contact r ' + worst);
@@ -307,6 +308,7 @@ export default async (t) => {
       const r = g.collide(p, REG); assert.ok(r == 0 || ST[I.FRZ] >= 0);
       g.step(DT, p[0], p[1], p[2]); frozen += ST[I.FRZ]; if (ST[I.P] >= 1) minClr = Math.min(minClr, clear(p));
       moved += ST[I.SWL] >= 0 ? 1 : 0;
+      if (ST[I.MODE] == 5) { g.reset(); p[0] = 88.4; p[2] = -6.3; } // a walker who stays under 4 m begins the one-way ending (the giant stops moving): start the chase over, so the giant keeps moving for the whole 120 s
     }
     assert.ok(moved > 600 && frozen > 30, 'the giant moved ' + moved + ' frames and froze ' + frozen); assert.ok(minClr >= -0.005, 'walker overlapped by ' + minClr);
     g.reset();

@@ -47,6 +47,7 @@ const er = (x, z) => sq((x - CX) * (x - CX) + z * E * z * E); // the floor ring 
 export function arenaGround(x, z) { const r = er(x, z); return r <= 25 ? 5.8 : 5.8 + 0.33 * mn(18, cei((r - 25) / 1.01)); }
 export const setGround = (f) => { G = f; };
 // HOT: everything below until the matching END marker must not allocate and takes no double arguments (V8 boxes those at calls it does not inline): inputs and results travel in S, CT, W.
+function ss(u) { u = u < 0 ? 0 : u > 1 ? 1 : u; return u * u * u * (u * (6 * u - 15) + 10); } // smootherstep
 // knot channel c at P = S[3] -> W[10 + c] (smootherstep between knots)
 function kf(c) {
   const o = KO[c], n = KT[o]; let k = 1; const x = S[3];
@@ -184,7 +185,7 @@ export function step(dt, wx, wy, wz) {
   S[0] += dt; S[24] = wx; S[43] = wy; S[25] = wz;
   const mode = S[1];
   let dm = dt;
-  if (mode > 0 && cl()) dm = 0;
+  if (mode > 0 && mode < 5 && cl()) dm = 0; // mode 5 (the ending) is never frozen: its clock S[56] must run
   if (mode == 1) { let hv = 0; for (let k = 0; k < 4; k++) { const i = RS[k][0], o = i * 12; if (CT[o + 7] && CT[o + 6] >= 0.8 && (CT[o + 4] - wx) * (CT[o + 4] - wx) + (CT[o + 5] - wz) * (CT[o + 5] - wz) < 13.7) hv = 1; } S[55] = hv ? S[55] + dt : 0; if (hv && S[55] < 1.5) dm = 0; } // hover above a landing spot near the walker, at most 1.5 s
   S[28] = dm ? 0 : 1; S[58] = dm ? mx(0, S[58] - dt * 0.25) : S[58] + dt; // S[58]: pressure = how long the safety rule has held it still (decays slowly): collide shoves the walker clear from 1 s on
   if (!dm) S[7] = S[8] = S[18] = S[19] = 0;
@@ -199,7 +200,7 @@ export function step(dt, wx, wy, wz) {
       if (x >= 1) plant(i);
     }
     if (S[3] >= 1) { S[1] = 2; S[27] = 0; S[11] -= 2.5; } // the final lift ends with a sag: the whole body (lintels, head) settles
-  } else {
+  } else if (mode < 5) {
     S[27] += dm;
     const bx = at2(wz - S[5], wx - S[4]), err = bx - S[6] - TAU * rnd((bx - S[6]) / TAU), hb = at2(wz - S[38], wx - S[37]), dist = sq((wx - S[37]) * (wx - S[37]) + (wz - S[38]) * (wz - S[38]));
     nr();
@@ -237,6 +238,20 @@ export function step(dt, wx, wy, wz) {
     const sw = S[26], nx = sw >= 0 && CT[sw * 12 + 6] < 0.55 ? sw : ORD[S[31] & 3], on = S[34] || sw >= 0, sd = nx & 1 ? -1 : 1;
     S[52] += (12.25 * ((on ? -2.3 * sd : 1.4 * sin(S[0] * 0.5)) - S[16]) - 7 * S[52]) * dm; S[16] += S[52] * dm; S[47] += (12.25 * ((on ? 1.5 : 0) - S[46]) - 7 * S[47]) * dm; S[46] += S[47] * dm;
     S[48] += ((S[1] == 3) - S[48]) * (1 - ex(-1 * dm)); S[49] += ((S[1] == 4 && S[48] < 0.15) - S[49]) * (1 - ex(-0.35 * dm)); S[53] += (12.25 * ((on ? (nx < 2 ? -1.3 : 1.2) : 0) - S[17]) - 7 * S[53]) * dm; S[17] += S[53] * dm;
+    // THE ENDING (mode 5, one way, only reset() leaves it): holding with the walker nearer than 4 m for 0.4 s running. S[56] = that dwell (mode 4), then the ending clock in seconds from 0 (the page reads ST[1] > 4 and ST[56]); S[62] = the hand that goes down (the one nearer to the walker), S[20..21] its target, S[22..23] where it stood
+    S[56] = S[1] == 4 && S[30] < 4 ? S[56] + dt : 0;
+    if (S[56] > 0.4) {
+      const a = (CT[0] - wx) * (CT[0] - wx) + (CT[1] - wz) * (CT[1] - wz) < (CT[12] - wx) * (CT[12] - wx) + (CT[13] - wz) * (CT[13] - wz) ? 0 : 1, o = a * 12;
+      let dx = CT[o] - wx, dz = CT[o + 1] - wz, dd = sq(dx * dx + dz * dz);
+      if (dd < 0.1) { dx = S[4] - wx; dz = S[5] - wz; dd = sq(dx * dx + dz * dz) || 1; }
+      let tx = wx + dx / dd * 6.8, tz = wz + dz / dd * 6.8; const rr = er(tx, tz), rc = RCL[a]; // 6.8 m = the plinth's circumradius 4.6 + 2.2: the hand stays clear of the 1.8 m safety distance
+      if (rr > rc) { tx = CX + (tx - CX) * rc / rr; tz = tz * rc / rr; }
+      S[1] = 5; S[56] = S[58] = 0; S[62] = a; S[20] = tx; S[21] = tz; S[22] = CT[o]; S[23] = CT[o + 1];
+    }
+  } else {
+    S[56] += dt; const o = S[62] * 12, h = ss((S[56] - 2) / 3.5); // the hand walks to its target over E 2..5.5 (layout() lifts it before and sets it down)
+    CT[o] = S[22] + (S[20] - S[22]) * h; CT[o + 1] = S[23] + (S[21] - S[23]) * h; CT[o + 11] = G(CT[o], CT[o + 1]);
+    S[49] += (1 - S[49]) * (1 - ex(-0.35 * dt)); // the bow stays on
   }
   // vertical sag spring: ~0.5 m dip on each footfall, damped (w 3, zeta .3)
   S[11] += (-16 * S[10] - 2.4 * S[11]) * dt; S[10] += S[11] * dt;
