@@ -27,7 +27,9 @@ const world = (opts = {}) => {
     createBiquadFilter() { return node('filter', ['frequency', 'Q']); }
     createConvolver() { return node('conv'); }
     createBuffer(c, L) { return { getChannelData: () => new Float32Array(L) }; }
-    suspend() { log.push({ op: 'suspend' }); } resume() { if (opts.resume) throw new Error('fake resume'); log.push({ op: 'resume' }); } close() { log.push({ op: 'close' }); }
+    suspend() { log.push({ op: 'suspend' }); return opts.rej ? Promise.reject(new Error('rej suspend')) : undefined; }
+    resume() { if (opts.resume) throw new Error('fake resume'); log.push({ op: 'resume' }); return opts.rej ? Promise.reject(new Error('rej resume')) : undefined; }
+    close() { log.push({ op: 'close' }); return opts.rej ? Promise.reject(new Error('rej close')) : undefined; }
   };
   const keep = ['AudioContext', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'].map((k) => [k, globalThis[k]]);
   W.install = () => {
@@ -144,6 +146,18 @@ export default async (t) => {
       assert.equal(w.T.iv.size, 0, n + ': no interval left running');
       if (w.ctx) assert.ok(w.log.some((e) => e.op == 'close'), n + ': a broken context is closed (silence, not a stuck tone)');
     }
+  });
+  await t('audio.safety.promises: resume, suspend and close that REJECT leave no unhandled rejection (the harness counts them as failures); a non-promise return is fine too', async () => {
+    const seen = [], h = (e) => seen.push(String(e && e.message)); process.on('unhandledRejection', h);
+    try {
+      for (const o of [{ rej: 1 }, { rej: 1, on: 'createOscillator' }]) { // healthy session with rejecting resume/suspend; then a failure whose close() rejects
+        const w = world(o), m = await load(); w.install();
+        try { m.prime(2); m.mOn(1); (w.ctx.currentTime = 1), w.tick(); m.mOn(0); w.timeouts(); m.mOn(1); } finally { w.restore(); }
+        assert.ok(w.log.some((e) => e.op == (o.on ? 'close' : 'suspend')), 'the rejecting call really ran');
+      }
+      await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+    } finally { process.off('unhandledRejection', h); }
+    assert.deepEqual(seen, []);
   });
   await t('audio.safety.entry (by text: main.js is one top-level-await module, no seam): prime is the first of a comma expression in lock, so the lock request always runs; every export is wrapped', () => {
     const main = src('src/main.js'), mu = src('src/music.js');

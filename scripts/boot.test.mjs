@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 // Boot guard: every identifier a src module references must be declared or imported in that module, a JS/browser global or the build-time DEV.
 // (Per-module on purpose: a bundle would resolve a missing import to another module's top-level name and hide the bug that once shipped a dead page.)
 const rq = createRequire(import.meta.url), esprima = rq('esprima'), { transformSync } = rq('esbuild');
-const G = new Set([...Object.getOwnPropertyNames(globalThis), 'DEV', 'window', 'document', 'navigator', 'location', 'performance', 'crypto', 'GPUTextureUsage', 'GPUBufferUsage', 'GPUShaderStage', 'GPUMapMode', 'requestAnimationFrame', 'addEventListener', 'devicePixelRatio', 'localStorage', 'Float16Array', 'arguments']);
+const G = new Set([...Object.getOwnPropertyNames(globalThis), 'DEV', 'window', 'document', 'navigator', 'location', 'performance', 'crypto', 'GPUTextureUsage', 'GPUBufferUsage', 'GPUShaderStage', 'GPUMapMode', 'requestAnimationFrame', 'addEventListener', 'devicePixelRatio', 'localStorage', 'Float16Array', 'arguments', 'AudioContext']);
 export const undeclared = (src) => {
   const ast = esprima.parseModule(transformSync(src, { target: 'es2017', format: 'esm' }).code), decl = new Set(), bad = new Map();
   const pat = (p) => { if (!p) return; if (p.type == 'Identifier') decl.add(p.name); else if (p.type == 'ObjectPattern') p.properties.forEach((q) => pat(q.value || q.argument)); else if (p.type == 'ArrayPattern') p.elements.forEach(pat); else if (p.type == 'AssignmentPattern') pat(p.left); else if (p.type == 'RestElement') pat(p.argument); };

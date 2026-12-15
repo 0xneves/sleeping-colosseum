@@ -13,7 +13,8 @@ export function score(seed) {
   };
 }
 let C, G, P, nx, ev, b, iv, to, on, X, k = 1; // X: audio failed once, stay silent; k: the ending's fade factor 0..1
-const sf = (f) => (...a) => { try { return f(...a); } catch { clearInterval(iv); iv = 0; on = 0; try { C.close(); } catch {} C = 0; X = 1; } };
+const ig = (p) => p?.catch?.(() => 0); // resume / suspend / close return promises: a rejection must never go unhandled
+const sf = (f) => (...a) => { try { return f(...a); } catch { clearInterval(iv); iv = 0; on = 0; try { ig(C.close()); } catch {} C = 0; X = 1; } };
 const vox = (t, f, v) => {
   const g = C.createGain(), p = g.gain, a = v ? 0.02 : 3, tc = v ? 1.2 : 2;
   p.setValueAtTime(0, t); p.linearRampToValueAtTime(v ? 0.03 : 0.04, t + a); p.setTargetAtTime(0, t + a + !v * 2, tc);
@@ -34,7 +35,7 @@ export const prime = sf((seed) => { // inside the user gesture; silent until mOn
 export const mOn = sf((x) => { // 1: playing and enabled; 0: menu, paused or off (ramp down, then suspend)
   if (!C) return;
   clearTimeout(to); on = x = !!x; G.gain.setTargetAtTime(x ? LV * k : 0, C.currentTime, x ? 0.8 : 0.1);
-  if (x) { C.resume(); tick(); iv ||= setInterval(tick, 1e3); }
-  else clearInterval(iv), (iv = 0), (to = setTimeout(sf(() => C.suspend()), 800));
+  if (x) { ig(C.resume()); tick(); iv ||= setInterval(tick, 1e3); }
+  else clearInterval(iv), (iv = 0), (to = setTimeout(sf(() => ig(C.suspend())), 800));
 });
 export const mFade = sf((x) => { if (x != k) (k = x), on && G.gain.setTargetAtTime(LV * x, C.currentTime, 0.05); }); // the ending: the same 0..1 as the screen's opacity (1 restores the level)
