@@ -115,7 +115,7 @@ async function main() {
   document.addEventListener('pointerlockerror', () => go('idle')); // a refused lock (browsers whose requestPointerLock returns no promise): the paused menu falls to the click prompt
   document.addEventListener('pointerlockchange', () => go(document.pointerLockElement ? 'lock' : 'unlock'));
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas || ST[1] > 4) return; // the ending (giant mode 5) freezes the look
+    if (document.pointerLockElement !== canvas) return;
     L[0] += e.movementX * 0.0025;
     L[3] = mmax(-1.5, mmin(1.5, L[3] - e.movementY * 0.0025));
   });

@@ -97,7 +97,7 @@ export default async (t) => {
     assert.match(nf, /if \(E > 9\.5 && !nv\) nv = location\.href = seedUrl\(location, crypto\.getRandomValues\(new Uint32Array\(1\)\)\[0\]\)/, 'once, E > 9.5, a fresh seed');
     assert.match(nf, /if \(E >= 0 \|\| canvas\.style\.opacity\)/, 'the style is written only while the ending runs or a fade has to be cleared');
     assert.match(pb, /const en = ST\[1\] > 4, fw = en \? 0 : .*rt = en \? 0 : /); assert.match(pb, /cam\.yaw, !en && keys\.Space, !en && \(keys\.ShiftLeft \|\| keys\.ShiftRight\), dt\)/, 'the walker\'s input is zero in the ending');
-    assert.match(main, /if \(document\.pointerLockElement !== canvas \|\| ST\[1\] > 4\) return;/, 'mouse look is ignored');
+    const mm = main.indexOf("addEventListener('mousemove'"); assert.ok(mm > 0); const mh = main.slice(mm, main.indexOf('});', mm)); assert.match(mh, /if \(document\.pointerLockElement !== canvas\) return;/, 'mouse look needs the pointer lock and nothing else'); assert.ok(!mh.includes('ST['), 'mouse look is free in the ending: the handler does not read the giant (the walker\'s move, run and jump stay frozen, asserted above)');
     assert.ok(!/setTimeout|setInterval/.test(nf), 'no timers'); assert.match(readFileSync(new URL('../template.html', import.meta.url), 'utf8'), /html,body\{[^}]*background:#000[;}]/, 'black behind the canvas');
   });
   await t('giantpage release: the release build ships the giant (sim, wrapper, gfx, shader) with collision and tremor, none of the DEV entries (v1\'s list, v2\'s names); the dev build still has them', () => {
