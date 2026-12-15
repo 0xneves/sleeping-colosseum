@@ -44,7 +44,9 @@ export function area(seed = 1) {
   O([40.4, FU + 0.05, 6.1], [1.8, 0.8, 1.6], 0.5, ADD);
   O([41.7, FU, 5.2], [1, 0.6, 1], 0.5, ADD);
   B([45.25, 7.5, 0], [11.75, 1.7, 9.5]); // the light court: open air over the slab, x 33.5 .. 57 (the ramp's roof reaches the slab at x 60)
-  B([111.25, 14.4, 0], [46.25, 8.6, 41]); // open air over the arena floor and the plain around the wall, out to the sector's edge; the west wall is built into the rock (x < 65)
+  B([111.25, 3.5, 0], [46.25, 3, 41]); // nothing outside the wall: the rock under the open air goes, to the sector's bottom and edge ...
+  P(RING, ADD, 0.1, 22.5, [CX, 1, 0], 20, [22.5, E, 9], 1); // ... and the rock under the arena comes back, the ellipse er <= 45 (a ring wall from r 0, its face the wall's outer face carried down; the box below cuts its jagged top flat at the floor)
+  B([111.25, 14.4, 0], [46.25, 8.6, 41]); // open air over the arena floor and, outside the wall, down to the two records above (nothing there), out to the sector's edge; the west wall is built into the rock (x < 65)
   P(RING, ADD, 0.1, 34.1, [CX, FA, 0], 0.33, [9.1, E, 9], 18); // the tiers: r 25 .. 43.2; rise 0.33 x swell 1.14 + jitter 0.033 = 0.41 m at most (the walker climbs 0.42 reliably)
   P(RING, ADD, 0.1, 44.1, [CX, FA, 0], 12, [0.9, E, 9], 1); // the outer wall: r 43.2 .. 45
   for (let i = 0; i < 24; i++) B([55.75 + i * 0.5, FU + 1.35 + 0.1792 * (i + 1), ZS], [0.3, 1.35, 1.3]); // the ramp, x 55.5 .. 67.5

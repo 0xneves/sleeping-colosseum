@@ -204,6 +204,7 @@ await suite('./gen.test.mjs');
 await suite('./rooms.test.mjs');
 await suite('./hall.test.mjs');
 await suite('./arena.test.mjs');
+await suite('./arenaout.test.mjs');
 await suite('./hallgrow.test.mjs');
 await suite('./partgrow.test.mjs');
 await suite('./hallskin.test.mjs');

@@ -7,7 +7,8 @@ import { area, arenaLists, SECTOR, FA } from '../src/arena.js';
 import { MAXP, STRIDE, BOX, ZONE } from '../src/layout.js';
 
 const TOPS = [3.25, 3]; // the hall's entrance top at END floor 0 / .25: both occur in the game
-const PIN = { count: { U: 69, A: 88 }, hash: { U: 4080933899, A: 3690504675 }, area: { U: 4184696530, A: 3690504675 }, areaN: { U: 65, A: 88 } };
+// v2 deviation from v1 (two records added to area(): the rock below the open-air box carved out and the arena's ellipse er <= 45 put back, so no rock shelf stands outside the wall; the disc also reaches U's box by 1 m, its field there unchanged): v1's own numbers were U 69 / 4080933899 / 4184696530 / 65 and A 88 / 3690504675 / 3690504675 / 88
+const PIN = { count: { U: 70, A: 90 }, hash: { U: 2656940365, A: 2269321620 }, area: { U: 3804477616, A: 2269321620 }, areaN: { U: 66, A: 90 } };
 const rec = (L, i) => Array.from(L.prims.subarray(i * STRIDE, i * STRIDE + STRIDE)), recs = (L) => Array.from({ length: L.count }, (_, i) => rec(L, i));
 const isSkin = (r) => r[0] == BOX && r[11] < 0;
 const pack = (rs) => ({ prims: Float32Array.from(rs.flat()), count: rs.length });
@@ -63,7 +64,7 @@ const run = async (t) => {
       const L = arenaLists(H(top));
       for (const n of ['U', 'A']) { const P = split(L[n]).area; assert.equal(P.count, PIN.areaN[n], `${top} ${n}: area-origin count`); assert.equal(hallHash(P), PIN.area[n], `${top} ${n}: area-origin hash`); }
     }
-    const a = area(1); assert.equal(a.L.length + a.Z.length, 143, 'area(1): 142 carve / rock records + 1 ZONE (v1: the same)');
+    const a = area(1); assert.equal(a.L.length + a.Z.length, 145, 'area(1): 144 carve / rock records + 1 ZONE (v1: 142 + 1; the two records of the empty outside)');
   });
   await t('arena: deterministic (two builds give identical bytes), the seed changes area()', () => {
     const x = arenaLists(H(3.25)), y = arenaLists(H(3.25));
