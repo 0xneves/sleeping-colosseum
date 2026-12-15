@@ -2,6 +2,7 @@
 // Slots are read as literals, exactly as the release page does: ST[1] = mode (5 = ending), ST[56] = the ending clock in seconds (from 0 at the moment the mode becomes 5), ST[30] = horizontal distance to the nearest mass, ST[62] = the hand that goes down.
 import assert from 'node:assert/strict';
 import * as g from '../src/giant.js';
+import * as w from '../src/giantw.js';
 
 const { ST, X, LIMB, EV } = g, DT = 1 / 60, FA = 5.8, E = 45 / 35;
 const KNEEL = 4, FEET = 7; // the kneel's design constants: the pelvis drops 4 m, the feet draw back 7 m (src/giant.js layout())
@@ -99,6 +100,20 @@ export default async (t) => {
     to(5.5, p); const h = hand(); assert.ok(Math.abs(h.y - (FA + 1)) <= 0.02, 'resting height ' + (h.y - FA)); assert.ok(Math.hypot(h.x - H[0], h.z - H[1]) < 0.01, 'at the target ' + Math.hypot(h.x - H[0], h.z - H[1]));
     to(9.5, p); assert.ok(Math.abs(hand().y - (FA + 1)) <= 0.02 && Math.hypot(hand().x - H[0], hand().z - H[1]) < 0.01);
     assert.deepEqual([X[(7 + 3 * o) * 7], X[(7 + 3 * o) * 7 + 1], X[(7 + 3 * o) * 7 + 2]], other, 'the other hand stays planted'); g.reset();
+  });
+  await t('giant ending: the wrapper keeps the ending clock running while the walker is held bad: with settle() always failing and the walker pressed into a plinth every frame (gok = 0) ST[56] still advances one frame at a time', () => {
+    w.setD([0, 0, 0]); const P = new Float64Array(6), RC = 424242; P[1] = FA; w.frame(DT, P, () => 0, 1, RC); // rc differs from any earlier caller: the giant is reset and the wrapper is in a known state
+    hold(); const s = spot(3.2); P[0] = s[0]; P[1] = FA; P[2] = s[1];
+    for (let k = 0; k < 120 && ST[1] != 5; k++) assert.equal(w.frame(DT, P, () => 0, 1, RC), 1);
+    assert.equal(ST[1], 5); for (let k = 0; k < 6; k++) w.frame(DT, P, () => 0, 1, RC);
+    // the first ground point around the giant where collide() moves the walker (a plinth within the 0.3 m shove)
+    const q = new Float64Array(3), c = new Float64Array(3); let found = 0;
+    for (let a = -20; a <= 20 && !found; a += 0.25) for (let b = -20; b <= 20 && !found; b += 0.25) { q[0] = ST[4] + a; q[1] = FA; q[2] = ST[5] + b; c.set(q); g.collide(c, REG); if (c[0] != q[0] || c[2] != q[2]) found = 1; }
+    assert.ok(found, 'the walker can be pressed into the kneeling giant');
+    const t0 = ST[56]; let bad = 0;
+    for (let k = 0; k < 30; k++) { P[0] = q[0]; P[1] = FA; P[2] = q[2]; bad += w.frame(DT, P, () => 1, 1, RC) == 0 ? 1 : 0; }
+    assert.equal(bad, 30, 'the frame reports the giant frozen (unresolved) every frame'); assert.ok(Math.abs(ST[56] - (t0 + 30 * DT)) < 1e-9, 'the clock ran ' + (ST[56] - t0) + ' s of 0.5 s');
+    w.reset(); w.setD([0, 0, 0]);
   });
   await t('giant ending: the kneel: by E = 3.5 the head top is >= 4 m (the pelvis drop) lower than at E = 0 and stays there, the feet draw back 7 m while their contacts stay planted (LIMB unchanged)', () => {
     const p = begin(3.2), top0 = headTop(), f0 = [13, 16].map((m) => [X[m * 7], X[m * 7 + 2]]), L0 = [24, 25, 36, 37].map((k) => LIMB[k]);

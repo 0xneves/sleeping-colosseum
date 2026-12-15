@@ -37,7 +37,7 @@ export default async (t) => {
     assert.equal(n, 4);
   });
   await t('giantpage safety: an unresolved push (settle fails) puts the walker back on its last valid spot with no speed and freezes the giant for that frame (v1: gok = 0), then it runs again; the push is only resolved through settle', () => {
-    wake(); place(D, 88, FA, -6.3); frame(1); const gp = [...gw.GP]; gw.seek(60, D[0] + 100, D[1] + FA, D[2]); gw.masses(); const b = 7 * 7;
+    wake(); place(D, 88, FA, -6.3); frame(1); const gp = [...gw.GP]; gw.seek(60, D[0] + 88.4, D[1] + FA, D[2] - 6.3); gw.masses(); const b = 7 * 7; // the walker the giant held at (hall-local 100, 0) is under 4 m of it at 60 s, which now begins the one-way ending (it does not freeze on a bad frame, see giantend.test.mjs): a walker held at 10 m keeps the giant in its hold
     pl.P[0] = gw.XW[b]; pl.P[2] = gw.XW[b + 2]; pl.P[3] = 3; pl.P[4] = 0; pl.P[5] = 2; let calls = 0;
     assert.equal(frame(1, () => (calls++, 1)), 0, 'frozen'); assert.equal(calls, 1, 'settle is asked exactly once when the collider moved the walker');
     assert.deepEqual([pl.P[0], pl.P[1], pl.P[2], pl.P[3], pl.P[4], pl.P[5]], [gp[0], gp[1], gp[2], 0, 0, 0], 'the last valid spot, no speed');

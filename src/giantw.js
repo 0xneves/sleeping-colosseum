@@ -33,7 +33,7 @@ export const GP = new Float64Array(3), GW = new Float64Array(3); let gok = 1, rn
 export const frame = (dt, P, settle, run, rc) => {
   if (rc != rn) rn = rc, reset();
   if (!run) return gok = 1, GP[0] = P[0], GP[1] = P[1], GP[2] = P[2], 0;
-  if (gok) step(dt, P[0], P[1], P[2]);
+  if (gok || ST[1] > 4) step(dt, P[0], P[1], P[2]); // the ending (mode 5) never waits for a resolved frame: its clock S[56] must run
   GW[0] = P[0]; GW[1] = P[1]; GW[2] = P[2];
   let bad = collide(GW);
   if (!bad && (GW[0] != P[0] || GW[1] != P[1] || GW[2] != P[2])) { P[0] = GW[0]; P[1] = GW[1]; P[2] = GW[2]; bad = settle(); }
