@@ -7,7 +7,7 @@ import { hallPrims } from '../src/hall.js';
 import { arenaLists, SECTOR, FU, FA } from '../src/arena.js';
 import { BOX } from '../src/layout.js';
 import { gate, unit, roomAt, nbrs, partBox } from '../src/stream.js';
-import { sdf, sdfLid, sdfPlugs } from '../src/sdf.js';
+import { sdf, sdfLid, sdfCap, sdfPlugs } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { flood } from './closed.test.mjs';
 import { world, picks, walk } from './undercroft.test.mjs';
@@ -105,7 +105,7 @@ const run = async (t) => {
     pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [D[0] + 10, 99, D[2]]; pl.step(0, 0, 0, 0, 0, 1 / 60); assert.deepEqual([pl.P[0], pl.P[1], pl.P[2]], SP, 'at x 10: the maze spawn');
     pl.setWorld(worldBox(m), SP); pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [D[0] + 100, 99, D[2]]; pl.step(0, 0, 0, 0, 0, 1 / 60); assert.deepEqual([pl.P[0], pl.P[1], pl.P[2]], SP, 'one respawn point: unchanged');
   });
-  await t('arena: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); assert.equal(gate.a, 0); });
+  await t('arena: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfCap(0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); assert.equal(gate.a, 0); });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('arena-walk.test.mjs')) {

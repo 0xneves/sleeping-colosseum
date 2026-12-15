@@ -213,6 +213,7 @@ await suite('./setpiece.test.mjs');
 await suite('./closed.test.mjs');
 await suite('./undercroft.test.mjs');
 await suite('./arena-walk.test.mjs');
+await suite('./arenaclosed.test.mjs');
 await suite('./giant.test.mjs');
 await suite('./giantgfx.test.mjs');
 await suite('./giantcost.test.mjs');

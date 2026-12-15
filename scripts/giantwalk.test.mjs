@@ -3,7 +3,7 @@
 // Cost bound: v1's grid selection (369 places x 180 s per maze) is sampled 1 in 4 here (the full selection is enumerated and counted); the routes, the unreachable and the dormant cases run in full on both mazes. About 1 min in total (the sims are cheap, the field scans are not).
 import assert from 'node:assert/strict';
 import { gate } from '../src/stream.js';
-import { sdf, sdfLid, sdfPlugs } from '../src/sdf.js';
+import { sdf, sdfLid, sdfCap, sdfPlugs } from '../src/sdf.js';
 import * as g from '../src/giant.js';
 import * as gw from '../src/giantw.js';
 import { P, settle, rc, step as pstep, setWorld } from '../src/player.js';
@@ -231,5 +231,5 @@ export default async (t) => {
   };
   await suiteFor(A, true);
   await suiteFor(B, true);
-  await t('giantwalk: the switches and the walker\'s world are put back for the suites that follow (sdf.js and player.js state is global)', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.setGround(null); gw.reset(); assert.equal(gate.u, 0); });
+  await t('giantwalk: the switches and the walker\'s world are put back for the suites that follow (sdf.js and player.js state is global)', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfCap(0); sdfPlugs([]); setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.setGround(null); gw.reset(); assert.equal(gate.u, 0); });
 };

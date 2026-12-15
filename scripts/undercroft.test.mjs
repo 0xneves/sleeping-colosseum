@@ -5,13 +5,13 @@
 // The hall grid is a window of the real one (same lattice, same last sample plane x 27.62: the part the walk and the seam read); U is the whole grid.
 import assert from 'node:assert/strict';
 import { gen, CELL } from '../src/gen.js';
-import { roomsOf, roomSector, hallD, hallId, uId, aId, worldBox, lidOf, TOP, VOX } from '../src/rooms.js';
+import { roomsOf, roomSector, hallD, hallId, uId, aId, worldBox, lidOf, capOf, TOP, VOX } from '../src/rooms.js';
 import { S1_ORIGIN, hallPrims } from '../src/hall.js';
 import { area, arenaLists, SECTOR, FU } from '../src/arena.js';
 import { STRIDE, BOX, ZONE } from '../src/layout.js';
 import { evalDensityCPU, evalGridCPU } from '../src/field.js';
 import { gate } from '../src/stream.js';
-import { collideG, collideAdd, sdf, sdfPlugs, sdfLid } from '../src/sdf.js';
+import { collideG, collideAdd, sdf, sdfPlugs, sdfLid, sdfCap } from '../src/sdf.js';
 import * as pl from '../src/player.js';
 import { flood } from './closed.test.mjs';
 
@@ -28,7 +28,7 @@ export const world = (m, on, wx0 = -4, ucore = 0) => {
   const key = m.seed + ':' + on + ':' + wx0, g =GC.get(key) || (GC.set(key, { H: drain(collideG(SH, evalGridCPU(hs.prims, hs.n, dims, origin, VOX, D))), A: as && drain(collideG(as, evalGridCPU(as.prims, as.n, as.dims, as.origin, as.vox, D))), U: us && drain(collideG(us, evalGridCPU(us.prims, us.n, us.dims, us.origin, us.vox, D))) }), GC.get(key));
   collideAdd(SH, g.H, false); if (us) collideAdd(ucore ? { ...us, core: ucore } : us, g.U, true); // ucore: a MUTATION of U's core (the control of the seam test)
   if (as) collideAdd(as, g.A, true);
-  sdfPlugs([]); sdfLid(TOP, lidOf(m)); pl.setWorld(worldBox(m), [SENT, SENT, SENT]);
+  sdfPlugs([]); sdfLid(TOP, lidOf(m)); sdfCap(on > 1 ? capOf(m) : 0); pl.setWorld(worldBox(m), [SENT, SENT, SENT]);
   return { m, D, hs, us, as, SH, g };
 };
 const spawnAt = (D, x, y, z) => { pl.P.fill(0); [pl.P[0], pl.P[1], pl.P[2]] = [D[0] + x, D[1] + y, D[2] + z]; pl.P[11] = pl.P[1] + pl.EYE; for (let i = 0; i < 40; i++) pl.step(0, 0, 0, 0, 0, 1 / 60); };
@@ -150,7 +150,7 @@ const run = async (t) => {
     assert.ok(sdf(X1 + 0.01, D[1] + 5, D[2] - 6.3) < 0 && sdf(X1 - 0.3, D[1] + 5, D[2] - 6.3) > 0 && sdf(X1 - 0.001, D[1] + 5, D[2] - 6.3) < R, 'ramp mouth: open (0.33 m of clearance) up to x ' + (X1 - D[0] - 0.3) + ', 0.18 m on the last plane, a wall past it');
     console.log(`     faces: top free ${free.top.length} (light court), east free 0 (ramp mouth closed at x ${(X1 - D[0]).toFixed(2)}), bottom / north / south 0`);
   });
-  await t('undercroft: the switches and the walker\'s world are put back for the suites that follow (sdf.js and player.js state is global)', () => { gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); assert.equal(gate.u, 0); });
+  await t('undercroft: the switches and the walker\'s world are put back for the suites that follow (sdf.js and player.js state is global)', () => { gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfCap(0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); assert.equal(gate.u, 0); });
 };
 export default run;
 if (process.argv[1] && process.argv[1].endsWith('undercroft.test.mjs')) {

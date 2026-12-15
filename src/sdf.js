@@ -12,6 +12,8 @@ let PL = []; // door plugs [cx, cy, cz, hx, hy, hz] boxes: solid, laid over the 
 export const sdfPlugs = (l) => { PL = l; };
 let LT, LF; // the roof lid (collision only): where LF(x, z) holds, nothing of the walker may pass y = LT
 export const sdfLid = (t, f) => { LT = t; LF = f; };
+let CP; // the arena cap (collision only, rooms.js capOf): CP(x, z) = clearance to a solid outside the arena bowl at any height; 0 = none
+export const sdfCap = (f) => { CP = f; };
 const cl = (u, n) => mmin(mmax(u, 0), n - 1);
 // Clearance in metres (> 0 free, < 0 inside rock), trilinear; outside the grid it is solid and falls with distance (E = that distance).
 const at = ({ D, n: [nx, ny, nz], o: [ox, oy, oz], V }, x, y, z) => {
@@ -31,6 +33,7 @@ export const sdf = (x, y, z) => {
     const u = mabs(x - a) - h, v = mabs(y - c) - i, w = mabs(z - e) - j;
     r = mmin(r, mhypot(mmax(u, 0), mmax(v, 0), mmax(w, 0)) + mmin(mmax(u, v, w), 0));
   }
+  if (CP) r = mmin(r, CP(x, z));
   return LF && LF(x, z) ? mmin(r, LT - y) : r;
 };
 // Unit normal of the clearance (points into free space), central differences. Returns a shared array: read it before the next call.

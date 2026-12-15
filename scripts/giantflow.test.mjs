@@ -3,7 +3,7 @@
 //   ported in giantpage.test.mjs (G4): giantflow release (the build ships the giant and no dev entry), giantflow pause (the giant block only inside if (!paused), tremor / clock wiring in main.js). NOT ported: the ?giant=1 main.js hook text (v2's harness hook is --giant / window.__gs).
 import assert from 'node:assert/strict';
 import { gate } from '../src/stream.js';
-import { sdfLid, sdfPlugs } from '../src/sdf.js';
+import { sdfLid, sdfCap, sdfPlugs } from '../src/sdf.js';
 import { SECTOR, FU, FA } from '../src/arena.js';
 import { respawnA, worldBox } from '../src/rooms.js';
 import * as g from '../src/giant.js';
@@ -48,5 +48,5 @@ export default async (t) => {
     assert.deepEqual([pl.P[0], pl.P[1], pl.P[2]].map((v, i) => +(v - D[i]).toFixed(3)), SECTOR.A.rs, 'respawned on the arena pose');
     for (let k = 0; k < 120; k++) gw.step(DT, pl.P[0], pl.P[1], pl.P[2]); assert.equal(ST[I.MODE], 0, 'dormant again after reset + respawn'); assert.equal(ST[I.P], 0);
   });
-  await t('giantflow: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.reset(); assert.equal(gate.a, 0); });
+  await t('giantflow: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfCap(0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.reset(); assert.equal(gate.a, 0); });
 };

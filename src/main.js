@@ -1,7 +1,7 @@
 import { initGPU } from './gpu.js';
 import { getTier, setTier, getFlag, setFlag, TIERS, Q, fit, gov, GOV0, rafMs, OPEN_STEP, mmax, mmin, mround, mcos, msin } from './quality.js';
 import { gen, GRID } from './gen.js';
-import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf, partInfo, respawnA } from './rooms.js';
+import { roomSector, roomInfo, roomsOf, TOP, placeSigil, placeGuide, worldBox, hallD, lidOf, capOf, partInfo, respawnA } from './rooms.js';
 import { gate, partOs, mk, update, nbrs, roomAt, shadowBox, hallWin, pieceBox, windowFor, coreOf, plugsOf, gateQuad, partPlugs, plugsShell, shellOf, shellTick, shellsOf, FADE, job, pump, bakeOpenG, slot, rescue } from './stream.js';
 import { fieldPipes, fieldG, projG, evalDensityCPU } from './field.js';
 import { surfaceNetsG } from './mesh.js';
@@ -10,7 +10,7 @@ import { gridDens, gridDensN, rubbleG } from './decor.js';
 import { growG, growKinds, growHall } from './flora.js';
 import { bakeGlow, V1, lowK } from './light.js';
 import { makeRenderer } from './render.js';
-import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid } from './sdf.js';
+import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid, sdfCap } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, settle, rc, lp, bobT, bob } from './player.js';
 import { setD, frame as gFrame, seek as gSeek, step as gStep, D as gD, ST, I as GI } from './giantw.js';
@@ -36,7 +36,7 @@ async function main() {
   const draw = await makeRenderer(g, canvas, q), TP = DEV && performance.now();
   const sp = roomInfo(maze, maze.spawn).spawn, SPW = [...sp.pos, sp.yaw], bnd = worldBox(maze), ra = respawnA(maze); // respawn box = the maze extent + the great hall footprint (rooms.js worldBox) + U + the arena
   setD(hallD(maze)); const aid = maze.rooms.length + 2; // the stone giant (giantw.js) lives in the hall's frame, world = local + D; aid = the arena part's id (it is stepped and drawn only while that part is drawable)
-  setWorld(bnd, SPW, ra.p, ra.x); sdfLid(TOP, lidOf(maze)); // collision only: nothing of the walker passes the roof plane (setWorld: v1's respawn rule, past world x ra.x the arena's pose, else the maze spawn)
+  setWorld(bnd, SPW, ra.p, ra.x); sdfLid(TOP, lidOf(maze)); sdfCap(capOf(maze)); // the arena cap (rooms.js capOf); collision only: nothing of the walker passes the roof plane (setWorld: v1's respawn rule, past world x ra.x the arena's pose, else the maze spawn)
   // Streaming state. rooms: id -> {grid} for every drawable room; have = built or in flight; jb = the one build job (a generator pumped a few ms per frame: surface extraction, f16 upload, collision repair are CPU work, so they are time-sliced, not threaded: a Worker would need a second copy of the density / mesh code inside the single HTML); cur / sr = walker room, current room + ring 1 all drawable.
   const rooms = new Map(), have = new Set(), SS = mk(), kinds = growKinds(roomsOf(maze).info); // kinds: per room dominant planting, no two door neighbours alike
   const SP = { pk: 0 }; // the one parked CPU-path build job (stream.js slot)

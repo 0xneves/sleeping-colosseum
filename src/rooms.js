@@ -309,6 +309,10 @@ export const hallId = (m) => m.rooms.length;
 // THE ROOF LID (sdf.js sdfLid, collision only): the walker's field is capped at the roof plane TOP over the maze footprint (x up to the seam + 1 m, any z), so no part of the capsule can pass the roof plane and nobody stands on a wall rim or a roof.
 // The second level is BELOW the roof plane (nothing rises above it), so the lid covers every maze cell, the stair's and the lower rooms' included.
 export const lidOf = (m) => (x) => x < m.W * CELL + 1;
+// THE ARENA CAP (sdf.js sdfCap, collision only, the set piece's frame: world = hall-local + hallD(m), so it holds for every maze): past hall-local x 64 the walker's field is min(field, (CAPR - er) / E), er = the tiers' ring metric hypot(x - 108, z * E) (arena.js: centre x 108, E = 45 / 35),
+// a solid outside an elliptical cylinder at any height. CAPR 43.6 = just past the tier edge (r 43.2; the outer wall is 43.2..45): a capsule centre can reach er 43.6 - 0.3 E = 43.21, so the tiers and the rubble inside stay exactly as they are, while the wall rim, the arched bays, the low wedges and the collapse gap are closed. The vomitorium (z -6.3 +- 1.6, x < 88) stays open; west of x 64 (hall, undercroft, ramp) the cap is off.
+export const CAPR = 43.6;
+export const capOf = (m) => { const [X, , Z] = hallD(m); return (x, z) => x < X + 64 || Math.abs(z - Z + 6.3) < 1.6 && x < X + 88 ? 1e9 : (CAPR - Math.hypot(x - X - 108, (z - Z) * 9 / 7)) * 7 / 9; };
 const hc = new WeakMap(), hu = new WeakMap(), uc = new WeakMap(), ac = new WeakMap();
 // THE UNDERCROFT (gate.u): part 1 of the set piece, id m.rooms.length + 1, behind the hall's apse. Footprint (roomAt): hall-local x HALL.x1 (29, where the hall's own footprint ends) to the U sector's far box edge, the hall's z band. The two grids overlap in x 27.12 .. 27.62 (U's first columns / the hall's last), the plane that decides who answers
 // is the U core (sector.core below: from sample column 2 = x 27.62, the hall's last sample plane; the hall keeps its own core to its grid's end), it is not the footprint. The door pair hall <-> U is the apse threshold, hall-local x 29.5 (arena.js: the 0.3 m step), door row z.

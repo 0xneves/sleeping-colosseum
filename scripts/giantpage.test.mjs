@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { gate } from '../src/stream.js';
-import { sdfLid, sdfPlugs } from '../src/sdf.js';
+import { sdfLid, sdfCap, sdfPlugs } from '../src/sdf.js';
 import { SECTOR, FA } from '../src/arena.js';
 import { respawnA, worldBox } from '../src/rooms.js';
 import * as g from '../src/giant.js';
@@ -125,5 +125,5 @@ export default async (t) => {
     assert.deepEqual(hook([80, ...W1]), [4, 0]); assert.equal(canvas.style.opacity, '', 'a giant not in the ending clears the fade'); assert.equal(hook([80, ...W1, 80 + 25 / 60 - 0.1, ...W2])[0], 4, 'just before the ending the mode is still 4'); assert.equal(hook([5, ...W1, 5, ...W2])[0] < 4, true, 'a t2 equal to t1 steps nothing');
     gw.setD(D0); gw.reset();
   });
-  await t('giantpage: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.setGround(null); gw.reset(); assert.equal(gate.a, 0); });
+  await t('giantpage: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfCap(0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.setGround(null); gw.reset(); assert.equal(gate.a, 0); });
 };
