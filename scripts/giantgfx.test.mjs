@@ -148,6 +148,8 @@ export default async (t) => {
   await t('giantgfx.genMesh: flora is only fern and grass tufts (3 blades of 5 rungs each, none hanging off an edge); the shards are angular, never round', () => {
     g.reset(); const m = gx.genMesh(), c = new Array(NM).fill(0); for (let i = 0; i < m.nv; i++) if (m.vb[i * 11 + 9] == 3) c[Math.floor(m.vb[i * 11 + 6] / 64)]++;
     const FS = [5, 5, 2, 2, 0, 3, 1, 2, 3, 1, 3, 2, 2, 3, 2, 2, 3], FN = [2, 5, 6, 6]; for (let k = 0; k < NM; k++) assert.equal(c[k], 30 * ((FN[k] || 0) + FS[k]), 'flora of mass ' + k);
+    const sh0 = rd('../src/giantsh.js'), fg = sh0.slice(sh0.indexOf('@fragment fn fg'), sh0.indexOf('@fragment fn fg') + 1200); // the two HAND plinths (masses 7 and 10) wear no grass tufts: the fragment shader discards the tuft fragments (kd > 2.5) there; the mesh and its rng sequence are untouched (the hands still carry their tuft geometry)
+    assert.ok(fg.includes('let kd=i.k.y;if kd>2.5&&(m==7.||m==10.){discard;}'), 'tuft fragments of masses 7 and 10 are discarded'); assert.ok(c[7] > 0 && c[10] > 0 && c[7] == 30 * FS[7] && c[10] == 30 * FS[10], 'the hands keep their tuft geometry (the rng sequence is untouched)');
     const sh = rd('../src/giantsh.js'), fd = sh.slice(sh.indexOf('@fragment fn fd')); assert.ok(fd.includes('.87*s.x') && fd.includes('.55{discard') && !fd.includes('abs(i.c.x)*.87'), 'angular shard test'); assert.ok(sh.includes('ss(0.,1.5,ag)'), 'a puff fades within 1.5 s'); g.reset();
   });
 };

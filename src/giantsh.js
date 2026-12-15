@@ -28,7 +28,7 @@ return GO(u.vp*vec4(w,1.),w,qr(q,nl),pl,nl,vec3(GV[b+7u],GV[b+8u],GV[b+10u]),vec
 @fragment fn fg(i:GO)->@location(0) V4{
 PX=i.p.xy;let p=i.w;var n=normalize(i.n);let d=p-u.cam.xyz;
 let fx=length(dpdx(p));let fy=length(dpdy(p));let fw=max(fx,fy);G=log2(sqrt(fw*sqrt(fx*fy))*64.+1e-6);
-let ls=i.l;let nl=normalize(i.o);let ky=i.k.x;let m=floor(ky/64.);let an=abs(nl);let kd=i.k.y;
+let ls=i.l;let nl=normalize(i.o);let ky=i.k.x;let m=floor(ky/64.);let an=abs(nl);let kd=i.k.y;if kd>2.5&&(m==7.||m==10.){discard;}
 // masonry frame in local metres: block joints on every face (stele and slabs: running bond with courses, drums: around the ring), plus each stone's own groove along its end rings (ey); the joint distance is shrunk so the grooves read at 25-55 m
 var q=ls.xy;var fa=0.;var L=vec2(2.6,1.1);if an.x>an.y&&an.x>an.z{q=ls.zy;fa=1.;}else if an.y>an.z{q=ls.xz;fa=2.;}
 if kd>1.5{L=vec2(3.4,1.5);}else if kd>.5{q=vec2(atan2(ls.z,ls.x)*3.,ls.y);L=vec2(1.7,1e4);}
