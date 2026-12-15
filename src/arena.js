@@ -44,6 +44,7 @@ export function area(seed = 1) {
   O([40.4, FU + 0.05, 6.1], [1.8, 0.8, 1.6], 0.5, ADD);
   O([41.7, FU, 5.2], [1, 0.6, 1], 0.5, ADD);
   B([45.25, 7.5, 0], [11.75, 1.7, 9.5]); // the light court: open air over the slab, x 33.5 .. 57 (the ramp's roof reaches the slab at x 60)
+  B([62.75, 11.75, 27], [2.75, 11.25, 14]); B([62.75, 11.75, -27], [2.75, 11.25, 14]); // the two wings: the rock west of x 65 and outside the ellipse goes too, for |z| >= 13 (U's grid ends at |z| 12.13: 0.87 m of rock between, so the U / A seam is untouched); what stays is the block around the tunnel
   B([111.25, 3.5, 0], [46.25, 3, 41]); // nothing outside the wall: the rock under the open air goes, to the sector's bottom and edge ...
   P(RING, ADD, 0.1, 22.5, [CX, 1, 0], 20, [22.5, E, 9], 1); // ... and the rock under the arena comes back, the ellipse er <= 45 (a ring wall from r 0, its face the wall's outer face carried down; the box below cuts its jagged top flat at the floor)
   B([111.25, 14.4, 0], [46.25, 8.6, 41]); // open air over the arena floor and, outside the wall, down to the two records above (nothing there), out to the sector's edge; the west wall is built into the rock (x < 65)
@@ -75,8 +76,8 @@ const reach = (G, [l, u]) => {
 
 // The U and A lists as v1 forms them: the hall's records (minus the outer skin, a BOX carve with field 11 < 0: it would carve air out of A, whose box is wider than the skin's) and area's, in v1's order (rock and carves, area's, the hall's ZONEs, area's ZONE), each cut by `reach`. H = the hall's list in the hall frame (hallPrims with apse 0.9, the open apse)
 export const arenaLists = (H, seed = 1) => {
-  const a = area(seed), h = [], hz = [];
+  const a = area(seed), h = [], hz = [], pack = (rs) => ({ prims: new Float32Array(rs.flat()), count: rs.length });
   for (let i = 0; i < H.count; i++) { const r = [...H.prims.subarray(i * STRIDE, i * STRIDE + STRIDE)]; r[0] == ZONE ? hz.push(r) : r[0] == BOX && r[11] < 0 || h.push(r); }
-  const all = [...h, ...a.L, ...hz, ...a.Z], G = { prims: new Float32Array(all.flat()), count: all.length };
-  return { U: reach(G, SECTOR.U.box), A: reach(G, SECTOR.A.box) };
+  const all = [...h, ...a.L, ...hz, ...a.Z], own = (r) => r[0] == RING && r[3] == 22.5 || r[0] == BOX && r[10] == 14; // own: the arena's rock disc and its two wings stay out of U's list (U's box is within their 1 m reach; U's field is the same without them)
+  return { U: reach(pack(all.filter((r) => !own(r))), SECTOR.U.box), A: reach(pack(all), SECTOR.A.box) };
 };
