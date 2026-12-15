@@ -143,7 +143,7 @@ export default async (t) => {
     for (const bad of ['--giant=-1', '--giant=a', '--giant=1,2', '--giant=1,2,3,x', '--giant=1,2,3,4,5']) assert.throws(() => giantArg([bad]), /--giant takes/, bad);
     assert.deepEqual(giantCall([24], [191.4, 7.75, 13.7, 0.1, 0]), [24, 191.4, 6, 13.7]); assert.deepEqual(giantCall([24, 1, 2, 3], [9, 9, 9]), [24, 1, 2, 3]);
     const main = rd('../src/main.js'), sh = rd('../tools/shots.mjs');
-    assert.ok(main.includes('window.__gs = (a) => gSeek(...a);') && sh.includes('window.__gs(a)') && sh.includes('giantCall(giant, cm(V[n]))'), 'hook and call site');
+    assert.ok(main.includes('window.__gs = (a) => { gSeek(...a);') && main.includes('gStep(1 / 60, a[5], a[6], a[7])') && sh.includes('window.__gs(a)') && sh.includes('giantCall(giant, cm(V[n]))'), 'hook and call site');
   });
   await t('giantgfx.genMesh: flora is only fern and grass tufts (3 blades of 5 rungs each, none hanging off an edge); the shards are angular, never round', () => {
     g.reset(); const m = gx.genMesh(), c = new Array(NM).fill(0); for (let i = 0; i < m.nv; i++) if (m.vb[i * 11 + 9] == 3) c[Math.floor(m.vb[i * 11 + 6] / 64)]++;
