@@ -75,7 +75,7 @@ export default async (t) => {
   });
   await t('giantpage wiring: main.js runs gw.frame once, inside the unpaused non-fly walker branch, after the walker\'s own step, with the arena-drawn and x > 60 condition and the respawn count; the tremor is applied around draw only, from the LOCAL camera, never to the walker, zero when paused / flying / frozen; no raw giant step in the page', () => {
     const fr = body(main, main.indexOf('const frame = (now)')), ip = fr.indexOf('if (!paused) {'), ib = body(fr, ip);
-    assert.equal((fr.match(/gFrame\(/g) || []).length, 1, 'one giant block'); assert.ok(ib.includes('gFrame('), 'it sits inside if (!paused)'); assert.ok(!/gStep\(/.test(main), 'no unguarded raw giant step');
+    assert.equal((fr.match(/gFrame\(/g) || []).length, 1, 'one giant block'); assert.ok(ib.includes('gFrame('), 'it sits inside if (!paused)'); assert.ok(!/gStep\(/.test(main.replace(/window\.__gs = .*\n/, '')), 'no unguarded raw giant step (the harness hook __gs, outside the loop, is the one allowed use)');
     assert.ok(ib.indexOf('gFrame(') > ib.indexOf('sr0 && step(') && ib.indexOf('gFrame(') < ib.indexOf('ba = lp('), 'after the walker step, before the camera is built');
     assert.ok(ib.slice(ib.indexOf('} else {')).includes('gFrame('), 'in the walking (not flying) branch');
     assert.match(ib, /gl = gFrame\(dt, P, settle, sr0 && rooms\.has\(aid\) && P\[0\] - gD\[0\] > 60, rc\);/, 'condition + settle + respawn count');
@@ -108,6 +108,22 @@ export default async (t) => {
     assert.ok(/ST\[1\]>4/.test(h.replace(/\s/g, '')) || /\[1\] ?> ?4/.test(h), 'the ending freeze ships'); assert.ok(/\[1\]>4\?\w+\[56\]:-1;/.test(h) && /\.style\.opacity=\w+<0\?"":/.test(h) && /\w+>9\.5&&!\w+&&\(\w+=location\.href=\w+\(location,crypto\.getRandomValues\(new Uint32Array\(1\)\)\[0\]\)\)/.test(h), 'the fade and the once-guarded navigation ship (minified shape)'); assert.ok(!/<[^>]*>[^<]*(game over|the end|you win)[^<]*</i.test(h), 'no words added');
     const d = build('--dev'), hd = readFileSync(new URL('../dist/.giantpage.html', import.meta.url), 'utf8');
     assert.equal(d.status, 0, d.stderr); assert.ok(/\bFRZ\b/.test(hd) && /__dbg/.test(hd) && hd.length > h.length, 'the dev build keeps the DEV slots'); build(); // leave the release build in the scratch file
+  });
+  await t('giantpage __gs hook (the harness reaches the ending): the page\'s own hook source, run on the real giantw, seeks to t1 with the walker at point 1, goes on to t2 in 1/60 s steps with the walker at point 2, ends in mode 5 at the asked clock E, writes the same fade as the loop (1 up to E 6, 0.5 at 7.5, 0 at 9, \'\' outside the ending), returns [mode, E], never navigates, and sits outside the frame loop', () => {
+    const m = /window\.__gs = (\(a\) => \{.*?\}); \/\/ harness/.exec(main); assert.ok(m, 'the hook is one line'); const src = m[1];
+    assert.ok(main.indexOf('window.__gs') < main.indexOf('const frame = (now)'), 'outside the frame loop (it runs only when the harness calls it)');
+    assert.ok(!/location|seedUrl|\bnv\b|gFrame|fly/.test(src), 'no navigation, no loop');
+    assert.match(main, /import \{[^}]*\bstep as gStep\b[^}]*\} from '\.\/giantw\.js'/);
+    const D0 = [...gw.D], D = [107, 0.25, 20]; gw.setD(D); gw.setGround(null);
+    const canvas = { style: { opacity: 'x' } }, hook = new Function('gSeek', 'gStep', 'mround', 'mmax', 'mmin', 'ST', 'canvas', 'return ' + src)(gw.seek, gw.step, Math.round, Math.max, Math.min, gw.ST, canvas);
+    const W1 = [195.4, 6.05, 13.7], W2 = [201.844, 6.05, 15.17], T0 = 80 + 25 / 60; // mode 5 begins at T0 (checked below), found by hand-stepping
+    gw.seek(80, ...W1); let k = 0; while (gw.ST[1] != 5 && k < 600) { gw.step(DT, ...W2); k++; } assert.equal(k, 25, 'the ending starts 25 frames after the walker comes near'); assert.ok(Math.abs(80 + k * DT - T0) < 1e-9);
+    for (const [e, op] of [[1.5, 1], [5.5, 1], [6, 1], [7.5, 0.5], [9, 0]]) {
+      const r = hook([80, ...W1, T0 + e, ...W2]); assert.equal(r[0], 5); assert.ok(Math.abs(r[1] - e) < 0.02, 'E ' + e + ' got ' + r[1]); assert.ok(Math.abs(+canvas.style.opacity - op) < 0.02, 'opacity at E ' + e + ': ' + canvas.style.opacity);
+      gw.seek(80, ...W1); for (let i = 0; i < 25 + Math.round(e * 60); i++) gw.step(DT, ...W2); assert.equal(gw.ST[56], r[1], 'the hook equals hand stepping bit for bit');
+    }
+    assert.deepEqual(hook([80, ...W1]), [4, 0]); assert.equal(canvas.style.opacity, '', 'a giant not in the ending clears the fade'); assert.equal(hook([80, ...W1, 80 + 25 / 60 - 0.1, ...W2])[0], 4, 'just before the ending the mode is still 4'); assert.equal(hook([5, ...W1, 5, ...W2])[0] < 4, true, 'a t2 equal to t1 steps nothing');
+    gw.setD(D0); gw.reset();
   });
   await t('giantpage: the switches and the walker\'s world are put back for the suites that follow', () => { gate.a = 0; gate.u = 0; gate.hall = 0; sdfLid(0, 0); sdfPlugs([]); pl.setWorld([[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], [0, 0, 0]); gw.setD([0, 0, 0]); gw.setGround(null); gw.reset(); assert.equal(gate.a, 0); });
 };

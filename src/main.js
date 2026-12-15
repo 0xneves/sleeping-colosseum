@@ -13,7 +13,7 @@ import { makeRenderer } from './render.js';
 import { collideG, collideAdd, sdfDel, sdfPlugs, sdfLid } from './sdf.js';
 import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, settle, rc, lp, bobT, bob } from './player.js';
-import { setD, frame as gFrame, seek as gSeek, D as gD, ST, I as GI } from './giantw.js';
+import { setD, frame as gFrame, seek as gSeek, step as gStep, D as gD, ST, I as GI } from './giantw.js';
 import { tremor } from './giantgfx.js';
 import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
 
@@ -101,7 +101,7 @@ async function main() {
     if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
   };
   window.__tp = (a) => { place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); fly = 1; ready = 0; window.__ready = false; }; // harness: teleport the camera (streaming follows it); __ready comes back when its room + ring 1 are drawable
-  window.__gs = (a) => gSeek(...a); // harness: a = [t, x, y, z]: the giant's simulation at t seconds with the walker's feet at world x, y, z (--giant); the camera pose is __tp's
+  window.__gs = (a) => { gSeek(...a); for (let n = a[4] ? mround((a[4] - a[0]) * 60) : 0; n-- > 0;) gStep(1 / 60, a[5], a[6], a[7]); canvas.style.opacity = ST[1] > 4 ? mmax(0, mmin(1, (9 - ST[56]) / 3)) : ''; return [ST[1], ST[56]]; }; // harness: a = [t, x, y, z]: the giant's simulation at t seconds with the walker's feet at world x, y, z (--giant); 8 numbers [t1, x1, y1, z1, t2, x2, y2, z2]: then on to t2 in 1/60 s steps with the walker at x2, y2, z2 (the ending needs the walker near); the loop never runs while flying, so the clock stands and no navigation fires; the fade is written here; -> [mode, ending clock]; the camera pose is __tp's
   window.__go = go; // harness: __go('lock'), __go('unlock') shows the pause menu without a real pointer lock
   addEventListener('keydown', (e) => {
     keys[e.code] = 1;

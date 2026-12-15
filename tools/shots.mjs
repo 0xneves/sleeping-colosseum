@@ -202,7 +202,8 @@ try {
       if (i) await page.evaluate((a) => window.__tp(a), cm(V[n]));
       await waitReady(`seed ${seed} view ${n}`, 50, () => '', false); // any failure here ends as a ready timeout (as before: no detached retry)
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // a few frames after ready
-      if (giant) { await page.evaluate((a) => window.__gs(a), giantCall(giant, cm(V[n]))); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); } // --giant: seek the giant's simulation (window.__gs), then a few frames draw it
+      let gr = null; // --giant: the page's [mode, ending clock E] right after the seek (printed with the shot, together with the canvas opacity and the URL read AFTER the shot)
+      if (giant) { gr = await page.evaluate((a) => window.__gs(a), giantCall(giant, cm(V[n]))); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); } // --giant: seek the giant's simulation (window.__gs), then a few frames draw it
       const readyMs = Math.round(performance.now() - (i ? t1 : tl)); // ready ms stays the time to __ready (plus the few frames), taken before the settle wait
       if (!adapter) adapter = await page.evaluate(() => window.__gpu);
       // Internal resolution: read the canvas (read-only), and wait (--settle ms, polled every SETTLE_POLL_MS) until its backing store is back at full size; the wake capture runs during the wait and is stopped before the shot. Not part of the ready ms.
@@ -219,8 +220,9 @@ try {
       await stopWake(); stopWake = null;
       const file = join(out, `seed${seed}-${n}${sx}.png`), png = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } })).data, 'base64'), st = pngStats(png);
       writeFileSync(file, png);
+      const gp = gr && await page.evaluate(() => [document.querySelector('canvas').style.opacity || '-', location.search]), gt = gr ? ` | giant mode ${gr[0]} E ${gr[1].toFixed(3)} opacity ${gp[0]} url ${gp[1]}` : '';
       const msf = await page.evaluate(() => window.__ms), st2 = settleText(sd), ov = overloadTag(msf), mt = msText(md);
-      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${expectedText(target)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)} | ${msf.toFixed(1)} ms/frame${mt ? ' (' + mt + ')' : ''}${ov ? ' ' + ov : ''} -> ${file}`);
+      console.log(`seed ${seed} ${n}: room ${V[n].room} | ready ${readyMs} ms | ${canvasText(cv)}${expectedText(target)}${st2 ? ' ' + st2 : ''}${Number.isFinite(firstScale) ? ` (first reading scale ${firstScale.toFixed(2)})` : ''} | mean ${st.mean.toFixed(1)} std ${st.std.toFixed(1)}${gt} | ${msf.toFixed(1)} ms/frame${mt ? ' (' + mt + ')' : ''}${ov ? ' ' + ov : ''} -> ${file}`);
     }
     } finally { if (stopWake) await stopWake(); }
     const d = await page.evaluate(() => { const b = window.__dbg; return b && { ttfw: b.ttfw, frames: b.frames, pumpAvg: b.pump / b.pumpN, pumpMax: b.pumpMax, rooms: b.rooms.map((r) => ({ id: r.id, arch: r.arch, v: r.v, t: r.t, frames: r.frames, st: r.stages.map((x) => x.join(':')).join(' ') })) }; });

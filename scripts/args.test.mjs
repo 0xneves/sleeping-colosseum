@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseArgs, seedLabel, genText, rcLine, timeoutReport, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
+import { parseArgs, giantCall, seedLabel, genText, rcLine, timeoutReport, READY_MS, DEFAULT_SEED, diagLines, errLines, benchMeasureGate, STARVED_BANNER, EXIT_REFUSED, runLimitMs, runLimitLine, readyText, readyLine, errTally, errKey, SETTLE_MS, RUN_FLOOR_MS, RUN_MARGIN_MS, canvasScale, canvasText, tierOf, expectedScale, expectedText, settleDecision, settleText, overloadTag, MS_SETTLE_MS, msDecision, msText } from '../tools/args.mjs';
 
 const run = async (t) => {
   await t('args: --poses without --seed uses the fixed default seed 1 (the measure walk\'s maze), not a random one', () => {
@@ -212,6 +212,12 @@ const run = async (t) => {
     s = e.snapshot(); assert.equal(s.rejections.count, 3); assert.equal(s.errors.count, 1); // 3 rejections 'boom', 2 pageerrors 'boom' -> paired away; only the TypeError remains
     assert.equal(errKey('Uncaught (in promise) Error: x\nat y'), 'Error: x'); assert.equal(errKey('Uncaught TypeError: z'), 'TypeError: z');
     assert.deepEqual(errLines(e.snapshot()), ['UNHANDLED REJECTIONS 3: "Error: boom\\n    at f (x.js:1:1)"', 'PAGE ERRORS 1: "TypeError: real page error"']);
+  });
+  await t('args: --giant takes t, t,x,y,z or the two-phase t1,x1,y1,z1,t2,x2,y2,z2 (t2 >= t1); anything else is refused; the page call is the 8 numbers as given, or the camera feet for the bare t', () => {
+    const p = (v) => parseArgs(['--poses', 'lit', '--giant=' + v]).giant;
+    assert.deepEqual(p('5'), [5]); assert.deepEqual(p('5,1,2,3'), [5, 1, 2, 3]); assert.deepEqual(p('80,195.4,6.05,13.7,85,201.8,6.05,15.2'), [80, 195.4, 6.05, 13.7, 85, 201.8, 6.05, 15.2]);
+    for (const bad of ['5,1', '5,1,2,3,4', '5,1,2,3,6,1,2', '5,1,2,3,6,1,2,3,4', '80,1,2,3,79,1,2,3', '80,1,2,3,x,1,2,3']) assert.throws(() => p(bad), /--giant takes/, bad);
+    assert.deepEqual(giantCall([80, 1, 2, 3, 85, 4, 5, 6], [9, 9, 9]), [80, 1, 2, 3, 85, 4, 5, 6]); assert.deepEqual(giantCall([5], [10, 7.75, 20]), [5, 10, 6, 20]);
   });
 };
 export default run;
