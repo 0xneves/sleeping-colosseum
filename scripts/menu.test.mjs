@@ -188,7 +188,7 @@ export default async (t) => {
     assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
-    assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
+    assert.match(main, /tog\('f', 'FPS'\),\s*tog\('m', 'Music'\),[^\n]*\n\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
     assert.match(tpl, /\.p\{[^}]*max-height:85vh;overflow:auto/, 'panel scrolls on short viewports');
     assert.match(tpl, /\.p\{[^}]*width:min\(34em,84vw\)/, 'wide on desktop, about 8% margin each side at 390 px'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
     assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.95em/);

@@ -15,6 +15,7 @@ import { next, menuKey, initUI, fpsTick, seedUrl } from './ui.js';
 import { P, step, setWorld, settle, rc, lp, bobT, bob } from './player.js';
 import { setD, frame as gFrame, seek as gSeek, step as gStep, D as gD, ST, I as GI } from './giantw.js';
 import { tremor } from './giantgfx.js';
+import { prime, mOn, mFade } from './music.js';
 import { trackDevice, stats, rnd, MB, plugDists } from './measure.js'; // DEV only (dead code in the release)
 
 /* global DEV */
@@ -74,7 +75,7 @@ async function main() {
   }
   // Input + camera. cam = what render draws. ?pose= / ?cam= (debug, used by tools/shots.mjs) place a fixed camera and skip walking; DEV adds fly + digit pose keys.
   const qc = qs.get('cam'), dbgc = qs.has('pose') || qc, cam = { p: [0, 0, 0], yaw: 0, pitch: 0 };
-  let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0) }; // F: view bob / fps flags
+  let fly = dbgc, keys = {}, ba = 0, dip = 0, F = { b: getFlag('b', 1), f: getFlag('f', 0), m: getFlag('m', 1) }; // F: view bob / fps / music flags
   const L = [0, 0, 0, 0, 0, 0]; // look: [target, low-pass 1, low-pass 2] for yaw, then for pitch
   const look = (y, p) => L.fill(y, 0, 3).fill(p, 3);
   const place = (o) => { cam.p = [...o.position]; cam.fov = o.fov; cam.yaw = o.yaw; cam.pitch = o.pitch; look(o.yaw, o.pitch); };
@@ -83,7 +84,8 @@ async function main() {
     if (qc) { const a = qc.split(',').map(Number); place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); } // ?cam=x,y,z,yaw,pitch[,fov]
   } else { place(V.spawn); look(SPW[3], V.spawn.pitch); } // start screen: the spawn view, fov applied (CSS fades the canvas in); the first walking frame takes the camera over
   // The single user-gesture entry (enter / resume). A refused lock (Chrome blocks it ~1 s after Esc) rejects: swallow it, the state does not change (a click on Resume keeps the menu; Esc in the menu falls to the click prompt, ui.js menuKey) and the next click works.
-  const lock = () => Promise.resolve(canvas.requestPointerLock()).catch(() => 0);
+  // The music context is made here, silent (prime never throws: audio that fails leaves the visitor in silence, never out of the game).
+  const lock = () => (prime(seed), Promise.resolve(canvas.requestPointerLock()).catch(() => 0));
   canvas.onclick = lock;
   // Menu rows (touch / gamepad / mute later: one more entry each). A tier change stores it and reloads once (every knob applies at load).
   // view bob / fps are two-segment controls (Off | On): the action stores the flag; nothing changes width.
@@ -92,13 +94,14 @@ async function main() {
   const ui = initUI(o, lock, [
     tog('b', 'View bob'),
     tog('f', 'FPS'),
+    tog('m', 'Music'), // after FPS (its key reads .q[1]); a change applies when play resumes, the menu is silent
     ['Quality', TIERS, TIERS.indexOf(tier), (i) => (setTier(TIERS[i]), (location.href = seedUrl(location, seed)))], // last: the note under the list belongs to it
   ], ['WASD:Move', 'Mouse:Look', 'Shift:Sprint', 'Space:Jump', 'F:FPS', 'Esc:Pause'], seed), fb = o.querySelectorAll('.q')[1].children; // F clicks the other fps segment
   let st = +!!dbgc;
   const go = (e) => {
     const n = dbgc ? 1 : next(st, e);
     if (e > 'u') keys = {}; // 'unlock'
-    if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); }
+    if (n != st) { st = n; ui(n); resize(); if (n == 1) cam.fov = 0; /* the title fov ends with the start screen (never reached with a debug camera) */  if ((paused = +(n != 1))) document.exitPointerLock(); mOn(F.m && !paused); }
   };
   window.__tp = (a) => { place({ position: a.slice(0, 3), yaw: a[3], pitch: a[4], fov: a[5] || 0.7 }); fly = 1; ready = 0; window.__ready = false; }; // harness: teleport the camera (streaming follows it); __ready comes back when its room + ring 1 are drawable
   window.__gs = (a) => { gSeek(...a); for (let n = a[4] ? mround((a[4] - a[0]) * 60) : 0; n-- > 0;) gStep(1 / 60, a[5], a[6], a[7]); canvas.style.opacity = ST[1] > 4 ? mmax(0, mmin(1, (9 - ST[56]) / 3)) : ''; return [ST[1], ST[56]]; }; // harness: a = [t, x, y, z]: the giant's simulation at t seconds with the walker's feet at world x, y, z (--giant); 8 numbers [t1, x1, y1, z1, t2, x2, y2, z2]: then on to t2 in 1/60 s steps with the walker at x2, y2, z2 (the ending needs the walker near); the loop never runs while flying, so the clock stands and no navigation fires; the fade is written here; -> [mode, ending clock]; the camera pose is __tp's
@@ -210,6 +213,7 @@ async function main() {
         const E = ST[1] > 4 ? ST[56] : -1; // the wordless ending (giant mode 5, clock E in s): the screen fades to black over E 6..9 (the page background is black), then a new maze loads; a respawn leaves the mode and clears the fade
         if (E > 9.5 && !nv) nv = location.href = seedUrl(location, crypto.getRandomValues(new Uint32Array(1))[0]);
         if (E >= 0 || canvas.style.opacity) canvas.style.opacity = E < 0 ? '' : mmax(0, mmin(1, (9 - E) / 3));
+        mFade(+(canvas.style.opacity || 1)); // the music follows the screen: silent at E = 9; a respawn clears the style and the level returns
         ba = lp(ba, bobT(), dt, P[6] ? 0.12 : 0.04);
         dip = mmax(lp(dip, 0, dt, 0.15), mmin(0.06, P[8] * 0.006)); // landing dip stays when bob is off
         const [v, l] = bob(P[12], P[10], ba, P[6], F.b);

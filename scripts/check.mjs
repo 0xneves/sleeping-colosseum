@@ -225,6 +225,7 @@ await suite('./arenadraw.test.mjs');
 await suite('./windows.test.mjs');
 await suite('./boot.test.mjs');
 await suite('./sector.test.mjs');
+await suite('./audio.test.mjs');
 console.log(`${pass} passed, ${fail} failed, ${soft} soft-failed`);
 if (failed.length) console.log(`\nFAILED TESTS (${failed.length}):\n` + failed.map((n) => '  - ' + n).join('\n'));
 if (softFailed.length) console.log(`\nSOFT-FAILED TESTS (${softFailed.length}, load-sensitive timing budgets, exit status unaffected):\n` + softFailed.map((n) => '  - ' + n).join('\n'));
