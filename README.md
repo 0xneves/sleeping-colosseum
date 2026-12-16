@@ -1,77 +1,17 @@
-# 97kb
+# Sleeping Colosseum
 
-Working title (provisional): see `TITLE` in `src/ui.js`, the only place the name lives.
+A night-time walk through a moonlit stone ruin, drawn with WebGPU.
 
-A procedural, walkable megalithic catacomb in one self-contained `dist/index.html` (release build prints its byte total and warns above a 160,000 B soft target), raw WebGPU/WGSL, no engine, no assets. Work in progress (v2: a seeded, streamed labyrinth of megalithic rooms; the v1 hand-built hall, entry corridor, arena and undercroft are gone, tagged `v1`, with the frozen release in `releases/`).
+![A walled stone courtyard under stars, with carved glyph stones and ferns](docs/img/labyrinth.jpg)
+![A moonlit colonnaded hall with a shaft of light, hanging vines and ferns](docs/img/hall.jpg)
+![Close-up of two leaning carved glyph stones with ferns and small flowers](docs/img/detail.jpg)
 
-    npm install
-    npm run build       # release -> dist/index.html, size-gated
-    npm run build:dev   # unminified, window.__dbg hook
-    npm run check       # node tests + size-gate test
+## Play
 
-Open `dist/index.html` in Chrome or Edge (WebGPU required).
+A single self-contained HTML file: open it in Chrome or another WebGPU browser.
 
-Controls: press enter on the start screen (takes pointer lock), WASD or arrows walk, mouse looks, Shift sprints, Space jumps, F toggles the fps readout (capsule collision, `src/player.js`). Esc (or any pointer-lock loss, or window blur) opens the pause menu: resume, controls, quality Low / Medium / High (stored in localStorage `97.q`; default from `navigator.deviceMemory`: >= 8 High, < 4 Low, else Medium; a change reloads once). `npm run shots -- --menu` captures the start screen and the pause menu. `?seed=N` replays a maze (default: a new random one per load; the pause menu shows the current seed, and a quality change reloads with it so you keep your maze). Debug only: `?pose=spawn|lit|door|door1|door2|end` (unknown names: spawn) / `?cam=x,y,z,yaw,pitch[,fov]` place a fixed camera; the DEV build (`--dev`) flies (WASD, Q/E, Shift) and the digit keys jump to the maze's named views. The world is a generated labyrinth: `src/gen.js` lays out a seeded maze, `src/rooms.js` turns every room into primitive records (record format: `src/layout.js`; boxes, cylinders and ellipsoids carve air or add rock) plus a descriptor (doors, moonlit patch, sigil, growth), and `src/stream.js` + `src/main.js` build the rooms around the walker one at a time as mini-sectors (per-room light in `src/light.js`, growth in `src/flora.js`, rubble in `src/decor.js`, drawn by `src/render.js`). Form: field at 0.25 m, surface nets, then a GPU pass (`proj` in the density shader) Newton-projects every vertex onto the zero set of the same analytic field and writes gradient normals (16 B vertex; the 4th normal byte holds the id of the primitive that made that surface). Light is a temporary neutral key + hemisphere ambient + tone curve (no shadows, no sky yet).
+## How it works
 
-Dev build only: `#dbg` / `document.title` / `window.__dbg` show `gpu ok | gen N ms | maxdiff X proj Y | PASS/FAIL | tris T` (GPU density vs CPU `evalDensityCPU` on a sampled grid, PASS <= 1e-3; GPU-projected vertices vs `projectCPU`, <= 5e-3), readable with `chrome --headless=new --enable-unsafe-webgpu --dump-dom file://.../dist/index.html`.
-
-Capture gate: `npm run shots` refuses to run (exit 3, nothing built or launched) unless `npm run shots:quiet-test` passed within 12 h with the same `tools/` files (stamp `shots/.quiet-stamp.json`, git-ignored); a failing quiet-test voids it.
-
-
-GPU memory at 2560x1440, High, seed 7, 10-room walk (`--measure`, estimate by kind at the peak live set, MB = 2^20 B; before = `mem0`, after = `mem1`, 16-bit depth = computed from the `rts` target list, the one capture is `m1`):
-
-| resource | format | before MB | after MB | 16-bit depth MB |
-|---|---|---|---|---|
-| 4x MSAA colour | rgba16float -> rg11b10ufloat | 112.5 | 56.25 | 56.25 |
-| 4x depth | depth24plus -> depth16unorm | 56.25 | 56.25 | 28.13 |
-| resolved colour | rgba16float -> rg11b10ufloat | 28.1 | 14.06 | 14.06 |
-| half-res shafts | rgba16float (rgb + distance) | 7.03 | 7.03 | 7.03 |
-| bloom chain, 4 levels | rgba16float -> rg11b10ufloat | 9.37 | 4.67 | 4.67 |
-| moon shadow map 2048^2 | depth32float -> depth16unorm | 16 | 8 | 8 |
-| noise volume 64^3 x 7 mips | rgba16float | 2.29 | 2.29 | 2.29 |
-| rooms (density, openness, buffers) | r16float, rgba8unorm, storage | 3.6 (6 live) | 3.9 (12 live) | 3.9 (12 live) |
-| total estimate (GPU) | | 233.4 | 152.2 | 124.3 |
-| plus CPU typed arrays (about 4.4) | | | 156.6 | 128.7 |
-
-The view distance used to ride in the HDR alpha; with a 3-channel colour it is rebuilt in post (`dd`) from the 4x depth. Devices without `rg11b10ufloat-renderable` keep rgba16float (same picture, old size).
-
-Scene depth is depth16unorm, near 0.15 m, far 120 m (`render.js` `n`, `z`; `dd` in `shaders.js` uses 18/(120-119.85 z) = n z/(z-(z-n) d); a Node test parses both). One depth step is d*d/(0.15*65535) m: 1.4 cm at 12 m, 4 cm at 20 m, 12 cm at 35 m, 0.5 m at 70 m. The near-plane corners are 1.72 x 0.15 = 0.26 m from the eye at 16:9 and half-FOV 0.6 (inside the 0.3 m capsule; at 21:9 0.30 m). Two guards: the door plug pipeline has depthBias 4 (it loses a tie against a doorway jamb at distance), and `plg` takes a margin of 0.1 m + one depth step (1e-4 d^2) because a hit point rebuilt from a 16-bit depth is off by up to a step along the ray.
-
-Depth finding (the earlier 0.2 m trial, seed 7 `door` / `seam1`; Node analysis `shots/scratch-m/{sight,depth}.mjs`, CPU twin of the poses): the far hall was not hidden by the depth format. (H1, plug and geometry within one step: refuted. The plug is 0.2 m past a cell edge, 10.7-19.7 m from these cameras, 3-19 steps from any geometry at that distance; at 34.5 m it would be 1-2 steps, but nothing is drawn there. H4, far codes rounding to 1.0 = sky: refuted, code 65535 only from 118.9 m (near 0.1) / 119.5 m (near 0.2).) What the trial pictures show is the door plug of the ring-1 room's far door (central ray at 11.7 m for `door`, 10.7 m for `seam1`) where the 24-bit pictures show the ring-2 room behind it and its own plug at 19.7 m / 18.7 m: ring 2 was not drawable yet at the capture (H3: ring 2 builds after ring 1 is `__ready`, the shot is taken 3 frames later, and the trial runs had a different view list and so a different LRU history: `door` was the first view of its seed). One real defect did come with the trial (H2, confirmed): `dd` had the near 0.1 constants, so with near 0.2 it reported 5.2 m for a surface at 10 m, 20 m at 35 m, 40 m at 60 m: fog and shafts too thin; with near 0.15 the same constants would give 6.9 / 25.9 / 48 m. Both are fixed above and guarded by a test; the m1 capture uses the same view list and order as the 24-bit run p4b. Result (m1, 43 views vs p4b, commit b09ce9f): seed 7 `door` and `seam1` show the same far hall and the same far plug as p4b (mean abs diff 1.6 and 0.4 of 255); the largest of all views is 3.4 (seed 7 `door2`: foliage sway and motes); no GPU errors, no black frame.
-
-Per tier at 2560x1440 (viewport 2560x1440, device ratio 1; `fit`: backing store = scale x viewport), computed from the target list, MSAA 4x everywhere, rg11b10ufloat colour, 12 live rooms and 4.4 MB CPU on every tier:
-
-| tier | render scale | backing store | MSAA | depth | shadow map | shafts target | MB before | MB after |
-|---|---|---|---|---|---|---|---|---|
-| Low | 0.5 | 1280x720 | 4x | depth16unorm | 1024^2 depth16unorm (2 MB) | rgba16float, half res | 47.2 | 40.1 |
-| Medium | 0.75 | 1920x1080 | 4x | depth16unorm | 2048^2 depth16unorm (8 MB) | rgba16float, half res | 96.4 | 80.5 |
-| High | 1 | 2560x1440 | 4x | depth16unorm | 2048^2 depth16unorm (8 MB) | rgba16float, half res | 156.9 | 128.7 |
-
-High is under the 130 MB target (1.3 MB to spare; computed figure; the measured figure is in the final bench below). Not done: 4-byte shafts (the half-res target keeps the nearest scene distance in alpha, which the bilateral upsample `shf` weighs every tap with; rg11b10ufloat has no alpha and an 8-bit encoding bands the dark shaft rgb), and dropping the resolved colour target (-14 MB: the bloom chain samples it bilinearly, a multisampled texture cannot be sampled, so it needs a resolve pass).
-
-Final bench (labyrinth round, release 98,987 B, hidden Chrome, apple/metal-3, GPU timestamp-query ACTIVE, tier High, governor on, seed 1; "GPU-complete" = the `p50 / p95 / worst / mean ms` columns of `--bench`, 120 frames each awaited on `onSubmittedWorkDone`; all numbers measured unless marked computed):
-
-| viewport | dsf | canvas | pose | p50 ms | p95 ms | worst ms | mean ms | governor | p95 <= 16.6 |
-|---|---|---|---|---|---|---|---|---|---|
-| 2560x1440 | 1 | 2560x1440 | spawn | 13.20 | 13.50 | 14.80 | 13.23 | 20/20, scale 1.000 | pass |
-| 2560x1440 | 1 | 2560x1440 | lit | 14.20 | 14.50 | 14.70 | 14.23 | 20/20, scale 1.000 | pass |
-| 2560x1440 | 1 | 2560x1440 | door | 13.10 | 13.30 | 13.30 | 13.06 | 20/20, scale 1.000 | pass |
-| 2560x1440 | 1 | 2560x1440 | end | 13.00 | 13.20 | 13.60 | 12.98 | 20/20, scale 1.000 | pass |
-| 1600x900 | 2 | 2560x1440 (pixel cap) | spawn, lit, door, end (seed 1 views) | n/a | n/a | n/a | 12.5 / 13.5 / 13.2 / 12.7 | n/a | mean only |
-
-The 1600x900 @ dsf 2 run printed no pose table (the default `--bench` run takes the seed room views, which print only the mean ms/frame from `window.__ms`); the pixel cap (3,686,400 px) renders it at the same 2560x1440 canvas as the other row, so the 2560x1440 table is its p95 evidence (inference, not a separate measurement).
-Time to first walkable room (measured, `MEASURE`, 1600x900@2): 7141 ms from navigation, 2311 ms from renderer-ready; (2560x1440@1 request, page reported dpr 2): 6967 / 2737 ms; flagged possibly inflated by rAF throttling. The seed-1 DEV run of the 1600x900 bench printed 5013 ms / 4630 ms after the renderer was ready.
-Measured GPU memory at 2560x1440 canvas, High (`MEASURE.memory`): 122.3 MB estimate with 2 live rooms (GPU 121.5, CPU 0.7) and 123.5 MB with 4 live rooms (GPU 122.1, CPU 1.4); render targets 110.1 MB, shadow map 8 MB. The 12-live-room peak (computed 128.7 MB above) was not reached: the scripted walk in that run did not reach its waypoints (`reached:false`), so the measured figure covers 2 to 4 live rooms only.
-
-
-Screenshots (real GPU): `npm run shots -- --label v0` builds the release and drives a hidden system Chrome (puppeteer-core, throwaway profile in the OS temp dir) to write `shots/<label>/<pose>.png` at 1600x900, printing console errors, adapter and ms/frame. `--bench` renders 2560x1440 and reports `window.__bench(120)`: 120 frames, each awaited on `queue.onSubmittedWorkDone()`, average ms (real GPU frame cost, not the rAF interval); `--poses spawn,door` selects views; `--server` uses localhost instead of file://. Named views live in `src/poses.js`: open `dist/index.html?seed=7&pose=lit`, digit keys jump at runtime (DEV). One-run measurement (DEV page, `src/measure.js` + `window.__walk`; nothing of it is in the release): `npm run shots:quiet-test -- --dev --seed=7 --tier=High --gov --measure=2560x1440@1,1600x900@2 --walk=10` prints one `MEASURE {json}` line per configuration (`WxH@dsf`): time to the first walkable room (ms from navigation start and from renderer-ready, with a flag if rAF may still have been throttled), a scripted walk through N main-path rooms with streaming (frame-time p50 / p95 / max, frames over 16.6 / 33.3 ms, final governor scale, GPU timestamps or rAF intervals, pump ms per frame, rooms built / evicted) and a memory estimate at the peak live set (live GPU buffers and textures by kind, CPU typed arrays per live room, `performance.memory` when exposed). `--gov` keeps the shipped governor live, absent = off. Each MEASURE line has `rendered`: the canvas, CSS size and devicePixelRatio the page really used (read after the walk), and `dsfApplied`. The shipped sizing caps the backing store at 3,686,400 px x tier scale^2 (2560x1440 on High), so with a live governor `1600x900@2` renders 2560x1440 (by design); without `--gov` the canvas is css x dpr x tier scale (3200x1800). Hidden mode: `cpuFrame`, `gpuMs`, `pump`, `memory`, first-room times and the `rendered` block are trustworthy; the rAF-based `frame` / `gapP95` / `gapMax` (p95 about 120 ms) are distorted by the wake capture and must not be quoted as frame time; `--walk=N` is 2..60 rooms (default 10); raise `SHOTS_TIMEOUT_MS` for long runs. Node tests: `scripts/measure.test.mjs`. Critic view set (fixed seeds 7, 1, 22: their main paths together hold all seven archetypes): `node scripts/views.mjs [--label L]` prints the exact command and each seed's archetypes; ONE run: `npm run shots -- --label v0 --tier=High --seed=7,1,22 --views=spawn,lit,door,door1,door2,end,straight,bend,tee,chamber,pass,cross,seam1,seam2,seam3` writes `shots/v0/seed<N>-<view>.png` at 1600x900 (eye 1.6 m; pass / cross at 1.65 m; seam1 = low along the floor through a doorway, seam2 = along a fog plug plane, seam3 = up the light well; pass / cross / seams are computed per seed by `scripts/views.mjs`, zero release bytes). A view whose archetype is absent on that seed's main path is skipped with a log line (seed 1 has no pass or cross).
-
-Long sweep: `SWEEP=1000 node scripts/rooms.test.mjs` runs the room invariants on 1000 seeds (about 10 min, `SWEEP=500` about 5): size/record caps, moon ray on walkable floor, lit area, doorway sightlines (the light patch lies inside a 30 degree cone round every door's axis with a clear line to it and to the shaft), maze variety (all 5 ceilings and 3 well shapes in every maze, no two joined rooms alike, main-path doors wider, main rooms lighter), capsule walk spawn to END, wall thickness, seams; the default `node scripts/check.mjs` uses a short version.
-Page hooks: `window.__ready`, `window.__ms` (rAF interval), `window.__bench(n)`, `window.__gpu` (the page's adapter info, printed by the harness).
-
-Material (V1c): no textures on disk. `proj` writes the id of the nearest primitive into the vertex's 4th normal byte (ties within 2 mm go to the latest record; CPU twin `primAt`). The solid pass pulls vertices from storage buffers (no vertex buffer): each triangle carries its 3 vertex ids and the fragment shader picks, per pixel, the nearest of those 3 prims by evaluating their SDFs (shared `SDF` WGSL string), so a prim seam is a pixel-exact line on the real edge. The prim only chooses the joint frame: running-bond ashlar in world coordinates for walls (2.7 m blocks, 1 m courses, irregular, rare giants and fillers) and floors (3.4 x 2.6 m flags), block rings on vaults, radial voussoirs on arches, end joints on drums, 3D Voronoi on rubble. Everything else (one cold grey quarry with small per-block value change, grain, pits, cracks, moss, lichen, stains, wet) is a continuous world-space field from a 64^3 rgba16f tileable noise volume baked at load (`src/bake.js`), domain-warped and rotated per octave, sampled with an explicit LOD from the world-position footprint (no grazing smear, nothing jumps at a seam). Moss: deep olive, yellow-green only at thin edges; north (-z) faces, joints and cracks, bases, upper ledges, under the breaches; the floor only in joints and wet patches (`mossM` takes an openness term for the light slice). `wetM` puddles. 4x MSAA. `?cam=x,y,z,yaw,pitch[,fov]` and `npm run shots -- --cam ...` give ad-hoc close-ups.
-
-Edges (V1d): `proj` also places each vertex at a dual-contouring feature point: 8 corner samples of the cell are Newton-projected, each with its own gradient normal, and the least-squares intersection of their tangent planes (pulled 0.08 toward the sample mean, displacement <= 0.2 m, skipped inside weathering ZONEs; CPU twin `featureCPU`) puts arrises and corners on the true edge line, so abaci, plinths, steps and drum ends have straight silhouettes. Edge rounds are scaled to 0.4x and the 0.14 joint fillet is 0.05 (`RND`, `FIL` in layout.js): megalithic wear, not pillows. In the fragment the base normal is the gradient of the picked prim's own SDF (flat faces are flat, arrises pixel-exact); the mesh vertex normal is kept only inside a fillet band (another candidate prim within 0.07 m) and in ZONEs. The position varying is no longer centroid-interpolated: screen derivatives of a centroid value are wrong on partly covered pixels, which was the diagonal hatching. The slope of frame-dependent height terms (groove tilt, moss, lichen) is dropped on 2x2 quads where the masonry frame (prim, box face, cylinder cap/side, cylinder wrap, rubble cell) changes, and the block tilt fades into joints; those were the dotted dashes. Harness: `--cam ... --out name` writes `<name>.png`. Known: sub-pixel arrises between two carved prims (niche jambs) can still show faint light specks; thin world-space cracks alias to short dashes at grazing angles; the feature points sit up to ~0.1 m off the rounded zero set at corners (the CPU test allows it).
-
-
-Originality: all code is original; the technique (single-file raw WebGPU) is inspired by a public MIT WebGPU demo, no code or assets copied.
+- A labyrinth generated from a seed.
+- Built room by room around the walker, while walking.
+- Signed-distance shapes turned into a mesh on the GPU.
