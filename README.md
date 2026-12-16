@@ -8,7 +8,7 @@ A night-time walk through a moonlit stone ruin, drawn with WebGPU.
 
 ## Play
 
-A single self-contained HTML file: open it in Chrome or another WebGPU browser.
+Download [`releases/sleeping-colosseum.html`](releases/sleeping-colosseum.html) and open it in Chrome or another WebGPU browser. One self-contained file, 177 KB, no network.
 
 ## How it works
 
