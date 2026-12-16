@@ -25,8 +25,11 @@ const PIN = { // sha256 (first 16 hex) of the sampled field of commit 0aac8b8, p
 };
 // the arena sector of a maze, in the world frame, and its density at a hall-local point; drop = the number of leading records to leave out (2 = the field of 0aac8b8, for the pins)
 const field = (seed, drop = 0) => {
+  const g0 = [gate.hall, gate.u, gate.a]; // the flags are module-global and check.mjs runs every suite in one process: put them back
   gate.hall = 1; gate.u = 1; gate.a = 1;
-  const m = gen(seed), D = hallD(m), s = roomSector(m, aId(m)), P = s.prims.subarray(drop * 12), n = s.n - drop;
+  let m, D, s;
+  try { m = gen(seed); D = hallD(m); s = roomSector(m, aId(m)); } finally { [gate.hall, gate.u, gate.a] = g0; }
+  const P = s.prims.subarray(drop * 12), n = s.n - drop;
   return { D, at: (x, y, z) => evalDensityCPU(P, n, x + D[0], y + D[1], z + D[2], false, D) };
 };
 const grid = (f) => { // f(x, y, z) over the sector box inset by IN; returns nothing
