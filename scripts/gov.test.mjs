@@ -116,6 +116,6 @@ export default async (t) => {
     assert.equal(src.split('gov(gv, st').length, 2); // the DEV bench drives its own copy (`gov(gv, g.ts ? ...`), stripped from the release
     assert.match(src, /fit\(canvas\.clientWidth, canvas\.clientHeight, p \? devicePixelRatio \|\| 1 : 1, q\.scale, p \? gv\.n \/ 20 : 1\)/);
     assert.match(src, /canvas\.width \/ \(canvas\.clientWidth \* devicePixelRatio\)/);
-    assert.match(readFileSync(new URL('../src/gpu.js', import.meta.url), 'utf8'), /requiredFeatures: \['timestamp-query'\]\.filter\(\(f\) => ad\.features\.has\(f\)\)[^;]*, ts = device\.features\.has\('timestamp-query'\)/);
+    assert.match(readFileSync(new URL('../src/gpu.js', import.meta.url), 'utf8'), /requiredFeatures: \['timestamp-query', 'rg11b10ufloat-renderable'\]\.filter\(\(f\) => ad\.features\.has\(f\)\)[^;]*, ts = device\.features\.has\('timestamp-query'\)/);
   });
 };

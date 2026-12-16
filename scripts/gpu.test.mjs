@@ -1,39 +1,47 @@
 import assert from 'node:assert/strict';
-import { testHall, world, sectorPrims, STRIDE } from '../src/layout.js';
-import { evalGridCPU, fieldPipes } from '../src/field.js';
+import { readFileSync } from 'node:fs';
+import { fieldPipes } from '../src/field.js';
 import { surfaceNets } from '../src/mesh.js';
-import { VOX, S1_DIMS, S1_ORIGIN, SECTORS, sgData } from '../src/quality.js';
-import { SOLID_WGSL, POST_WGSL } from '../src/shaders.js';
+import { VOX } from '../src/rooms.js';
+import { SOLID_WGSL as SOLID0, POST_WGSL, DENS_WGSL, TEX_WGSL } from '../src/shaders.js';
+import { GIANT_WGSL } from '../src/giantsh.js';
+import { PMB, PDB } from '../src/giantgfx.js';
+const SOLID_WGSL = SOLID0 + GIANT_WGSL; // the one module render.js compiles: the scene's shaders + the stone giant's entries
 
-// Per-sector GPU / load data. Pure checks only (no device): the hall must feed the GPU exactly what the hall-only pipeline did.
+// Static WGSL binding walk: the @group(0) bindings an entry point reaches (through the functions it calls) must equal the entries of the bind group render.js builds for its pipeline (layout 'auto': an unused binding is not in the layout, an extra entry is an error). Locals that shadow a global name are excluded per function.
+const reach = (src, entries) => {
+  const code = src.replace(/\/\/[^\n]*/g, ''), bind = {}, fns = {};
+  for (const m of code.matchAll(/@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)/g)) bind[m[2]] = +m[1];
+  for (const m of code.matchAll(/\bfn\s+(\w+)\s*\(([^)]*)\)[^{]*\{/g)) {
+    let d = 1, i = m.index + m[0].length; while (d && i < code.length) d += code[i] == '{' ? 1 : code[i] == '}' ? -1 : 0, i++;
+    const body = code.slice(m.index + m[0].length, i), loc = new Set([...m[2].matchAll(/(\w+)\s*:/g)].map((x) => x[1]).concat([...body.matchAll(/\b(?:let|var)\s+(\w+)/g)].map((x) => x[1])));
+    fns[m[1]] = { ids: [...body.matchAll(/\b[A-Za-z_]\w*\b/g)].map((x) => x[0]), loc };
+  }
+  const seen = new Set(), out = new Set(), go = (n) => { if (seen.has(n) || !fns[n]) return; seen.add(n); for (const id of fns[n].ids) { if (fns[id]) go(id); else if (id in bind && !fns[n].loc.has(id)) out.add(bind[id]); } };
+  entries.forEach(go);
+  return [...out].sort((a, b) => a - b);
+};
+const CE = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18]; // 16 = the great hall's own shadow map (every pipeline that reads the maze map reads it too); 17 / 18 = the giant's uniform and shadow map (the scene's shade reads its shadow on the arena)
+
+// GPU / load helpers. Pure checks only (no device): overlapping-grid meshing and the shared compute pipelines.
+// WGSL forbids `a && b || c` without parentheses ("mixing '&&' and '||' requires parenthesis"): a compile error that kills the whole shader module, and Node never compiles WGSL. Returns the offending offsets (comments stripped).
+const mixedLogic = (src) => {
+  const code = src.replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length)), bad = [], st = [{ a: 0, o: 0 }];
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i], top = st[st.length - 1];
+    if (c == '(' || c == '[') st.push({ a: 0, o: 0 });
+    else if (c == ')' || c == ']') { if (st.length > 1) st.pop(); }
+    else if (c == ';' || c == '{' || c == '}' || c == ',') { top.a = 0; top.o = 0; }
+    else if (c == '&' && code[i + 1] == '&') { top.a = 1; i++; if (top.o) bad.push(i); }
+    else if (c == '|' && code[i + 1] == '|') { top.o = 1; i++; if (top.a) bad.push(i); }
+  }
+  return bad;
+};
 export default async (t) => {
-  const hall = sectorPrims(world(1), SECTORS[0]), old = testHall(1), f = Math.fround;
-  await t('gpu: the hall sector uniform equals the old shader literals (origin, 58x24x28 m, half texel of 232x96x112); the literals are gone from the WGSL', () => {
-    let z0 = 0; while (hall.prims[z0 * STRIDE] !== 5) z0++;
-    const g = sgData(SECTORS[0], z0, hall.count);
-    assert.equal(g.length, 12);
-    assert.deepEqual(Array.from(g), [f(-30.13), f(-2.13), f(-14.13), z0, 58, 24, 28, 255, f(0.5 / 232), f(0.5 / 96), f(0.5 / 112), 0]);
-    for (const w of [SOLID_WGSL, POST_WGSL]) assert.doesNotMatch(w, /30\.13|232\.|58\.,24/);
-    assert.match(SOLID_WGSL, /sg\.o\.w\);i<u32\(sg\.s\.w/);
-  });
-  await t('gpu: the hall local prim buffer handed to the GPU is the old hall buffer (255 records) except exactly records 46 and 224 (apse recess box and dais platform stretched 1.8 m east for the door)', () => {
-    assert.equal(hall.count, old.count);
-    assert.equal(hall.prims.byteLength, old.prims.byteLength);
-    const d = [];
-    for (let r = 0; r < hall.count; r++) {
-      const a = Array.from(hall.prims.subarray(r * STRIDE, (r + 1) * STRIDE)), b = Array.from(old.prims.subarray(r * STRIDE, (r + 1) * STRIDE));
-      if (a.join() !== b.join()) d.push([r, a.map((x, i) => (x !== b[i] ? i : -1)).filter((i) => i >= 0), a.map((x, i) => +(x - b[i]).toFixed(3))]);
-    }
-    assert.deepEqual(d.map((e) => e[0]), [46, 224]);
-    for (const e of d) { assert.deepEqual(e[1], [4, 8]); assert.deepEqual([e[2][4], e[2][8]], [0.9, 0.9]); } // centre +0.9 m and half-size +0.9 m: the east face moved 1.8 m, the west face stayed
-  });
-  await t('gpu: hall mesh: 139,108 v / 277,608 t / 32 cull cells (138,872 / 277,216 before the doorway stub was opened), explicit full core = default', () => {
-    const D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX);
-    const a = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX), b = surfaceNets(D, S1_DIMS, S1_ORIGIN, VOX, 8, [[0, 0, 0], S1_DIMS]);
-    assert.equal(a.vcount, 139108);
-    assert.equal(a.idx.length / 3, 277608);
-    assert.equal(a.cells.length, 32);
-    assert.ok(Buffer.from(a.vbuf).equals(Buffer.from(b.vbuf)) && Buffer.from(a.idx.buffer).equals(Buffer.from(b.idx.buffer)));
+  await t('gpu: no WGSL expression mixes && and || without parentheses (the bb24e16 inh() compile error that left the release page never ready)', () => {
+    assert.ok(mixedLogic('fn inh(w:V3)->bool{return w.x>=1.&&w.z<=2.||ina(w);}').length == 1, 'the detector sees the old inh()');
+    assert.ok(mixedLogic('fn inh(w:V3)->bool{return (w.x>=1.&&w.z<=2.)||ina(w);} fn g(){ let a=f(x&&y,z||w); if(a||b){x=c&&d;} }').length == 0, 'parenthesised and per-argument forms pass');
+    for (const [n, s] of Object.entries({ DENS_WGSL, TEX_WGSL, SOLID_WGSL, POST_WGSL })) assert.deepEqual(mixedLogic(s).map((i) => s.slice(Math.max(0, i - 60), i + 40)), [], n);
   });
   await t('gpu: two overlapping grids with complementary cores mesh the union exactly once (no double-drawn overlap, no hole)', () => {
     const N = [44, 20, 22], full = new Float32Array(N[0] * N[1] * N[2]), o = [0.37, -0.21, 0.13];
@@ -57,5 +65,31 @@ export default async (t) => {
     const p = await fieldPipes(device);
     assert.deepEqual(p, { main: 'main', proj: 'proj' });
     assert.deepEqual(n, { mod: 1, pipe: 2 });
+  });
+  await t('gpu: static guard: the entry points of every pipeline reach exactly the bindings of the bind group render.js creates for it (no browser)', () => {
+    const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
+    const S = (...a) => a.flat().sort((x, y) => x - y);
+    const solid = [
+      ['vs', 'fs', S(CE, 4, 5)], ['vl', 'fv', [0, 6]], ['vi', 'fi', S(CE, 6, 7)], ['vf', 'ff', [0, 6, 7, 8, 9, 11, 12, 13, 15, 16]], ['vk', 'fk', [0]], ['vq', 'fq', [0, 8, 9, 13, 16]], ['vs', 'fh', [0, 4, 5, 6]],
+      ['vs', null, [0, 4, 5]], ['vi', null, [0, 6, 7]],
+      ['vg', 'fg', S(PMB, 19, 20)], ['vd', 'fd', S(PDB, 20)], ['vg', null, [0, 19, 20]], // the stone giant (giantgfx.js: bind groups built from PMB / PDB + its own 19 / 20)
+    ];
+    for (const [v, f, want] of solid) {
+      const gnt = v == 'vg' || v == 'vd';
+      assert.match(gnt ? readFileSync(new URL('../src/giantgfx.js', import.meta.url), 'utf8') : rj, new RegExp(gnt ? "rp\\('" + v + "'" : "entryPoint: '" + v + "'"), v + ' is a pipeline entry in ' + (gnt ? 'giantgfx.js' : 'render.js'));
+      assert.deepEqual(reach(SOLID_WGSL, [v, f].filter(Boolean)), want, v + '/' + f + ' bindings vs its bind group');
+    }
+    assert.deepEqual(reach(SOLID_WGSL, ['fv']).filter((b) => b == 2 || b == 3), [], 'door plug fragment uses no noise texture or sampler');
+    const post = [['pv', 'pf', [0, 1, 3, 12, 13, 14, 15]], ['pv', 'sf', [1, 2, 3, 8, 9, 14, 15, 16]], ['pv', 'bd', [0, 3]], ['pv', 'bu', [0, 3]]];
+    for (const [v, f, want] of post) assert.deepEqual(reach(POST_WGSL, [v, f]), want, v + '/' + f + ' bindings vs its bind group');
+  });
+  await t('gpu: 16-bit scene depth: the near / far of the projection (render.js) and the constants of dd() and the plg margin (shaders.js) agree; every scene pipeline uses the format of the depth target', async () => {
+    const rj = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8'), { rts } = await import('../src/render.js');
+    const [, n, f] = rj.match(/n = ([\d.]+), z = ([\d.]+);/).map(Number), [, a1, a2, a3] = POST_WGSL.match(/(\d+)\.\/\((\d+)\.-([\d.]+)\*z\)/);
+    assert.ok(Math.abs(+a1 - n * f) < 1e-9 && +a2 == f && Math.abs(+a3 - (f - n)) < 1e-9, `dd() constants ${a1}/(${a2}-${a3}z) vs near ${n} far ${f}`);
+    const k = +POST_WGSL.match(/plg\(u\.cam\.xyz\+e\*a,\.1\+a\*a\*([\d.e-]+)\)/)[1]; assert.ok(Math.abs(k * n * 65535 - 1) < 0.05, 'plg margin = one depth step d*d/(near*65535): ' + k);
+    assert.ok(n * Math.sqrt(1 + Math.tan(0.6) ** 2 * (1 + (16 / 9) ** 2)) < 0.3, 'near-plane corners stay inside the 0.3 m capsule at 16:9');
+    assert.equal(rts(64, 64, 'rg11b10ufloat')[0].format, 'depth16unorm'); assert.ok(!/depth24plus/.test(rj), 'no pipeline left on depth24plus');
+    assert.equal((rj.match(/depth16unorm/g) || []).length >= 6, true);
   });
 };

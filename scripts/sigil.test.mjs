@@ -1,36 +1,45 @@
-// Corridor sigil: the placement list in the stone shader (WGSL `SGP`: per placement vec4(position, size) + vec4(facing, seed)), its byte cost, its shading path (carved relief in the normal and occlusion, plus a sheen scaled by the direct moon: no colour of its own), the face-likeness rejection of its glyph, whether the moon reaches it, and the poses that frame it.
+// Room sigils: the glyph function and its shading path in the stone shader (WGSL `sgl` / `sgr`, per-room data read from RP), its byte cost, the placement on a real wall (rooms.js placeSigil) and the END ring (8 standing slabs around the ring centre). No colour of its own: carved relief faintly lit where the moon grazes.
 import assert from 'node:assert/strict';
-import { world, sectorPrims } from '../src/layout.js';
+import { gen } from '../src/gen.js';
+import { roomsOf, roomSector, placeSigil } from '../src/rooms.js';
 import { evalDensityCPU } from '../src/field.js';
-import { SECTORS } from '../src/quality.js';
-import { MOON } from '../src/light.js';
+import { gridDens } from '../src/decor.js';
+import { mkDens } from './rooms.test.mjs';
 import { SOLID_WGSL } from '../src/shaders.js';
 import { minifyWGSL } from '../build.mjs';
 
 const W = minifyWGSL(SOLID_WGSL);
-const SG = W.match(/const SGP=array<V4,(\d+)>\(((?:vec4\([^)]*\),?)+)\);/);
-const nums = SG && [...SG[2].matchAll(/vec4\(([^)]*)\)/g)].map((m) => m[1].split(',').map(Number));
-const places = nums && Array.from({ length: nums.length / 2 }, (_, i) => ({ pos: nums[2 * i].slice(0, 3), size: nums[2 * i][3], face: nums[2 * i + 1].slice(0, 3), seed: nums[2 * i + 1][3] }));
+const seedOf = (i) => (Math.imul(i + 1, 2654435761) ^ (i * 40503)) >>> 0;
+const MZ = [...Array(process.env.SWEEP ? 40 : 8).keys()].map((i) => gen(seedOf(i + 1))); // any sample will do: the glyph seeds asserted below are the ones roomsOf places in these mazes
+const places = MZ.flatMap((m) => roomsOf(m).info).flatMap((f) => f.sigil.ring ? f.sigil.ring.map((r) => r[3]) : [f.sigil.seed % 65521]); // folded like the RP block (light.js roomBlock); END stones as placed
 
 export default async (t) => {
-  const E = SECTORS[1], L = sectorPrims(world(1), E), d = (x, y, z) => evalDensityCPU(L.prims, L.count, x, y, z);
-  const W1 = world(1), dW = (x, y, z) => evalDensityCPU(W1.prims, W1.count, x, y, z); // both sectors' records: rays that cross the doorway
-  await t('sigil: placement list has one entry on the corridor south wall (facing +z, glyph box inside one flat wall segment, air in front, rock behind), seed not used by another placement', () => {
-    assert.ok(SG, 'SG array missing'); assert.equal(+SG[1], 2 * places.length); assert.equal(places.length, 1);
-    assert.equal(new Set(places.map((p) => p.seed)).size, places.length);
-    for (const { pos: [x, y, z], size, face, seed } of places) {
-      assert.deepEqual(face, [0, 0, 1]); assert.ok(z < -1 && z > -1.5 && x > -62 && x < -33); assert.ok(Number.isFinite(seed));
-      const h = size * 1.2, wall = (px, py) => { let q = -0.5; while (q > -2.5 && d(px, py, q) < 0) q -= 0.01; return q; }, ws = []; // glyph half extent (the shader clips at 1.2 sizes)
-      for (const [a, b] of [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]]) { assert.ok(d(x + a, y + b, z + 0.15) < -0.01, 'air in front'); assert.ok(d(x + a, y + b, z - 0.1) > 0.01, 'rock behind'); ws.push(wall(x + a, y + b)); }
-      assert.ok(Math.max(...ws) - Math.min(...ws) < 0.05, 'the glyph box lies on one flat wall: ' + ws);
+  await t('sigil: every sigil position (placed with the page\'s coarse grid density: nearest in x/z at 0.25 m) sits within ~0.15 m of the true rock face with air on its facing side, the glyph box corners within 0.3 m of the face (the decal band); none is missing; END rings are 8 at radius 3 on the dais', () => {
+    let n = 0, big = 0, worst = 0;
+    for (let i = 0; i < 10; i++) {
+      const m = gen(seedOf(i)), d = mkDens(m);
+      for (const f of roomsOf(m).info) {
+        if (f.sigil.ring) { const g = placeSigil(f, d); assert.equal(g.ring.length, 8); g.ring.forEach(([x, y, z, s], k) => { const a = (k + (k & 1 ? 3 : 4)) * Math.PI / 4, nx = Math.round(Math.cos(a)), nz = Math.round(Math.sin(a)); assert.equal(s, g.seed % 65521 + k); assert.ok(d(x + nx * 0.1, y, z + nz * 0.1) < 0 && d(x - nx * 0.1, y, z - nz * 0.1) > 0, `ring glyph ${k} on a stone face (air toward the centre, rock behind)`); assert.ok(Math.hypot(x - f.lit[0], z - f.lit[2]) > 2 && Math.hypot(x - f.lit[0], z - f.lit[2]) < 3.5); }); continue; }
+        const sec = roomSector(m, f.id), [nx, ny] = sec.dims, C = new Map(), o = sec.origin, v = sec.vox;
+        const D = new Proxy({}, { get: (_, k) => { if (!C.has(k)) { const q = +k; C.set(k, evalDensityCPU(sec.prims, sec.n, o[0] + (q % nx) * v, o[1] + (Math.floor(q / nx) % ny) * v, o[2] + Math.floor(q / nx / ny) * v)); } return C.get(k); } }); // the lattice samples the page reads back from the GPU, computed on demand
+        const g = placeSigil(f, gridDens(D, sec.dims, o, v));
+        n++; big += g.size == 0.5;
+        const [x, y, z] = g.pos, [wx, , wz] = g.n, h = 1.2 * g.size, depth = (px, py, pz) => { let u = -0.3; while (u < 1 && d(px - wx * u, py, pz - wz * u) < 0) u += 0.01; return u; };
+        assert.ok(g.size > 0 && Math.abs(Math.hypot(wx, wz) - 1) < 1e-9, `seed ${i} room ${f.id}: sigil missing`);
+        assert.ok(d(x + wx * 0.15, y, z + wz * 0.15) < 0, 'air in front');
+        assert.ok(depth(x, y, z) <= 0.15, 'centre within 0.15 m of the face: ' + depth(x, y, z));
+        for (const [a, b] of [[h, h], [-h, h], [h, -h], [-h, -h]]) { const u = depth(x - wz * a, y + b, z + wx * a); worst = Math.max(worst, Math.abs(u)); assert.ok(Math.abs(u) <= 0.3, 'corner within 0.3 m of the face: ' + u); }
+      }
     }
+    console.log(`     sigils placed: ${n} rooms, ${big} at full size, worst corner ${worst.toFixed(2)} m from the face`);
+    assert.ok(n > 100 && big > n * 0.4);
   });
-  await t('sigil: WGSL (placements + glyph function + its three call lines) <= 1,050 B minified (build minifier)', () => {
-    const fn = W.match(/\/\/[^]*?(?=const SG)/)?.[0] || '';
-    const parts = [SG && SG[0], W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
+  await t('sigil: WGSL (glyph function + room lookup + the call line) <= 2,400 B minified (build minifier)', () => {
+    const parts = [W.match(/fn sar\([^]*?fn sgl\(/)?.[0].slice(0, -7), W.match(/fn sgl\([^]*?return d;\}/)?.[0], W.match(/fn sgr\([^]*?return d;\}/)?.[0], W.match(/let gs=[^]*?c\.a\);\}/)?.[0]];
     assert.ok(parts.every(Boolean), 'sigil pieces missing');
-    const n = parts.join('').length + fn.length; console.log(`     sigil WGSL: ${n} B minified`);
-    assert.ok(n <= 1050, 'sigil WGSL ' + n);
+    const n = parts.join('').length; console.log(`     sigil WGSL: ${n} B minified`);
+    assert.ok(n <= 2400, 'sigil WGSL ' + n);
+    assert.ok(!W.includes('SGP'));
   });
   await t('sigil: every module-scope name and every function of the stone WGSL is declared once (a clash kills the whole page at pipeline creation)', () => {
     for (const [nm, w] of [['solid', W]]) {
@@ -50,13 +59,13 @@ export default async (t) => {
   const FS = W.match(/@fragment fn fs\([^]*?\n\}/)?.[0] || W.slice(W.indexOf('fn fs(') - 20, W.indexOf('fn shade(')), tail = W.match(/let gs=[^]*?c\.a\);\}/)[0];
   await t('sigil: the glyph adds no emissive or colour term: it feeds only the normal (bump), the albedo occlusion argument of shade() and a sheen multiplied by the direct-moon term (shadow map x n.L), zero where gs is zero', () => {
     const uses = tail.match(/gs/g).length;
-    assert.equal(uses, 6, 'gs appears in the mask, bump, occlusion, sheen guard and sheen only: ' + tail);
+    assert.equal(uses, 8, 'gs appears in the mask, bump, occlusion, sheen guard and sheen only: ' + tail);
     assert.match(tail, /n=bump\(n,p,vec2\(dpdx\(gs\),dpdy\(gs\)\)\*-?\.\d+\)/);
     assert.match(tail, /shade\(p,n,d,fw,bd,one,seam,dm,1\.-\.\d+\*gs,/);
     assert.match(tail, /if gs>\.01\{sw=msh\(p\+n\*\.\d+\)\*max\(dot\(n,u\.moon\.xyz\),0\.\);\}/);
-    const ret = tail.match(/return vec4\((.*),c\.a\);\}$/)[1].replace(/^mix\((.*),vec3\([\d.,]+\),fe\)$/, '$1'); // the arena plain's horizon fade wraps the sum (fe is 0 off the plain)
-    assert.match(ret, /^c\.rgb\+u\.mc\.rgb\*vec3\([\d.,]+\)\*gs\*sw\*\.\d+$/, 'sheen = moon colour x gs x direct-moon term x small factor: ' + ret);
-    assert.ok(+ret.match(/\*(\.\d+)$/)[1] <= 0.08, 'faint sheen');
+    const ret = tail.match(/return vec4\((.*),c\.a\);\}$/)[1].replace(/^mix\((.*),(?:vec3\([\d.,]+\)|mix\(.*\)),fe\)$/, '$1'); // the arena plain's horizon fade (dark when seen from above, horizon haze when grazing) wraps the sum (fe is 0 off the plain)
+    assert.match(ret, /^c\.rgb\+u\.mc\.rgb\*vec3\([\d.,]+\)\*\(gs\*[\d.]+\+gs\*\(1\.-gs\)\*[\d.]+\)\*sw\*\.\d+$/, 'sheen = moon colour x (gs + carved-edge rim) x direct-moon term x factor: ' + ret);
+    assert.ok(+ret.match(/\*(\.\d+)$/)[1] <= 0.5, 'sheen (legible against the lit floor, still only where the moon grazes)');
     assert.doesNotMatch(tail.replace(ret, ''), /vec3\(\.1,\.3,\.36\)/, 'the old flat cyan is gone');
     // every colour constant in the glyph lines multiplies sw (the direct moon); none is added bare
     assert.equal((ret.match(/vec3\(/g) || []).length, 1);
@@ -77,9 +86,20 @@ export default async (t) => {
     }
     return d;
   };
-  const sgl = (qx, qy, s) => { // the WGSL glyph: five open spiral arms (radius grows with the angle inside a 72 degree wedge), no ring, no mirror axis, no centre mark
+  const kindOf = (s) => Math.floor(hr(s, 9, 1) * 4); // construction = a seed hash (WGSL sgl), so every END ring differs
+  const sar = (x, y, r, a, w) => { const g = Math.abs(fr((Math.atan2(y, x) - a) / 6.2832 + 0.5) - 0.5) * 6.2832, k = Math.max(g, w), e = Math.hypot(x, y); return Math.hypot(e * Math.cos(g) - r * Math.cos(k), e * Math.sin(g) - r * Math.sin(k)); };
+  const sgm = (px, py, ax, ay, bx, by) => { const lx = bx - ax, ly = by - ay, h = Math.min(Math.max(((px - ax) * lx + (py - ay) * ly) / (lx * lx + ly * ly), 0), 1); return Math.hypot(px - ax - lx * h, py - ay - ly * h); };
+  const cp = (s, k) => { const a = 6.283 * (k * 0.22 + 0.1 * hr(s, k, 6) + hr(s, 7, 6)), r = 0.35 + 0.55 * hr(s, k, 7); return [r * Math.cos(a), r * Math.sin(a)]; };
+  const sgl = (qx, qy, s) => { // the WGSL glyph: a seed hash picks the construction (spiral arms; crescent + dot; a leaning-branch stem; a chain of four dots), seeded parameters inside each
     let d = 9;
-    if (Math.max(Math.abs(qx), Math.abs(qy)) < 1.2) { const w = 1.2566, g0 = Math.atan2(qy, qx), g = g0 - w * Math.floor(g0 / w), b = 0.3 + 0.2 * hr(s, 0, 0); d = Math.abs(Math.hypot(qx, qy) - b - (1 - b) * 0.8 * g / w); }
+    if (Math.max(Math.abs(qx), Math.abs(qy)) < 1.2) {
+      const w = kindOf(s), e = Math.hypot(qx, qy), g = Math.atan2(qy, qx);
+      if (w < 1) { const a = g / 1.2566 + hr(s, 3, 3), k = Math.floor(a), h = hr(s, k, 1); d = h < 0.25 ? 9 : Math.abs(e - 0.4 - 0.2 * hr(s, 0, 0) - 0.45 * Math.pow(a - k, 0.7 + 0.8 * hr(s, 2, 2)) + 0.07 * h); }
+      else if (w < 2) { const r = 0.35 + 0.55 * hr(s, 1, 2), a = 6.283 * hr(s, 2, 2), t = 0.2 + 0.5 * hr(s, 4, 2); d = Math.min(sar(qx, qy, r, a, 0.6 + 1.2 * hr(s, 3, 2)), Math.hypot(qx - Math.cos(a) * r * t, qy - Math.sin(a) * r * t) - 0.1); }
+      else if (w < 3) { const o = hr(s, 1, 4) - 0.5, a = qx - o - 0.3 * Math.sign(o), u = Math.abs(a), L = a < 0 ? 0.5 : 0, v = (qy - u * (0.5 + L)) / 0.46 + L, k = Math.floor(v + 0.5); d = Math.min(u < 0.2 + 0.9 * hr(s, k, 5 + L) ? Math.abs(v - k) * 0.35 : 9, qy < hr(s, 3, 5) ? u : 9); }
+      else { const P = [0, 1, 2, 3].map((k) => cp(s, k)); d = Math.min(sgm(qx, qy, ...P[0], ...P[1]), sgm(qx, qy, ...P[1], ...P[2]), sgm(qx, qy, ...P[2], ...P[3]), Math.min(...P.map((p) => Math.hypot(qx - p[0], qy - p[1]))) - 0.1); }
+      d = Math.max(d, 0.32 - e);
+    }
     return d;
   };
   const N = 48, raster = (fn) => Array.from({ length: N }, (_, j) => Array.from({ length: N }, (_, i) => +(fn((i + 0.5) / N * 2.4 - 1.2, 1.2 - (j + 0.5) / N * 2.4) < 0.1))); // mask where the carved line is (gs > 0.5)
@@ -101,7 +121,7 @@ export default async (t) => {
     return false;
   };
   const mirrorIoU = (fn) => { let a = 0, b = 0; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const p = fn((i + 0.5) / N * 2.4 - 1.2, 1.2 - (j + 0.5) / N * 2.4) < 0.1, q = fn(-((i + 0.5) / N * 2.4 - 1.2), 1.2 - (j + 0.5) / N * 2.4) < 0.1; a += p && q; b += p || q; } return a / b; };
-  const rotIoU = (fn, k) => { let a = 0, b = 0, c = Math.cos(k * 1.2566), n = Math.sin(k * 1.2566); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i + 0.5) / N * 2.4 - 1.2, y = 1.2 - (j + 0.5) / N * 2.4, p = fn(x, y) < 0.1, q = fn(x * c - y * n, x * n + y * c) < 0.1; a += p && q; b += p || q; } return a / b; };
+  const rotIoU = (fn, k, w = 1.2566) => { let a = 0, b = 0, c = Math.cos(k * w), n = Math.sin(k * w); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i + 0.5) / N * 2.4 - 1.2, y = 1.2 - (j + 0.5) / N * 2.4, p = fn(x, y) < 0.1, q = fn(x * c - y * n, x * n + y * c) < 0.1; a += p && q; b += p || q; } return a / b; };
   const holes = (fn) => { // enclosed background regions (a closed ring, a loop) of at least 6 cells: flood the background from the box edge
     const g = raster(fn), seen = g.map((r) => r.map(() => 0)), fill = (i, j) => { const st = [[i, j]]; let n = 0; seen[j][i] = 1; while (st.length) { const [x, y] = st.pop(); n++; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N && !g[Y][X] && !seen[Y][X]) { seen[Y][X] = 1; st.push([X, Y]); } } } return n; };
     for (let i = 0; i < N; i++) for (const j of [0, N - 1]) { if (!g[j][i] && !seen[j][i]) fill(i, j); if (!g[i][j] && !seen[i][j]) fill(j, i); }
@@ -109,57 +129,63 @@ export default async (t) => {
   };
   const centreMark = (fn) => { for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i + 0.5) / N * 2.4 - 1.2, y = 1.2 - (j + 0.5) / N * 2.4; if (Math.hypot(x, y) < 0.2 && fn(x, y) < 0.1) return true; } return false; };
   const bad = (fn) => faceLike(comps(raster(fn))) || mirrorIoU(fn) >= 0.85 || holes(fn) > 0 || centreMark(fn); // face / helmet-like: two blobs over a curve, a mirror-symmetric figure, a closed ring, a mark at the centre
-  await t('sigil: face / helmet rejection: the heuristic flags a synthetic face, the seed-7 glyph (two dots over a curve) and the seed-186 glyph (ring with a central chevron and side lobes, mirrored), and passes the chosen glyph (open, five-fold rotational, no mirror axis, no ring, no centre mark)', () => {
+  await t('sigil: face / helmet rejection: the heuristic flags a synthetic face, the seed-7 glyph (two dots over a curve) and the seed-186 glyph (ring with a central chevron and side lobes, mirrored), and passes the chosen glyph (open, no mirror axis, no ring, no centre mark)', () => {
     const face = (x, y) => Math.min(Math.hypot(Math.abs(x) - 0.4, y - 0.4) - 0.12 + 0.1, Math.abs(Math.hypot(x, y + 0.1) - 0.6) * (y < -0.1 ? 1 : 9));
     assert.ok(bad(face), 'synthetic face must be rejected');
     assert.ok(bad((x, y) => sglOld(x, y, 7, 1)), 'the old seed-7 glyph must be rejected');
     assert.ok(bad((x, y) => sglOld(x, y, 186)), 'the old seed-186 glyph (ring + central mark, mirrored) must be rejected: mirror ' + mirrorIoU((x, y) => sglOld(x, y, 186)).toFixed(2) + ' holes ' + holes((x, y) => sglOld(x, y, 186)));
-    for (const { seed } of places) {
-      const f = (x, y) => sgl(x, y, seed), cs = comps(raster(f));
-      console.log(`     glyph seed ${seed}: ${cs.length} marks, mirror overlap ${mirrorIoU(f).toFixed(2)}, 5-fold overlap ${rotIoU(f, 1).toFixed(2)}, enclosed holes ${holes(f)}`);
-      assert.ok(!bad(f), 'chosen seed ' + seed + ' reads as a face / helmet');
+    let worst = 0;
+    for (const seed of places) { // every glyph seed the mazes really place (wall sigils and the 8 END stones), not an arbitrary sample
+      const f = (x, y) => sgl(x, y, seed), cs = comps(raster(f)); worst = Math.max(worst, mirrorIoU(f));
+      assert.ok(!bad(f), 'chosen seed ' + seed + ' reads as a face / helmet: face ' + faceLike(cs) + ' mirror ' + mirrorIoU(f).toFixed(2) + ' holes ' + holes(f) + ' centre ' + centreMark(f));
       assert.ok(mirrorIoU(f) < 0.7, 'no mirror axis');
-      assert.ok(rotIoU(f, 1) > 0.9 && rotIoU(f, 2) > 0.9, 'five-fold rotational symmetry');
-      assert.ok(cs.length >= 3 && cs.length <= 8, 'marks ' + cs.length);
+      assert.ok(cs.length >= 1 && cs.length <= 8, 'marks ' + cs.length);
     }
+    console.log(`     ${places.length} placed glyph seeds, worst mirror overlap ${worst.toFixed(2)}`);
   });
-  // ---- does the moon reach the sigil? A ray is blocked by any rock sample inside a meshed grid (the corridor's, the hall's: the shadow map sees the hall's mass west of the nave, a roof opening east of x -52.9 is never lit)
-  const inGrid = (x, y, z) => SECTORS.some((q) => [x, y, z].every((v, i) => v > q.box[0][i] && v < q.box[1][i]));
-  const lit = (p) => { for (let t = 0.05; t < 60; t += 0.05) { const x = p[0] + MOON[0] * t, y = p[1] + MOON[1] * t, z = p[2] + MOON[2] * t; if (y > 22) return 1; if (inGrid(x, y, z) && dW(x, y, z) > 0) return 0; } return 1; };
-  const sheen = (p, n) => (lit(p) ? Math.max(n[0] * MOON[0] + n[1] * MOON[1] + n[2] * MOON[2], 0) : 0) * 0.06; // JS twin of the shader's sheen strength x the shadow map (CPU: a ray)
-  await t('sigil: the sigil wall faces +z (n.L = the moon z component, a grazing 9 degrees) just beside the west-end moon pool: at least 30% of the glyph box is really lit (honest ray, hall mass included); the sheen there is faint (cap 0.06) and zero in shadow and on a west-facing surface', () => {
-    const { pos: [x, y, z], size } = places[0], n = [0, 0, 1], h = size * 1.2; let nl = 0, tot = 0;
-    for (let a = -h; a <= h + 1e-9; a += h / 4) for (let b = -h; b <= h + 1e-9; b += h / 4) { tot++; nl += lit([x + a, y + b, z + 0.03]); }
-    console.log(`     sigil: n.L on the wall ${MOON[2].toFixed(2)}, ${nl}/${tot} of the glyph box lit, centre sheen ${sheen([x, y, z + 0.03], n).toFixed(3)} (cap 0.06)`);
-    assert.ok(MOON[2] > 0.1 && MOON[2] < 0.25, 'grazing');
-    assert.ok(nl >= 0.3 * tot, 'lit share of the glyph box ' + nl / tot);
-    assert.ok(sheen([x, y, z + 0.03], n) <= 0.06);
-    assert.equal(sheen([-45, 0.5, -1.2], n), 0, 'the same wall further east is in the hall shadow: no sheen');
-    assert.equal(sheen([x, y, z + 0.03], [-1, 0, 0]), 0, 'a west-facing surface never sees the eastern moon');
+  // The product draws sigil seeds only from two pre-verified arithmetic progressions (rooms.js, constants mirrored here): wall rooms (47406 + 7971 k) % 65521, k < 256; the END ring 8 consecutive seeds from (25530 + 13104 k) % 65521, k < 128.
+  const WALL = Array.from({ length: 256 }, (_, k) => (47406 + 7971 * k) % 65521), ENDB = Array.from({ length: 128 }, (_, k) => (25530 + 13104 * k) % 65521);
+  const pass = (s) => { const f = (x, y) => sgl(x, y, s), c = comps(raster(f)).length; return !bad(f) && mirrorIoU(f) < 0.7 && c >= 1 && c <= 8; };
+  await t('sigil: every seed of both progressions (256 wall seeds, 128 x 8 END stones) passes the full criterion (not face-like, mirror < 0.7, no hole, 1-8 marks); the wall progression covers all four constructions', () => {
+    const bad8 = [...WALL, ...ENDB.flatMap((b) => [...Array(8).keys()].map((i) => b + i))].filter((s) => !pass(s));
+    assert.deepEqual(bad8, [], 'failing progression seeds');
+    assert.equal(new Set(WALL).size, 256); assert.ok(ENDB.every((b) => b + 7 < 65521));
+    const kc = [0, 0, 0, 0]; WALL.forEach((s) => kc[kindOf(s)]++); console.log('     wall progression kinds', kc.join('/')); assert.ok(kc.every((c) => c >= 38), 'every construction at >= 15%');
   });
-  await t('poses: corridor looks west (down the corridor to the collapse, the shaft and the lit lunette), threshold looks east through the doorway into the hall, doorback looks back at the doorway; the sigil close-up frames the whole glyph box unoccluded; every pose stands in walkable air', () => {
-    const P = Object.fromEntries(SECTORS.flatMap((s) => s.poses).map((p) => [p.name, p]));
-    for (const p of [P.corridor, P.threshold, P.sigil]) {
-      assert.ok(p.position.every((v, i) => v > E.box[0][i] && v < E.box[1][i]));
-      assert.ok(d(...p.position) <= -0.3, p.name + ' field ' + d(...p.position));
+  await t('sigil: every sigil seed the mazes place is a member of a progression, distinct within its maze; the known bad seed 2258 fails the criterion and is in neither', () => {
+    const wall = new Set(WALL), endb = new Set(ENDB);
+    for (const m of MZ) {
+      const info = roomsOf(m).info, ws = info.filter((f) => !f.sigil.ring).map((f) => f.sigil.seed), rg = info.find((f) => f.sigil.ring).sigil;
+      assert.ok(ws.every((s) => wall.has(s)), 'wall seeds in the progression'); assert.equal(new Set(ws).size, ws.length, 'distinct wall slots in a maze');
+      assert.ok(endb.has(rg.seed) && rg.ring.every((r, i) => r[3] == rg.seed + i), 'END stones = base + i, base in the progression');
+      assert.equal(new Set([...ws, ...rg.ring.map((r) => r[3])]).size, ws.length + 8, 'no placed seed shared in a maze');
     }
-    assert.ok(dW(...P.doorback.position) <= -0.3, 'doorback stands in the hall');
-    assert.ok(Math.cos(P.corridor.yaw) < -0.9 && Math.cos(P.threshold.yaw) > 0.9 && Math.cos(P.doorback.yaw) < -0.9, 'corridor west, threshold east, doorback west');
-    const ndc = ({ position: c, yaw, pitch, fov }, [x, y, z]) => { // the renderer: half-angle fov vertical (render.js t = 1 / tan fov), 16:9
-      const f = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)], r = [-Math.sin(yaw), 0, Math.cos(yaw)], u = [-Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw)], v = [x - c[0], y - c[1], z - c[2]], q = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], tf = Math.tan(fov);
-      return [(v[0] * r[0] + v[2] * r[2]) / q / tf / (16 / 9), (v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / q / tf, q];
-    };
-    const los = (c, p) => { const v = p.map((q, i) => q - c[i]), n = Math.hypot(...v); for (let t = 0.1; t < n - 0.1; t += 0.1) if (dW(...c.map((q, i) => q + v[i] * t / n)) > 0) return 0; return 1; };
-    const inF = (q, m = 0.95) => q[2] > 0 && Math.abs(q[0]) < m && Math.abs(q[1]) < m;
-    const col = [[-56, 2.3, 0.5], [-62.1, 1.5, -0.3], [-58, 1.9, 0.2]].map((p) => ndc(P.corridor, p));
-    assert.ok(col.every((q) => inF(q)), 'the collapse, the lit end wall and the beam are in the corridor frame ' + JSON.stringify(col));
-    assert.ok(los(P.corridor.position, [-62.1, 1.5, -0.3]), 'the lit end wall is in line of sight from the corridor pose');
-    const hall = ndc(P.threshold, [-10, 3, 0]);
-    assert.ok(inF(hall, 0.5) && los(P.threshold.position, [-10, 3, 0]), 'the hall is down the axis from the threshold ' + hall);
-    const [x, y, z] = places[0].pos, h = places[0].size * 1.2, cb = [[0, 0], [h, h], [-h, h], [h, -h], [-h, -h]].map(([a, b]) => ndc(P.sigil, [x + a, y + b, z + 0.03]));
-    assert.ok(cb.every((q) => inF(q)) && los(P.sigil.position, [x, y, z + 0.1]), 'the sigil close-up frames the whole glyph box, unoccluded ' + JSON.stringify(cb));
-    const ang = 2 * Math.atan(h / cb[0][2]) * 57.3, cc = ndc(P.corridor, [x, y, z + 0.03]);
-    console.log(`     sigil close-up: glyph ${ang.toFixed(0)} deg across at ${cb[0][2].toFixed(1)} m; corridor frame: lunette NDC ${col[1][0].toFixed(2)}, ${col[1][1].toFixed(2)}, sigil NDC ${cc[0].toFixed(2)}, ${cc[1].toFixed(2)}`);
-    assert.ok(ang >= 15, 'the close-up glyph is large enough to judge');
+    assert.ok(places.every(pass), 'all placed seeds pass'); assert.ok(!pass(2258), '2258 fails'); assert.ok(!wall.has(2258) && !ENDB.some((b) => b <= 2258 && 2258 <= b + 7));
+  });
+  await t('sigil: every wall sigil of a maze and all eight END stones get a different glyph (pairwise raster overlap < 0.85, 3 mazes)', () => {
+    let worst = 0;
+    for (const m of MZ.slice(0, 3)) {
+      const ent = [];
+      for (const f of roomsOf(m).info) { if (f.sigil.ring) f.sigil.ring.forEach((r, i) => ent.push([`room ${f.id} stone ${i}`, r[3]])); else ent.push([`room ${f.id}`, f.sigil.seed % 65521]); }
+      assert.ok(ent.length >= m.rooms.length + 7, 'ring + walls');
+      const kinds = (l) => new Set(l.map(([, sd]) => kindOf(sd))).size; // construction = seed hash (WGSL sgl)
+      assert.ok(kinds(ent.filter(([n]) => / stone /.test(n))) >= 3, 'END stones use at least three constructions');
+      assert.ok(kinds(ent.filter(([n]) => !/ stone /.test(n))) >= 3, 'wall sigils use at least three constructions');
+      const R = ent.map(([, sd]) => raster((x, y) => sgl(x, y, sd)).flat());
+      for (let a = 0; a < R.length; a++) for (let b = a + 1; b < R.length; b++) { let i = 0, u = 0; for (let q = 0; q < R[a].length; q++) { i += R[a][q] & R[b][q]; u += R[a][q] | R[b][q]; } worst = Math.max(worst, i / u); assert.ok(i / u < 0.85, `${ent[a][0]} and ${ent[b][0]} share a glyph (overlap ${(i / u).toFixed(2)})`); }
+    }
+    console.log(`     worst pairwise glyph overlap ${worst.toFixed(2)}`);
+  });
+  await t('sigil: four constructions, none is the old notched stripe bar (no run of parallel bars); crescents differ from seed to seed (radius, opening, rotation, dot); the END ring shows a different mix per room seed', () => {
+    const body = W.match(/fn sgl\([^]*?return d;\}/)[0];
+    assert.doesNotMatch(body, /floor\(v\/\.7\)/, 'old stripe bar gone');
+    assert.equal((body.match(/else if w<|if w<1/g) || []).length, 3, 'three tested branches + the chain else = four constructions');
+    const kinds = new Set(Array.from({ length: 200 }, (_, i) => kindOf(i))); assert.equal(kinds.size, 4);
+    const cr = []; for (let sd = 0; cr.length < 14; sd++) if (kindOf(sd) == 1) cr.push(sd);
+    const R = cr.map((sd) => raster((x, y) => sgl(x, y, sd)).flat()); let worst = 0;
+    for (let a = 0; a < R.length; a++) for (let b = a + 1; b < R.length; b++) { let i = 0, u = 0; for (let q = 0; q < R[a].length; q++) { i += R[a][q] & R[b][q]; u += R[a][q] | R[b][q]; } worst = Math.max(worst, i / u); }
+    console.log(`     14 crescents, worst pairwise overlap ${worst.toFixed(2)}`); assert.ok(worst < 0.75, 'two crescents look alike ' + worst);
+    const mix = (b) => Array.from({ length: 8 }, (_, k) => kindOf(b + k)).join(''), M = new Set(Array.from({ length: 12 }, (_, i) => mix(seedOf(i) % 65521)));
+    assert.ok(M.size >= 10, 'END rings differ between seeds: ' + [...M]);
   });
 };

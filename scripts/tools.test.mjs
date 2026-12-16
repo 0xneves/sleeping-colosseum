@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { pngStats, isBlank } from '../tools/pngstats.mjs';
-import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, shotPlan, probeOpts, optArg, dsfArg, tierArg, govArg } from '../tools/viewport.mjs';
+import { parseViewports, viewportArg, sizeSuffix, menuArg, camsArg, tpArg, shotPlan, probeOpts, optArg, dsfArg, budgetArg, tierArg, govArg, expectedViewShots } from '../tools/viewport.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { harnessHash, harnessFiles, makeStamp, checkStamp, gate, REMEDY, MAX_AGE_MS } from '../tools/stamp.mjs';
 import { parsePs, chromeTree, parseFrontPid } from '../tools/procs.mjs';
 
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -45,27 +48,63 @@ export default async (t) => {
     assert.equal(sizeSuffix([[390, 844]], [390, 844]), '-390x844');
     assert.equal(sizeSuffix([[1600, 900], [390, 844]], [1600, 900]), '-1600x900');
   });
+  await t('tools.quiet-test: expected PNG names follow --seed/--views and skip absent views', () => {
+    const D = ['spawn', 'lit', 'door', 'end'];
+    assert.deepEqual(expectedViewShots([], '', D), ['seed1-spawn', 'seed1-lit', 'seed1-door', 'seed1-end']);
+    assert.deepEqual(expectedViewShots(['--dev', '--seed=1,42', '--views=bend,tee'], 'seed 42: no tee view (archetype absent)\n', D), ['seed1-bend', 'seed1-tee', 'seed42-bend']);
+    assert.deepEqual(expectedViewShots(['--seed', '7'], '', D), ['seed7-spawn', 'seed7-lit', 'seed7-door', 'seed7-end']);
+  });
   await t('tools.shots args: --menu name list, repeatable ;-separated --cam, shot plan names, bounded probe options', () => {
     assert.equal(menuArg(['--label', 'x']), undefined);
-    assert.deepEqual(menuArg(['--menu', '--probe']), ['start', 'pause', 'nave']);
+    assert.deepEqual(menuArg(['--menu', '--probe']), ['start', 'pause']);
     assert.deepEqual(menuArg(['--menu=pause,start,pause']), ['pause', 'start']);
     assert.throws(() => menuArg(['--menu=start,play']), /bad --menu state "play"/);
     assert.deepEqual(camsArg(['--menu']), []);
     assert.deepEqual(camsArg(['--cam', '1,2,3,0,0;4,5,6,1,-0.5,0.7', '--cam=7,8,9,2,0']), ['1,2,3,0,0', '4,5,6,1,-0.5,0.7', '7,8,9,2,0']);
     for (const bad of ['1,2,3', '1,2,3,a,0', '1,2,3,0,0,1,1']) assert.throws(() => camsArg(['--cam=' + bad]), /bad --cam/);
+    assert.deepEqual(tpArg(['--cam=1,2,3,0,0', '--tp', '83,1.85,20,3.1416,0;81,1.85,20,0,0,0.9']), ['83,1.85,20,3.1416,0', '81,1.85,20,0,0,0.9']); assert.deepEqual(tpArg(['--cam=1,2,3,0,0']), []);
+    assert.throws(() => tpArg(['--tp=1,2,3']), /bad --tp/);
     assert.deepEqual(shotPlan({ menu: ['start', 'pause'], cams: ['1,2,3,0,0', '4,5,6,0,0'] }).map((p) => p.name + ':' + p.kind), ['start:start', 'pause:pause', 'cam-1:cam', 'cam-2:cam']);
     assert.deepEqual(shotPlan({ cams: ['1,2,3,0,0'], out: 'close' }), [{ name: 'close', kind: 'cam', cam: '1,2,3,0,0' }]);
     assert.deepEqual(shotPlan({ cams: ['a', 'b'], out: 'v' }).map((p) => p.name), ['v-1', 'v-2']);
-    assert.deepEqual(shotPlan({ poses: ['nave', 'stairs'] }).map((p) => p.name + ':' + p.kind), ['nave:pose', 'stairs:pose']);
+    assert.deepEqual(shotPlan({ poses: ['spawn', 'door'] }).map((p) => p.name + ':' + p.kind), ['spawn:pose', 'door:pose']);
     assert.equal(optArg(['--a=1'], '--a'), '1'); assert.equal(optArg(['--a', '2'], '--a'), '2'); assert.equal(optArg(['--a', '--b'], '--a'), undefined);
     assert.deepEqual(probeOpts([]), { states: ['start'], frames: 8, capMs: 60000, dsf: [1] });
     assert.deepEqual(probeOpts(['--probe-states=play,start', '--probe-frames', '3', '--probe-cap=20']), { states: ['start', 'play'], frames: 3, capMs: 20000, dsf: [1] }); assert.deepEqual(probeOpts(['--probe-dsf=2']).dsf, [1, 2]);
     for (const bad of ['--probe-frames=9', '--probe-frames=0', '--probe-cap=0', '--probe-cap=999', '--probe-states=stop', '--probe-frames=x', '--probe-dsf=3', '--probe-dsf=0']) assert.throws(() => probeOpts([bad]), /bad --probe/);
+  });
+  await t('tools.shots --budget=<ms>: default 200, 0 off, junk throws; the page\'s pump budget is 14 / 3.5 without ?b= and ?b= replaces both (main.js cannot run in Node: the pump expression is cut from the source and evaluated)', () => {
+    assert.equal(budgetArg([]), 200); assert.equal(budgetArg(['--budget=0']), 0); assert.equal(budgetArg(['--budget', '50']), 50);
+    for (const bad of ['--budget=-1', '--budget=x', '--budget=9999', '--budget=1.5']) assert.throws(() => budgetArg([bad]), /bad --budget/);
+    const m = /if \(jb\) pump\(jb\.j, ([^;]*)\); \/\//.exec(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')); assert.ok(m, 'pump call found');
+    const bud = (search, sr0) => new Function('DEV', 'window', 'qs', 'sr0', 'return ' + m[1])(false, {}, new URLSearchParams(search), sr0);
+    assert.equal(bud('', 0), 14); assert.equal(bud('?seed=1', 1), 3.5);
+    assert.equal(bud('?b=200', 0), 200); assert.equal(bud('?b=200', 1), 200); assert.equal(bud('?b=0', 0), 14); assert.equal(bud('?b=-5', 1), 3.5); assert.equal(bud('?b=x', 0), 14);
   });
   await t('tools.shots bench args: --dsf 1..3, --tier name, --gov off,on list', () => {
     assert.equal(dsfArg([]), 1); assert.equal(dsfArg(['--dsf=2']), 2); assert.equal(dsfArg(['--dsf', '3']), 3);
     for (const bad of ['--dsf=0', '--dsf=4', '--dsf=x', '--dsf=22']) assert.throws(() => dsfArg([bad]), /bad --dsf/);
     assert.equal(tierArg([]), undefined); assert.equal(tierArg(['--tier=High']), 'High'); assert.throws(() => tierArg(['--tier=high']), /bad --tier/);
     assert.deepEqual(govArg([]), ['off', 'on']); assert.deepEqual(govArg(['--gov=on']), ['on']); assert.deepEqual(govArg(['--gov', 'on,off,on']), ['on', 'off']); assert.throws(() => govArg(['--gov=auto']), /bad --gov/);
+  });
+  await t('tools.stamp: accept fresh match; refuse missing/old/changed/malformed/future; hash stable; remedy named', () => {
+    mkdirSync('dist', { recursive: true });
+    const root = mkdtempSync(join('dist', 'stamptest-')), dir = join(root, 'tools'); mkdirSync(dir);
+    writeFileSync(join(dir, 'a.mjs'), 'one'); writeFileSync(join(dir, 'b.mjs'), 'two');
+    const now = 1e12, h = harnessHash(dir);
+    assert.equal(harnessHash(dir), h); assert.deepEqual(harnessFiles(dir), ['a.mjs', 'b.mjs']);
+    const st = (o = {}) => JSON.stringify({ ...makeStamp(dir, now), ...o });
+    assert.ok(checkStamp(st(), dir, now + 1000).ok);
+    assert.ok(checkStamp(st(), dir, now + MAX_AGE_MS).ok);
+    const bad = (txt, why, n = now + 1000) => { const r = checkStamp(txt, dir, n); assert.ok(!r.ok); assert.equal(r.reason, why); assert.ok(r.message.includes(REMEDY)); };
+    bad(null, 'missing'); bad('{not json', 'malformed'); bad('{}', 'malformed'); bad('null', 'malformed');
+    bad(st(), 'expired', now + MAX_AGE_MS + 1); bad(st({ epochMs: now + 3600e3 }), 'future');
+    writeFileSync(join(dir, 'b.mjs'), 'two!'); assert.notEqual(harnessHash(dir), h); bad(st({ hash: h }), 'changed');
+    writeFileSync(join(dir, 'b.mjs'), 'two'); writeFileSync(join(dir, 'c.mjs'), 'x'); assert.notEqual(harnessHash(dir), h);
+    // gate: no stamp file -> refused; internal child token only with matching quiet SHOTS_MARK
+    assert.equal(gate(root, {}, now).reason, 'missing'); assert.equal(gate(root, { SHOTS_QUIET_CHILD: 'quietx' }, now).reason, 'missing');
+    assert.equal(gate(root, { SHOTS_MARK: 'zz', SHOTS_QUIET_CHILD: 'zz' }, now).reason, 'missing');
+    assert.ok(gate(root, { SHOTS_MARK: 'quietx', SHOTS_QUIET_CHILD: 'quietx' }, now).ok);
+    assert.ok(!readFileSync('.gitignore', 'utf8').includes('stamptest')); // scratch lives in ignored dist/
   });
 };

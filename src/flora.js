@@ -1,23 +1,13 @@
 // Pure plant life: procedural meshes (grass tuft, fern, flower, vine, root) and light/structure-driven placement, deterministic per seed.
 // vertex = 8 f32 (pos, u = 0 base..1 tip | normal, material 0 leaf 1 petal 2 flower centre, blended in at the petal bases); instance = 12 f32 (pos, hash | scale, length, kind + tint, 0 | quat).
-import { rng, norm, cross, add, sub, scale, len } from './util.js';
-import { SECTORS, OPEN_STEP, F32 } from './quality.js';
-import { floorY } from './decor.js';
+import { rng, norm, cross, add, sub, scale, len, dot } from './util.js';
+import { F32 } from './quality.js';
+import { floorY, inDoor, rubbleG, HPOSE, PK } from './decor.js';
 import { POOL, RUBBLE, AISLE } from './light.js';
+import { LH } from './gen.js';
 
-export const LIT = 0.45; // flowers only where the baked moon-cone openness is at least this
-export const CAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (the last 300 / 100 grass / ferns are reserved for the aisle patch)
-export const FUNGI = { clusters: 34, glow: 0.27 }; // cluster target; glow = baked light amount per cluster (x member count / 12)
-// [zenith, moon] openness (0..1) from the bakeOpen data (nearest cell).
+const FGLOW = 0.27; // baked light amount per fungi cluster (x member count / 12)
 const M = Math, C = M.cos, S = M.sin;
-export const litAt = (O, { origin, dims, vox, os = OPEN_STEP } = SECTORS[0]) => {
-  const n = dims.map((d) => M.round(d * vox / os));
-  return (x, y, z) => {
-    const c = [x, y, z].map((v, i) => M.floor((v - origin[i]) / os)), q = 4 * (c[0] + n[0] * (c[1] + n[1] * c[2])); // callers stay inside the sector's grid
-    return [O[q] / 255, O[q + 1] / 255];
-  };
-};
-
 export function plantMeshes(r, rt) {
   let V = [];
   const vt = (p, u, n, m) => [...p, u, ...norm(n), m], tri = (...v) => { if (len(cross(sub(v[1], v[0]), sub(v[2], v[0]))) > 1e-9) v.forEach((q) => V.push(...q)); };
@@ -90,114 +80,200 @@ export function plantMeshes(r, rt) {
 
 const quat = (h) => [0, S(h / 2), 0, C(h / 2)]; // yaw about +y
 
-// dens: density sampler (> 0 rock); O: bakeOpen data; rub: rubble instances (decor inst, 12 f32 each). Returns { geo, inst, draws:[[vertexCount, firstVertex, instanceCount, firstInstance]] x 5 kinds, fg: fungi cluster rows [x, y, z, nx, ny, nz, species, glow], anch: 64 firefly anchors (vec4) }.
-export function makeFlora(dens, O, rubInst, seed = 11, qf = 1, K = SECTORS[0]) { // qf: quality tier cap factor (1 = full); K: the sector scattered into, taking share of the global CAP
-  const { c: [Cx, Cz], f: [Fx, Fz], fs: [Sx, Sz], poses: PS, share, h: H, y: [Y, Y2] = [3.6, 2.5], rv: [Rx0, Rx1, Rz0, Rz1, Ry, Rn, Rv, Rs, Rm, Rr] = [3, 25, -6, 6, 10, 12, 7, 1, 21, 1.4] } = K, cap = CAP.map((c) => Math.round(c * qf * share));
-  const sc = () => [Cx + U(-Sx, Sx), Cz + U(-Sz, Sz)]; // a random point of the sector's scatter box
-  let r = rng(seed); const U = (a, b) => a + (b - a) * r(), lit = litAt(O, K), out = CAP.map(() => []), lim = cap.map((c, k) => c - (H ? [300, 100, 0, 0, 0][k] : 0)), geos = plantMeshes(r, K.lift);
-  const rub = [];
-  for (let i = 0; i < rubInst.length; i += 12) rub.push([rubInst[i], rubInst[i + 2], 0.85 * M.max(rubInst[i + 4], rubInst[i + 6]) + 0.05]);
-  const pose = (x, z, d) => PS.some((p) => M.hypot(x - p.position[0], z - p.position[2]) < d);
+// ---- Per-room growth (streamed rooms). Pure and deterministic per (room descriptor, kind): same instances after an eviction and a rebuild.
+// GCAP = instance caps of the whole live set per kind (grass, fern, flower, vine, fungi) at quality factor 1; a room gets 1/14 of it (the END court 2/14: 11 rooms + END = 13 shares <= 14), so any 12 live rooms stay under it.
+export const GCAP = [4200, 1400, 700, 280, 360];
+export const roomCap = (qf, end, hall) => GCAP.map((c) => M.floor(M.floor(c * qf / 14) * (end ? 2 : hall ? 1.5 : 1))); // the nave 1.5 shares: END 2 + two naves 3 + nine rooms = 14
+// Planting weights per dominant kind [grass, fern, flower, vine, fungi]; kind 4 only grows fungi in dead ends.
+const PW = [[0.5, 1.7, 0.5, 0.8, 0], [1.5, 0.5, 2, 0.4, 0], [0.8, 0.6, 0.3, 2.3, 0], [1.2, 0.3, 0.25, 0.4, 0], [0.7, 1.2, 0.2, 0.8, 1]];
+// The descriptor's kind, bumped so that no room shares its kind with a lower-id door neighbour (<= 4 neighbours, 5 kinds: always solvable).
+export const growKinds = (I) => { const k = []; for (const o of I) { let v = o.growth.kind; while (o.doors.some((d) => d.to < o.id && k[d.to] === v)) v = (v + 1) % 5; k[o.id] = v; } return k; };
+// Generator (yield = slice boundary). dens > 0 is rock. Returns { inst: F32 (12 f32 per instance, kinds in order), draws: [[vertexCount, firstVertex, instanceCount, firstInstance] x 5 with the shared-geometry vertex ranges `V`], fg (fungi glow rows for bakeGlow) }.
+export function* growG(o, kind, dens, qf = 1, V = []) {
+  const [X0, Z0, X1, Z1] = o.cell, fy = o.fy, end = !!o.sigil.ring, [lx0, lz0, lx1, lz1] = o.litBox, r = rng(o.growth.seed), U = (a, b) => a + (b - a) * r(), out = [[], [], [], [], []];
+  const hall = X1 - X0 != Z1 - Z0, cap = roomCap(qf, end, hall), w = PW[kind], dn = o.growth.density, tg = cap.map((c, k) => k > 3 ? c : M.round(c * M.min(1, dn * w[k] * (end ? 1.1 : hall ? 2 : 1)))), lc = [(lx0 + lx1) / 2, (lz0 + lz1) / 2], dead = o.doors.length == 1;
+  tg[3] = M.min(cap[3], M.max(tg[3], 8)); // wall ivy / vines in every room (corridors were bare slab tunnels)
+  const sb = o.arch == 'stair' ? LH - 1 : undefined, ground = (x, z) => floorY(dens, x, z, fy + 1.7, sb), ss = (a, b, x) => { const t = M.min(1, M.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const lw = (x, z) => 1 - ss(0, 2.2, M.hypot(M.max(lx0 - x, 0, x - lx1), M.max(lz0 - z, 0, z - lz1))); // 1 on the moonlit patch, fading over 2.2 m
+  const near = (x, z, y = fy + 0.5) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.8, y, z + S(i * 1.05) * 0.8) > 0), low = (o.dy | 0) < 0, st = o.arch == 'stair'; // low: a lower room; st: the stair hall (both lie in the dark: their own glow below)
   const put = (k, x, z, s, tint) => {
-    if (out[k].length >= lim[k] || M.abs(x - Cx) > Fx || M.abs(z - Cz) > Fz) return 0;
-    if (pose(x, z, 2.5 + s * 0.4 + 3 * (K.wild | 0)) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the moon pool stays bare stone
-    const g = floorY(dens, x, z, Y), l = g === g ? lit(x, g + 0.35, z)[1] : 0;
-    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < LIT || l > 0.58)) || (k < 2 && l > 0.58 && !K.wild && r() < 0.85)) return 0; // the fully lit floor stays bare stone; plants and flowers frame its edge
-    out[k].push([x, g, z, r(), s *= K.sz || 1, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (o.clear && k < 3 && x > o.clear[0] && x < o.clear[2] && z > o.clear[1] && z < o.clear[3]) return 0; // the stair's flight lane and 1 m past its top riser: no grass, ferns or flowers (the steps stay readable; fungi and vines are not 'tall plants')
+    if (end && (M.hypot(x - lc[0], z - lc[1]) < 3.05 || (x > (X0 + X1) / 2 + 3 && M.abs(z - (Z0 + Z1) / 2) < 3))) return 0; // END: the ring interior and the camera's lane stay bare
+    if (end && x > lc[0] + 2.5 && r() < 0.7) return 0; // and the east foreground (the camera's side) stays sparse
+    if (k == 1 && lw(x, z) > 0.99 && r() < 0.7) return 0; // ferns thin out on the moonlit patch itself (they hid it)
+    if (out[k].length >= tg[k] || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z)) return 0;
+    const g = ground(x, z);
+    if (!(g === g) || (st && inDoor(o, x, z, 1.1)) || g < (sb ?? fy - 0.1) || dens(x, g + 0.2 + 0.4 * s, z) > 0) return 0;
+    out[k].push([x, g - 0.01, z, r(), s, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
+    return 1;
+  };
+  const at = (x, z, d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; };
+  const pt = () => { const q = r(); if (end && q < 0.45) { const a = U(0, 6.28), d = U(3.2, 4.2); return [lc[0] + C(a) * d, lc[1] + S(a) * d]; } if (q < 0.2 && !end) { const d = o.doors[(r() * o.doors.length) | 0], e = [[0, -1], [1, 0], [0, 1], [-1, 0]][d.side]; return at(d.p[0] - e[0] * 3.2, d.p[2] - e[1] * 3.2, 2.2); } // the doorway's near field (door views stand here): tufts and ferns at the wall bases beside it
+    if (q < 0.45) return at(lc[0], lc[1], M.hypot(lx1 - lx0, lz1 - lz0) / 2 + 1.8); if (q < 0.55 && end) return at((X0 + X1) / 2, (Z0 + Z1) / 2, 5.4); return [U(X0, X1), U(Z0, Z1)]; };
+  for (let i = 0, n = 0; i < 2600 && n < 3; i++) {
+    if (i % 40 == 39) yield;
+    const [x, z] = pt(), l = lw(x, z), wl = near(x, z), t = r();
+    if (r() > 0.05 + 0.95 * M.max(l, wl * 0.6, 0.12 * dn)) continue; // thick on and around the patch, along wall bases, thin elsewhere
+    for (let j = U(7, 16) * (0.5 + l); j-- > 0;) put(0, ...at(x, z, 1.4), U(0.7, 1.5) * (0.6 + 0.4 * l + 0.4 * wl), t + (r() - 0.5) * 0.25);
+    for (let j = (l > 0.2 || wl ? U(2, 5) : r() < 0.3 ? 1 : 0) * w[1] ** 0.5; j-- > 0;) put(1, ...at(x, z, 1.2), U(0.8, 1.6) * (0.6 + 0.4 * l), t + (r() - 0.5) * 0.25);
+    if (l > 0.3 && r() < 0.8) { const f = r(), [fx, fz] = at(x, z, 0.8); for (let j = U(3, 8); j-- > 0;) put(2, ...at(fx, fz, 0.7), U(0.9, 1.4), f + r() * 0.12); }
+    n = out.reduce((a, c, k) => a + (k < 3 && c.length >= tg[k]), 0);
+  }
+  // hanging growth: vines from the ceiling underside around the roof-opening rim (the well, projected onto the ceiling) and along walls
+  const dy = o.dy | 0, ceil = (x, z) => { // dy: a lower room's offset (-8): every absolute height below is that of its own level, the scan never leaves its own grid
+    for (let y = fy + 1.9, a = 0; y < 6 + dy; y += 0.2) {
+      if (dens(x, y, z) <= 0) a = 1;
+      else if (a) { let lo = y - 0.2, hi = y; for (let i = 0; i < 5; i++) { const m = (lo + hi) / 2; dens(x, m, z) > 0 ? (hi = m) : (lo = m); } return hi; }
+    }
+    return NaN;
+  };
+  const tc = (o.ch - o.lit[1]) / (o.open[1] - o.lit[1]), cc = [o.lit[0] + (o.open[0] - o.lit[0]) * tc, o.lit[2] + (o.open[2] - o.lit[2]) * tc], sites = [];
+  for (let i = 0; i < 320 && out[3].length + sites.length < tg[3]; i++) {
+    if (i % 60 == 59) yield;
+    const rim = r() < 0.7, [x, z] = rim ? at(cc[0], cc[1], 2.2) : [U(X0, X1), U(Z0, Z1)], y = ceil(x, z);
+    if (!(y === y) || y > 4.2 + dy || x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15 || inDoor(o, x, z, 0.3) || sites.some((q) => M.hypot(q[0] - x, q[1] - z) < 0.7) || ![0, 1, 2, 3, 4, 5].some((j) => !(ceil(x + C(j * 1.05) * 0.9, z + S(j * 1.05) * 0.9) < 4.2 + dy) || (!rim && dens(x + C(j * 1.05) * 0.5, fy + 0.5, z + S(j * 1.05) * 0.5) > 0))) continue; // rim: a neighbour with no ceiling (the well; the grid's top reads as rock above y 5.1, so >= 4.2 counts as open); else: next to a wall
+    let e = y - 0.3;
+    while (e > fy - 0.1 && dens(x, e, z) <= 0) e -= 0.2;
+    const L = M.min(U(0.8, 1.7), y - e - 0.3);
+    if (L >= 0.7) { sites.push([x, z]); out[3].push([x, y + 0.1, z, r(), U(0.8, 1.3), L, 3 + r() * 0.999, 0, ...quat(U(0, 6.3))]); }
+  }
+  // glowing fungi: a few dead ends only, in the dark, in tight clusters on the floor and at wall bases (never near a door or on the patch)
+  const fg = [], gr = (x, y, z) => norm([dens(x - 0.1, y, z) - dens(x + 0.1, y, z), dens(x, y - 0.1, z) - dens(x, y + 0.1, z), dens(x, y, z - 0.1) - dens(x, y, z + 0.1)]);
+  const hit = (p, mx) => { // first rock straight down from air point p, bisected
+    if (dens(...p) > 0) return 0;
+    for (let t = 0.06; t < mx; t += 0.06) if (dens(p[0], p[1] - t, p[2]) > 0) { let lo = t - 0.06, hi = t; for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; dens(p[0], p[1] - m, p[2]) > 0 ? (hi = m) : (lo = m); } const q = [p[0], p[1] - hi, p[2]]; return [q, gr(...q)]; }
+    return 0;
+  };
+  if (dead && (w[4] || (o.growth.seed >>> 7) % 3 == 0) || end || low || st) for (let i = 0, k = 0, want = end ? 3 : low ? 5 + (o.growth.seed >>> 7) % 3 : st ? 8 : 2 + (o.growth.seed >>> 7) % 3; i < (low || st ? 500 : 120) && k < want; i++) { // a lower room and the stair hall: their only light, so 5-7 clusters (the stair 8) over every floor instead of a few dead ends
+    if (i % 30 == 29) yield;
+    const x = U(X0 + 0.5, X1 - 0.5), z = U(Z0 + 0.5, Z1 - 0.5), g0 = st ? ground(x, z) : fy, h = (low || lw(x, z) < 0.1) && !inDoor(o, x, z, low || st ? 0.6 : 2) && ground(x, z) === ground(x, z) && hit([x, g0 + 1.4, z], 3);
+    if (!h || h[1][1] < 0.6 || fg.some((f) => M.hypot(f[0] - x, f[2] - z) < 2.4) || (!end && !near(x, z, st ? g0 + 0.5 : undefined))) continue;
+    const [c0, n0] = h, N = U(6, 16) | 0, tt = norm(cross(n0, [0.3, 1, 0.2])), t2 = cross(n0, tt), sp = k & 1, hs = r(), cl = [];
+    for (let j = 0; j < N; j++) {
+      const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), q = hit(add(add(c0, scale(n0, 0.35)), add(scale(tt, C(a) * d), scale(t2, S(a) * d))), 0.7);
+      if (!q || q[1][1] < 0.6 || q[0][0] < X0 + 0.1 || q[0][0] > X1 - 0.1 || q[0][2] < Z0 + 0.1 || q[0][2] > Z1 - 0.1 || out[4].length + cl.length >= tg[4] || inDoor(o, q[0][0], q[0][2], 1)) continue;
+      const s = j ? U(0.8, 2) : U(1.7, 2.6), nn = norm([q[1][0], q[1][1] + 0.25, q[1][2]]), wq = 1 + nn[1], l = M.hypot(nn[2], nn[0], wq);
+      cl.push([...add(q[0], scale(q[1], -0.01)), hs, s, s * U(0.8, 1.3), 4 + M.min(M.max(sp * 0.6 + 0.12 + (r() - 0.5) * 0.2, 0), 1) * 0.999, 0, nn[2] / l, 0, -nn[0] / l, wq / l]);
+    }
+    if (cl.length < 3) continue;
+    cl.forEach((q) => out[4].push(q)); fg.push([...c0, ...n0, sp, FGLOW * cl.length / 12]); k++;
+  }
+  const draws = [], inst = [];
+  out.forEach((a, k) => { draws.push([V[k]?.[0] ?? 0, V[k]?.[1] ?? 0, a.length, inst.length / 12]); a.forEach((q) => inst.push(...q)); });
+  return { inst: new F32(inst), draws, fg };
+}
+// Shared plant geometry for every room: [{ geo: F32, v: [[vertexCount, firstVertex] x 5] }].
+export const plantGeo = () => { const g = plantMeshes(rng(11), 0), geo = new F32(g.reduce((a, q) => a + q.length, 0)), v = []; let o = 0; g.forEach((q) => { geo.set(q, o); v.push([q.length / 8, o / 8]); o += q.length; }); return { geo, v }; };
+// ---- The great hall's life and dressing: v1 makeFlora + makeDecor for the hall sector (v1's caps, kinds and placement rules: moon-cone accept, bare moon pool, drifts on the rubble cone, the pool rim and the aisle patch, vines at the breach rim and under the arcade arches, glowing fungi on any surface; rubble: decor.js `hall`), grown in the hall's LOCAL frame (= v1's) with v1's fixed seed 11: the same in every maze, moved by D = hallD(maze) at the end.
+// Pose clearings, foreground clumps and focal fungi around v1's five camera poses (decor.js HPOSE) are v1's. Fireflies: v1's 64 anchors (fl.an). d0: world density (grid); op: the baked openness (g = moon cone) of the sector sc; G / V: the decor / plant geometry ranges. Returns { fl, dec } in the room-path shapes, WORLD coordinates.
+const HCAP = [2900, 850, 260, 110, 420]; // grass, fern, flower, vine, fungi (v1 flora.js CAP; the last 300 grass / 100 ferns are the aisle patch's)
+export function* growHall(D, d0, op, sc, G, V, qf = 1) {
+  const K = PK[sc.part | 0], dens = (x, y, z) => d0(x + D[0], y + D[1], z + D[2]), nc =sc.dims.map((d) => M.round(d * sc.vox / sc.os));
+  const lit = (x, y, z) => { const c = [x + D[0], y + D[1], z + D[2]].map((v, i) => M.floor((v - sc.origin[i]) / sc.os)); return op[4 * (c[0] + nc[0] * (c[1] + nc[1] * c[2])) + 1] / 255; }; // moon-cone openness 0..1
+  const dec = yield* rubbleG({ hall: 1, pt: sc.part | 0, cell: [K.c[0] - K.d[0], K.c[1] - K.d[1], K.c[0] + K.d[0], K.c[1] + K.d[1]], fy: K.fy, sigil: {}, growth: { seed: K.e - 4 }, doors: [{ side: 3, p: [-27, 0, 0], w: 4 }], lit: [0, 0, 0], open: [0, 1, 0], ch: 0, litBox: [0, 0, 0, 0] }, dens, G, qf); // fy 1.9: the floor scan starts at y 3.6 (over the rubble heap)
+  let r = rng(K.e);
+  plantMeshes(r, 0); // v1 draws its plant meshes from this stream first: the placements below are v1's
+  const U = (a, b) => a + (b - a) * r(), cap = HCAP.map((c) => M.round(c * qf * K.s)), lim = cap.map((c, k) => c - K.H * [300, 100, 0, 0, 0][k]), out = cap.map(() => []), rub = [];
+  for (let i = 0; i < dec.inst.length; i += 12) rub.push([dec.inst[i], dec.inst[i + 2], 0.85 * M.max(dec.inst[i + 4], dec.inst[i + 6]) + 0.05]);
+  const pose = (x, z, d) => K.P.some((p) => M.hypot(x - p[0], z - p[1]) < d); // v1's camera-pose clearings
+  const put = (k, x, z, s, tint) => {
+    if (out[k].length >= lim[k] || M.abs(x - K.c[0]) > K.f[0] || M.abs(z - K.c[1]) > K.f[1]) return 0;
+    if (pose(x, z, 2.5 + s * 0.4 + 3 * (K.w | 0)) || (M.abs(z) < 1 && x < 18.5 && (k || s > 0.8)) || M.hypot(x - POOL[0], z - POOL[2]) < 2.2 || rub.some((b) => M.hypot(x - b[0], z - b[1]) < b[2])) return 0; // the nave lane (the entrance's line) and the moon pool stay bare
+    const g = floorY(dens, x, z, K.y), l = g === g ? lit(x, g + 0.35, z) : 0;
+    if (!(g === g) || dens(x, g + 0.2 + 0.4 * s, z) > 0 || (k == 2 && (l < 0.45 || l > 0.58)) || (k < 2 && l > 0.58 && !K.w && r() < 0.85)) return 0; // flowers only at the lit edge; the fully lit floor stays bare stone (the wild arena plants its tiers too)
+    out[k].push([x, g - 0.01, z, r(), s *= K.z, s, k + M.min(M.max(tint, 0), 1) * 0.999, 0, ...quat(U(0, 6.3))]);
     return 1;
   };
   const hv = (i, j) => { const t = S(i * 127.1 + j * 311.7) * 43758.5; return t - M.floor(t); }, sm = (t) => t * t * (3 - 2 * t);
   const vn = (x, z) => { const i = M.floor(x), j = M.floor(z), a = sm(x - i), b = sm(z - j); return (hv(i, j) * (1 - a) + hv(i + 1, j) * a) * (1 - b) + (hv(i, j + 1) * (1 - a) + hv(i + 1, j + 1) * a) * b; };
   const patch = (x, z) => { const f = 0.62 * vn(x / 4.5 + 3, z / 4.5) + 0.38 * vn(x / 1.9, z / 1.9 + 5); return M.min(1, M.max(0, (f - 0.45) / 0.25)); }; // low-frequency growth patches 0..1
   const near = (x, z) => [0, 1, 2, 3, 4, 5].some((i) => dens(x + C(i * 1.05) * 0.9, 0.5, z + S(i * 1.05) * 0.9) > 0);
-  const drift = (x, z) => { const f = r(), a = U(0.7, 1.3); for (let i = U(3, 9); i-- > 0;) { const q = U(0, 6.28), d = M.sqrt(r()) * a; put(2, x + C(q) * d, z + S(q) * d, U(0.9, 1.4), f + r() * 0.12); } }; // flowers: a small drift of one colour
   const cluster = (x, z) => { // one drift: lush in the moonlight, thin and low in the shade
-    const g = floorY(dens, x, z, Y);
+    const g = floorY(dens, x, z, K.y);
     if (!(g === g)) return 0;
-    const l = lit(x, g + 0.35, z)[1], t = r(), at = (d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; }, tn = () => t + (r() - 0.5) * 0.25;
-    const lush = l >= LIT - 0.05;
+    const l = lit(x, g + 0.35, z), t = r(), at = (d) => { const a = U(0, 6.28), q = M.sqrt(r()) * d; return [x + C(a) * q, z + S(a) * q]; }, tn = () => t + (r() - 0.5) * 0.25, lush = l >= 0.4;
     for (let i = lush ? U(4, 9) : r() < 0.5 ? U(1, 3) : 0; i-- > 0;) put(1, ...at(1.3), lush ? U(0.9, 1.6) : U(0.6, 1.1), tn());
     for (let i = lush ? U(12, 22) : patch(x, z) > 0.4 ? U(5, 11) : 0; i-- > 0;) put(0, ...at(1.6), lush ? U(0.8, 1.5) : U(0.7, 1.2), tn());
-    if (lush) drift(...at(0.6));
+    if (lush) { const [fx, fz] = at(0.6), f = r(), a = U(0.7, 1.3); for (let i = U(3, 9); i-- > 0;) { const q = U(0, 6.28), d = M.sqrt(r()) * a; put(2, fx + C(q) * d, fz + S(q) * d, U(0.9, 1.4), f + r() * 0.12); } } // flowers: a small drift of one colour
     return 1;
   };
-  PS.forEach((p) => { for (let j = 0; j < 9 * (K.sz || 1); j++) { const d = U(2.8, 8), a = p.yaw + U(-0.6, 0.6); cluster(p.position[0] + C(a) * d, p.position[2] + S(a) * d); } }); // foreground for every view
+  K.P.forEach((p) => { for (let j = 0; j < 9 * K.z; j++) { const d = U(2.8, 8), a = p[2] + U(-0.6, 0.6); cluster(p[0] + C(a) * d, p[1] + S(a) * d); } }); // foreground for every view (v1)
   for (let i = 0; i < 16000 && (out[0].length < lim[0] || out[1].length < lim[1]); i++) {
-    const [x, z] = sc(), g = floorY(dens, x, z, Y);
-    if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z)[1] ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
+    if (i % 250 == 249) yield;
+    const x = K.c[0] + U(-K.fs[0], K.fs[0]), z = K.c[1] + U(-K.fs[1], K.fs[1]), g = floorY(dens, x, z, K.y);
+    if (g === g && r() < 0.9 * (0.03 + patch(x, z) * (0.1 + lit(x, g + 0.35, z) ** 2 * 2.6) + (near(x, z) ? 0.2 * (0.3 + patch(x, z)) : 0))) cluster(x, z);
   }
   for (let i = 0; i < 26; i++) { const a = U(0, 6.28), d = U(0.6, 3.4); cluster(RUBBLE[0] + C(a) * d, RUBBLE[1] + S(a) * d); } // dress the rubble cone
   for (let i = 0; i < 12; i++) { const a = U(0, 6.28), d = U(2.4, 4.4); cluster(POOL[0] + C(a) * d, POOL[2] + S(a) * d); } // and the pool rim
-  lim[0] += 300; lim[1] += 100;
-  { const r0 = r; r = rng(seed + 5); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
+  lim[0] += 300; lim[1] += 100; yield;
+  { const r0 = r; r = rng(K.e + 5); for (let i = 0; i < 16; i++) { const a = i * 0.39 + U(0, 0.3), d = U(1.6, 4.2); cluster(AISLE[0] + C(a) * d * 1.5, AISLE[1] + S(a) * d * 0.7); } r = r0; } // frame the aisle patch (own stream: nothing after it moves)
   // hanging growth: ceiling underside (first rock above air, bisected) near the breach rim and under the arcade arches
   const ceil = (x, z) => {
-    for (let y = Y2, a = 0; y < Rm; y += 0.2) {
+    for (let y = 2.5, a = 0; y < 21; y += 0.2) {
       if (dens(x, y, z) <= 0) a = 1;
       else if (a) { let lo = y - 0.2, hi = y; for (let i = 0; i < 5; i++) { const m = (lo + hi) / 2; dens(x, m, z) > 0 ? (hi = m) : (lo = m); } return hi; }
     }
     return NaN;
   };
-  const rim = [];
-  for (let x = Rx0; x < Rx1; x += 0.5) for (let z = Rz0; z <= Rz1; z += 0.5) { const y = ceil(x, z); if (y > Ry && [0, 1, 2, 3, 4, 5].some((i) => isNaN(ceil(x + C(i * 1.05) * Rr, z + S(i * 1.05) * Rr)))) rim.push([x, z, y]); }
-  const arch = [];
-  for (let i = 0; i < 400; i++) { const x = U(-12, 0), z = (r() < 0.5 ? -1 : 1) * U(4.8, 7.2), y = ceil(x, z); if (y > 3.5 && y < 10.5) arch.push([x, z, y]); }
+  const rim = [], arch = [];
+  for (let x = 3; x < 25; x += 0.5) { yield; for (let z = -6; z <= 6; z += 0.5) { const y = ceil(x, z); if (y > 10 && [0, 1, 2, 3, 4, 5].some((i) => isNaN(ceil(x + C(i * 1.05) * 1.4, z + S(i * 1.05) * 1.4)))) rim.push([x, z, y]); } }
+  for (let i = 0; i < 400; i++) { if (i % 50 == 49) yield; const x = U(-12, 0), z = (r() < 0.5 ? -1 : 1) * U(4.8, 7.2), y = ceil(x, z); if (y > 3.5 && y < 10.5) arch.push([x, z, y]); }
   const hang = (k, [x, z, y], L) => {
-    if (out[k].length >= (K.lift ? 44 : cap[k]) || pose(x, z, K.lift ? 1 : 2.5) || (K.sg && M.hypot(x - K.sg[0], z - K.sg[1]) < 0.9)) return; // K.sg: the sigil's wall spot (xz), no root hangs across it
+    if (out[k].length >= cap[k] || pose(x, z, 2.5)) return;
     let e = y - 0.3;
-    while (e > (K.lift ? -0.7 : 0.3) && dens(x, e, z) <= 0) e -= 0.2;
+    while (e > 0.3 && dens(x, e, z) <= 0) e -= 0.2;
     L = M.min(L, y - e - 0.3);
-    if (L >= (K.lift ? 0.6 : 1.2)) out[k].push([x, y + (K.lift ? 0.12 : 0), z, r(), (K.lift ? U(0.3, 1.3) ** 2 : U(0.8, 1.3)) * Rs, L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
+    if (L >= 1.2) out[k].push([x, y, z, r(), U(0.8, 1.3), L, k + r() * 0.999, 0, ...quat(U(0, 6.3))]);
   };
   const sites = (pts, n, d) => { const s = []; for (let i = 0; i < 400 && s.length < n && pts.length; i++) { const p = pts[r() * pts.length | 0]; if (s.every((q) => M.hypot(p[0] - q[0], p[1] - q[1]) > d)) s.push(p); } return s; };
-  for (const [pts, n, nv] of [[rim, Rn, Rv], [arch, 6, 2]]) for (const s of sites(pts, n, K.lift ? 1.3 : 2.8)) {
-    const near2 = pts.filter((p) => M.hypot(p[0] - s[0], p[1] - s[1]) < 1.6);
-    for (let i = 0; i < nv; i++) hang(3, near2[r() * near2.length | 0], U(2.5, 9) * (K.lift ? r() ** 2 : 1));
+  for (const [pts, n, nv] of [[rim, 12, 7], [arch, 6, 2]]) for (const s of sites(pts, n, 2.8)) {
+    const n2 = pts.filter((p) => M.hypot(p[0] - s[0], p[1] - s[1]) < 1.6);
+    for (let i = 0; i < nv; i++) hang(3, n2[r() * n2.length | 0], U(2.5, 9));
   }
-  // glowing fungi: tight clusters on any surface (floor, column bases, rubble, walls), mostly where the moon does not reach. Each row of fg = [x, y, z, normal xyz, species, glow amount].
+  // glowing fungi: tight clusters on any surface (floor, column bases, rubble, walls), mostly where the moon does not reach. fg rows = [x, y, z, normal xyz, species, glow amount].
   const gr = (x, y, z) => norm([dens(x - 0.1, y, z) - dens(x + 0.1, y, z), dens(x, y - 0.1, z) - dens(x, y + 0.1, z), dens(x, y, z - 0.1) - dens(x, y, z + 0.1)]);
-  const hit = (p, d, mx) => { // first rock along d from air point p, bisected; null if none within mx
+  const hit = (p, d, mx) => { // first rock along d from the air point p, bisected; 0 if none within mx
     for (let t = 0.06; t < mx; t += 0.06) if (dens(p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t) > 0) {
       let lo = t - 0.06, hi = t;
       for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; dens(p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m) > 0 ? (hi = m) : (lo = m); }
       const q = add(p, scale(d, hi)); return [q, gr(...q)];
     }
-    return null;
+    return 0;
   };
-  const fg = [], qa = (o) => { const w = 1 + o[1], l = M.hypot(o[2], o[0], w); return [o[2] / l, 0, -o[0] / l, w / l]; }; // y axis -> o
-  const mush = (cx, sp) => { // one cluster at hit cx = [point, normal]
-    const [c0, n0] = cx, br = n0[1] < 0.35, N = br ? U(3, 7) | 0 : U(6, 20) | 0, tt = [norm(cross(n0, [0.3, 1, 0.2])), 0], hs = r(), cl = [];
-    tt[1] = cross(n0, tt[0]);
+  const fg = [], mush = (cx, sp) => { // one cluster at hit cx = [point, normal]
+    const [c0, n0] = cx, br = n0[1] < 0.35, N = br ? U(3, 7) | 0 : U(6, 20) | 0, tt = norm(cross(n0, [0.3, 1, 0.2])), t2 = cross(n0, tt), hs = r(), cl = [];
     for (let i = 0; i < N; i++) {
-      const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), c = add(add(c0, scale(n0, 0.35)), add(scale(tt[0], C(a) * d), scale(tt[1], S(a) * d))), h = hit(c, scale(n0, -1), 0.7);
-      if (!h || h[1].reduce((s, v, k) => s + v * n0[k], 0) < 0.6 || pose(h[0][0], h[0][2], 2.5)) continue;
-      const o = norm([h[1][0], h[1][1] + (br ? 0.5 : 0.25), h[1][2]]), s = (i ? U(0.8, 2) : U(1.7, 2.6)) * (br ? 1.4 : 1);
-      cl.push([...add(h[0], scale(h[1], -0.01)), hs, s * (br ? 1.8 : 1), s * (br ? 0.5 : U(0.8, 1.3)), 4 + M.min(M.max(sp * 0.6 + 0.12 + (r() - 0.5) * 0.2, 0), 1) * 0.999, 0, ...qa(o)]);
+      const a = U(0, 6.28), d = M.sqrt(r()) * (0.1 + 0.035 * N), h = hit(add(add(c0, scale(n0, 0.35)), add(scale(tt, C(a) * d), scale(t2, S(a) * d))), scale(n0, -1), 0.7);
+      if (!h || dot(h[1], n0) < 0.6 || pose(h[0][0], h[0][2], 2.5)) continue;
+      const o = norm([h[1][0], h[1][1] + (br ? 0.5 : 0.25), h[1][2]]), s = (i ? U(0.8, 2) : U(1.7, 2.6)) * (br ? 1.4 : 1), w = 1 + o[1], l = M.hypot(o[2], o[0], w);
+      cl.push([...add(h[0], scale(h[1], -0.01)), hs, s * (br ? 1.8 : 1), s * (br ? 0.5 : U(0.8, 1.3)), 4 + M.min(M.max(sp * 0.6 + 0.12 + (r() - 0.5) * 0.2, 0), 1) * 0.999, 0, o[2] / l, 0, -o[0] / l, w / l]);
     }
     if (cl.length < 3) return 0;
     cl.forEach((q) => out[4].push(q));
-    fg.push([...c0, ...n0, sp, FUNGI.glow * cl.length / 12]);
+    fg.push([...c0, ...n0, sp, FGLOW * cl.length / 12]);
     return 1;
   };
   const fgTry = (x, z, relax) => {
     const y = U(0.2, 2.6), p = [x, y, z], dir = r() < 0.75 ? [0, -1, 0] : norm([C(U(0, 6.28)), U(-0.3, 0.2), S(U(0, 6.28))]);
     if (dens(...p) > 0 || out[4].length > cap[4] - 20) return 0;
     const h = hit(p, dir, 3.5);
-    if (!h || h[0][1] > 3.4 || M.abs(h[0][0] - Cx) > Sx || M.abs(h[0][2] - Cz) > Sz || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2)) return 0;
-    if (lit(...add(h[0], scale(h[1], 0.4)))[1] > (relax ? 0.45 : 0.28) && r() > 0.1) return 0;
+    if (!h || h[0][1] > 3.4 || M.abs(h[0][0]) > 22 || M.abs(h[0][2]) > 10.5 || pose(h[0][0], h[0][2], 2.8) || fg.some((f) => M.hypot(f[0] - h[0][0], f[2] - h[0][2]) < 2.2) || (lit(...add(h[0], scale(h[1], 0.4))) > (relax ? 0.45 : 0.28) && r() > 0.1)) return 0;
     return mush(h, fg.length & 1 ? 0 : 1);
   };
-  K.h && PS.forEach((p) => { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p.yaw + U(-0.6, 0.6); k += fgTry(p.position[0] + C(a) * d, p.position[2] + S(a) * d, 1); } }); // a focal glow in every view
-  for (let i = 0; i < 4000 * !!K.h && fg.length < FUNGI.clusters * share; i++) fgTry(...sc(), 0);
-  // firefly anchors (a 64-entry table the vertex shader reads): spaced ground-plant sites plus a ring at the pool edge
+  for (const p of K.H ? HPOSE : []) { for (let j = 0, k = 0; j < 80 && k < 3; j++) { const d = U(3, 9), a = p[2] + U(-0.6, 0.6); k += fgTry(p[0] + C(a) * d, p[1] + S(a) * d, 1); } yield; } // a focal glow in every view (v1: 3 per pose, up to 80 tries)
+  for (let i = 0; i < 4000 * K.H && fg.length < 34; i++) {
+    if (i % 100 == 99) yield;
+    fgTry(U(-22, 22), U(-10.5, 10.5), 0);
+  }
+  // firefly anchors (v1 flora.js:192-198; the stream is read last, nothing above moves): 54 spaced ground-plant sites (grass, ferns, flowers) plus a ring of 10 at the pool edge, a 64-entry table [x, y, z, 0] the sprite shader reads (render.js writes it after the hall block of RP)
   const gp = [];
   for (let k = 0; k < 3; k++) out[k].forEach((o) => gp.push([o[0], o[2], o[1]]));
   const an = sites(gp, 54, 2.2).map(([x, z, y]) => [x, y, z]);
   for (let i = 0; i < 10; i++) { const x = POOL[0] + C(i * 0.63) * 2.6, z = POOL[2] + S(i * 0.63) * 2.6, y = floorY(dens, x, z); if (y === y) an.push([x, y, z]); }
   const anch = new F32(256);
-  for (let i = 0; i < 64 && an.length; i++) anch.set([...an[i % an.length], 0], i * 4);
-  const geo = new F32(geos.reduce((a, g) => a + g.length, 0)), draws = [], inst = [];
-  let v = 0;
-  geos.forEach((g, k) => { geo.set(g, v); draws.push([g.length / 8, v / 8, out[k].length, inst.length / 12]); v += g.length; out[k].forEach((o) => inst.push(...o)); });
-  return { geo, inst: new F32(inst), draws, fg, anch };
+  for (let i = 0; i < 64 && an.length; i++) anch.set([an[i % an.length][0] + D[0], an[i % an.length][1] + D[1], an[i % an.length][2] + D[2], 0], i * 4);
+  const draws = [], inst = [], mv = (q) => [q[0] + D[0], q[1] + D[1], q[2] + D[2], ...q.slice(3)];
+  out.forEach((a, k) => { draws.push([V[k]?.[0] ?? 0, V[k]?.[1] ?? 0, a.length, inst.length / 12]); a.forEach((q) => inst.push(...mv(q))); });
+  for (let i = 0; i < dec.inst.length; i += 12) { dec.inst[i] += D[0]; dec.inst[i + 1] += D[1]; dec.inst[i + 2] += D[2]; dec.inst[i + 7] += D[1]; }
+  return { fl: { inst: new F32(inst), draws, fg: fg.map(mv), an: anch }, dec };
 }

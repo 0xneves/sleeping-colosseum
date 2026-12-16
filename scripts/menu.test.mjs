@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TIERS, Q, getTier, setTier, getFlag, setFlag } from '../src/quality.js';
-import { next, evt, menuKey, TITLE, fpsTick, initUI } from '../src/ui.js';
-import { makeFlora, CAP } from '../src/flora.js';
-import { testHall } from '../src/layout.js';
-import { evalGridCPU } from '../src/field.js';
-import { collide } from '../src/sdf.js';
+import { next, evt, menuKey, TITLE, fpsTick, initUI, seedUrl, promptText } from '../src/ui.js';
+import { growG, roomCap } from '../src/flora.js';
+import { collideG } from '../src/sdf.js';
 import { createHash } from 'node:crypto';
-import { gridDens, makeDecor } from '../src/decor.js';
-import { bakeOpen } from '../src/light.js';
-import { VOX, S1_DIMS, S1_ORIGIN, OPEN_STEP, SECTORS } from '../src/quality.js';
+import { fix } from './fixture.mjs';
 
 const mem = (init) => { const d = { ...init }; return { d, getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => (d[k] = String(v)) }; };
 const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
@@ -18,15 +14,15 @@ export default async (t) => {
   await t('menu.tiers: three tiers, every knob strictly Low < Medium < High, High is the shipped look', () => {
     assert.deepEqual(TIERS, ['Low', 'Medium', 'High']);
     for (const k of ['scale', 'steps', 'nmt', 'flora']) assert.ok(Q.Low[k] < Q.Medium[k] && Q.Medium[k] < Q.High[k], k);
-    assert.deepEqual(Q.High, { scale: 1, steps: 24, nmt: 3600, flora: 1 });
+    assert.deepEqual(Q.High, { scale: 1, steps: 24, nmt: 3600, flora: 1, sm: 2048 }); // sm: moon shadow map size (S3c: one sliding 2048 map; Low 1024)
+    assert.ok(Q.Low.sm < Q.High.sm && Q.Low.sm == 1024);
   });
   await t('menu.tiers: flora factor 1 is the identical build, Low builds fewer plants within its caps', () => {
-    const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
-    const O = bakeOpen(dens, S1_ORIGIN, S1_DIMS.map((d) => d * VOX), OPEN_STEP), dec = makeDecor(hall.prims, hall.count, dens);
-    const a = makeFlora(dens, O, dec.inst), b = makeFlora(dens, O, dec.inst, 11, 1), lo = makeFlora(dens, O, dec.inst, 11, Q.Low.flora);
+    const { info, dens } = fix(1, (m) => m.path[2]), drain = (g) => { let x; while (!(x = g.next()).done); return x.value; };
+    const a = drain(growG(info, info.growth.kind, dens)), b = drain(growG(info, info.growth.kind, dens, 1)), lo = drain(growG(info, info.growth.kind, dens, Q.Low.flora));
     assert.deepEqual(Array.from(b.inst), Array.from(a.inst));
-    assert.ok(lo.inst.length < a.inst.length * 0.6);
-    assert.ok(lo.draws.every((d, k) => d[2] <= Math.round(CAP[k] * Q.Low.flora)));
+    assert.ok(a.inst.length > 0 && lo.inst.length < a.inst.length * 0.6);
+    assert.ok(lo.draws.every((d, k) => d[2] <= roomCap(Q.Low.flora, !!info.sigil.ring)[k]));
   });
   await t('menu.storage: valid value wins; missing, junk and throwing storage fall back to the device guess', () => {
     assert.equal(getTier(mem({ '97.q': 'Low' }), 8), 'Low');
@@ -92,7 +88,7 @@ export default async (t) => {
   await t('menu.motion: every animation is scoped to the start screen, the only transition to .a1 (fade-out into play), backdrop-filter to the pause state; reduced motion switches all of it off', () => {
     const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8').match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
     const anim = rules.filter((r) => /animation:(?!none)/.test(r[2])).map((r) => r[1].trim()).sort();
-    assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
+    assert.deepEqual(anim, ['.a0 .g', 'body:has(.a0:not(.c)) canvas'], 'only the start-state canvas fade-in and the prompt pulse animate (drift, sigil and vignette-open are cut for the byte budget)');
     assert.match(rules.find((r) => r[1].trim() == '.a0 .g')[2], /animation:b 2s infinite alternate/); assert.match(css, /@keyframes b\{to\{opacity:\.85\}\}/, 'the pulse never dims below .85');
     assert.deepEqual(rules.filter((r) => /backdrop-filter/.test(r[2])).map((r) => r[1]), ['#o.a2']);
     assert.match(css, /@media\(prefers-reduced-motion\)\{\*\{animation:none!important\}\.a1\{transition:none\}\}/);
@@ -121,6 +117,19 @@ export default async (t) => {
     assert.deepEqual([...html.matchAll(/aria-pressed=(\w+)/g)].map((m) => m[1]), ['false', 'true', 'true', 'false', 'false', 'false', 'true']);
     assert.ok(html.indexOf('<button class=g>') < html.indexOf('<div class=p>'), 'the start prompt precedes the panel (hidden in the paused state)');
   });
+  await t('menu.prompt: the start prompt reads "Click to enter" on the first visit and "Click to continue" once the game was played (also after Esc fell back to it); the canvas fade-in (.a0 without .c) does not replay then', () => {
+    const g = { textContent: '' }, btn = { children: [], focus() {} }, o = { set innerHTML(h) {}, className: '', querySelector: (q) => q == '.g' ? g : btn, querySelectorAll: () => [btn] };
+    globalThis.document = { title: '' };
+    const show = initUI(o, () => {}, [['Quality', TIERS, 2, () => {}]], ['WASD:Move']);
+    delete globalThis.document;
+    show(0); assert.equal(g.textContent, 'Click to enter'); assert.equal(o.className, 'a0');
+    show(1); show(2); show(0); assert.equal(g.textContent, 'Click to continue', 'mid-game'); assert.equal(o.className, 'a0 c');
+    show(2); show(0); assert.equal(g.textContent, 'Click to continue');
+    assert.equal(promptText(0), 'Click to enter'); assert.equal(promptText(1), 'Click to continue');
+    const css = readFileSync(new URL('../template.html', import.meta.url), 'utf8');
+    assert.match(css, /body:has\(\.a0:not\(\.c\)\) canvas\{animation:z 1s\}/); assert.ok(!/body:has\(\.a0\) canvas/.test(css));
+    assert.ok(!/the menu stays and the next click/.test(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')));
+  });
   await t('menu.panel: pause panel is two columns (settings, then controls legend) under a title header and a full-width Resume (header not focusable), controls in the required DOM order', () => {
     let html = ''; globalThis.document = { title: '' };
     initUI({ set innerHTML(h) { html = h; }, querySelector: () => ({}), querySelectorAll: () => [] }, () => {}, [['View bob', ['Off', 'On'], 1, () => {}], ['Quality', TIERS, 2, () => {}]], ['WASD:Move', 'Esc:Pause']);
@@ -145,6 +154,22 @@ export default async (t) => {
     for (const s of [0, 1]) for (const c of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) { assert.equal(press(s, c), 0, c + s); assert.equal(cur.i, 3, 'focus untouched in state ' + s); }
     let ev = ''; menuKey(o, 1, { code: 'Escape', preventDefault() {} }, () => {}, (v) => (ev = v)); assert.equal(ev, 'unlock', 'Esc while playing is handed to go');
   });
+  await t('menu.esc-close: Esc in the open menu closes it: a refused lock falls to the click-to-continue state (idle), a granted lock never does', async () => {
+    assert.equal(next(2, 'idle'), 0, 'idle from the menu = the click prompt, scene visible'); assert.equal(next(1, 'idle'), 1); assert.equal(next(0, 'idle'), 0);
+    assert.ok('idle' < 'u', 'idle must not sort as unlock');
+    const o = { querySelectorAll: () => [] }, esc = async (lock) => { const g = []; let pd = 0; menuKey(o, 2, { code: 'Escape', preventDefault: () => pd++ }, lock, (v) => g.push(v)); await new Promise((r) => setTimeout(r, 0)); assert.equal(pd, 1); return g; };
+    assert.deepEqual(await esc(() => Promise.resolve(0)), ['idle'], 'refused (resolves 0)');
+    assert.deepEqual(await esc(() => Promise.resolve()), [], 'granted: no idle, the lock change resumes play');
+    const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /addEventListener\('pointerlockerror', \(\) => go\('idle'\)\)/, 'browsers without a lock promise');
+  });
+  await t('menu.fps-visible: the #f readout is fixed with an explicit top-left, so it cannot fall below the full-height canvas; it paints after (above) #o and never takes clicks', () => {
+    const tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), css = tpl.match(/<style>(.*)<\/style>/s)[1], rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)];
+    const f = rules.filter((r) => r[1].split(',').map((x) => x.trim()).includes('#f')).map((r) => r[2]).join(';');
+    assert.match(f, /position:fixed/); assert.match(f, /(^|;)top:0/, 'top'); assert.match(f, /(^|;)left:0/, 'left'); assert.match(f, /pointer-events:none/); assert.ok(!/display:/.test(f), 'the hidden attribute still hides it');
+    assert.ok(tpl.indexOf('<div id=f') > tpl.indexOf('<div id=o>'), 'DOM order: #f after #o, both fixed without z-index');
+    assert.ok(!/z-index/.test(css));
+  });
   await t('menu.lock-once: click, Enter and Space each request the pointer lock exactly once, button focused or not', () => {
     const o = { querySelectorAll: () => [] };
     for (const how of ['click', 'Enter', 'Space']) for (const focused of [0, 1]) {
@@ -159,11 +184,11 @@ export default async (t) => {
     const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8'), tpl = readFileSync(new URL('../template.html', import.meta.url), 'utf8'), main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
     for (const f of [ui, tpl, main]) assert.ok(!/\btitle=|oncopy|'copy'|clipboard/i.test(f));
     assert.match(ui, /rows\.map\(/); assert.match(ui, /keys\.join\(/);
-    assert.match(main, /place\(TITLE_POSE\)/, 'start camera = the title pose, fov applied through place()'); assert.match(main, /cam\.fov = o\.fov/);
+    assert.match(main, /place\(V\.spawn\)/, 'start camera = the spawn view of the generated maze, fov applied through place()'); assert.match(main, /cam\.fov = o\.fov/);
     assert.match(main, /'WASD:Move'/); assert.match(main, /'Esc:Pause'/);
     assert.match(tpl, /\[aria-pressed=true\]/); assert.match(tpl, /focus-visible/);
     assert.match(ui, /<small>[^<]*moonlit[^<]*<\/small>/, 'subtitle under the title');
-    assert.match(main, /tog\('f', 'FPS'\),\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
+    assert.match(main, /tog\('f', 'FPS'\),\s*tog\('m', 'Music'\),[^\n]*\n\s*\['Quality'/, 'Quality is the last row: the reload note under the list belongs to it');
     assert.match(tpl, /\.p\{[^}]*max-height:85vh;overflow:auto/, 'panel scrolls on short viewports');
     assert.match(tpl, /\.p\{[^}]*width:min\(34em,84vw\)/, 'wide on desktop, about 8% margin each side at 390 px'); assert.match(tpl, /\.p\{[^}]*font-size:14px/); assert.match(tpl, /\.p\{[^}]*display:flex;flex-wrap:wrap/, 'columns wrap (stack) on narrow screens'); assert.match(tpl, /\.p>div\{flex:1 1 13em\}/);
     assert.match(tpl, /\.q\{[^}]*font-size:\.9em/, 'segments fit three across a column'); assert.match(tpl, /\.w\{[^}]*gap:\.95em/);
@@ -172,13 +197,13 @@ export default async (t) => {
     assert.match(tpl, /\ba\{[^}]*text-shadow:0 0 12px #000/, 'start text keeps contrast on the bright floor');
     assert.match(tpl, /\.w\{[^}]*grid-template-columns:4\.5em 1fr/);
     assert.match(tpl, /small\{[^}]*margin-top:1em/, 'gap between title and subtitle'); assert.match(tpl, /\.p h1\{[^}]*font-size:1\.2em/, 'small panel header'); assert.match(tpl, /\.p\{[^}]*background:#123c/, 'translucent blue-slate panel'); assert.match(tpl, /kbd\{[^}]*font:\.85em system-ui/, 'key caps in the UI font');
-    assert.match(readFileSync(new URL('../src/poses.js', import.meta.url), 'utf8'), /TITLE_POSE = \{[^}]*fov: 0\.75/); assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
+    assert.match(main, /if \(n == 1\) cam\.fov = 0/, 'the title fov does not leak into play');
   });
-  await t('menu.collision: the walker field for the default seed is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
-    const hall = testHall(1), D = globalThis.__field || evalGridCPU(hall.prims, hall.count, S1_DIMS, S1_ORIGIN, VOX), dens = gridDens(D, S1_DIMS, S1_ORIGIN, VOX);
-    const c = collide(SECTORS[0], D, makeDecor(hall.prims, hall.count, dens));
+  await t('menu.collision: the walker field of a room (seed 1) is bit-identical to the golden hash (guards golf of src/sdf.js)', () => {
+    const { s, D } = fix(), g = collideG(s, D); let r; while (!(r = g.next()).done);
+    const c = r.value;
     assert.equal(c.length, D.length);
-    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '1f4010034bc574aed5f58acd');
+    assert.equal(createHash('sha256').update(Buffer.from(c.buffer)).digest('hex').slice(0, 24), '3f06c0d31df57a2eae318758');
   });
   await t('menu.scale: menu states render at ratio 1, playing at devicePixelRatio, and every state change re-sizes the canvas', () => {
     const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -190,12 +215,20 @@ export default async (t) => {
     const { execSync } = await import('node:child_process'), { existsSync } = await import('node:fs');
     const old = new RegExp('hypo' + 'geum', 'i'), files = execSync('git ls-files', { encoding: 'utf8' }).split('\n').filter((f) => f && existsSync(f) && !/\.(png|jpg|ico)$/.test(f));
     const hits = [], named = [];
-    for (const f of files) readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (old.test(l)) hits.push(f + ':' + (i + 1)); if (l.includes(TITLE) && !f.startsWith('releases/')) named.push(f + ':' + (i + 1)); });
+    for (const f of files) readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (old.test(l)) hits.push(f + ':' + (i + 1)); if (l.includes(TITLE) && !f.startsWith('releases/') && f != 'README.md') named.push(f + ':' + (i + 1)); });
     assert.deepEqual(hits, []);
     assert.equal(named.length, 1, named.join(' '));
     assert.equal(named[0].split(':')[0], 'src/ui.js');
-    for (const f of ['releases/README.md', 'releases/sleeping-colosseum-v1.html']) assert.ok(readFileSync(f, 'utf8').includes(TITLE), f + ' carries the title');
+    for (const f of ['releases/README.md', 'releases/sleeping-colosseum-v1.html', 'releases/sleeping-colosseum.html']) assert.ok(readFileSync(f, 'utf8').includes(TITLE), f + ' carries the title');
     if (existsSync('dist/index.html')) assert.ok(!old.test(readFileSync('dist/index.html', 'utf8')));
     assert.ok(!/<title/i.test(readFileSync('template.html', 'utf8')));
+  });
+  await t('menu.seedUrl: the quality-change reload replays the current seed, keeps other params, replaces an old seed, works on file://', () => {
+    const u = (href, s) => new URL(seedUrl({ href }, s));
+    assert.equal(u('http://h/a/index.html', 7).search, '?seed=7');
+    assert.equal(u('http://h/i.html?pose=lit&x=1', 4000000000).search, '?pose=lit&x=1&seed=4000000000');
+    assert.equal(u('http://h/i.html?seed=3&pose=lit#v', 9).href, 'http://h/i.html?seed=9&pose=lit');
+    assert.equal(seedUrl({ href: 'file:///C:/d/dist/index.html' }, 0), 'file:///C:/d/dist/index.html?seed=0');
+    assert.match(readFileSync('src/main.js', 'utf8'), /location\.href = seedUrl\(location, seed\)/, 'wired into the Quality row');
   });
 };

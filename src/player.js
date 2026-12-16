@@ -1,13 +1,15 @@
 // Capsule walker (3 spheres) on the sdf collision field. Fixed 120 Hz sub-steps, deterministic, no DOM.
 import { sdf, grad } from './sdf.js';
-import { BOUNDS } from './light.js';
-import { SECTORS, mabs, mceil, mhypot, mmax, mmin, mcos, msin } from './quality.js';
+import { mabs, mceil, mhypot, mmax, mmin, mcos, msin } from './quality.js';
 const R = 0.3, H = [0.3, 0.9, 1.5], G = 18, JV = 6, VT = 28, DT = 1 / 120, ST = 0.4, WK = 0.64;
 export const EYE = 1.7;
-export const spawn = SECTORS[1].spawn; // feet x,y,z + yaw (yaw 0 looks +x, +yaw toward +z): the west end of the entry corridor, looking east along it
 // State: 0-2 feet, 3-5 velocity, 6 grounded, 7 stride distance m, 8 landing impact m/s (this step), 9 time accumulator, 10 horizontal speed, 11 smoothed eye y, 12 steps walked (bob phase), 13-24 scratch.
 export const P = new Array(25); // 13 state slots + 12 scratch
-export const respawn = () => { const s = P[0] > 60 ? SECTORS[2].rs : spawn; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
+let BD = [[-1e9, -1e9, -1e9], [1e9, 1e9, 1e9]], SP = [0, 0, 0]; // BD = world box (leaving it respawns), SP = respawn point [x, y, z]: unbounded at the origin until setWorld (the streamed maze) replaces them
+let S2 = 0, X2 = 0; // v1's rule (97kb-giant player.js:10): a walker who leaves the world box beyond world x X2 respawns at S2 (the arena's pose, rooms.js respawnA), else at SP; S2 = 0: one respawn point
+export const setWorld = (b, s, s2 = 0, x2 = 0) => { BD = b; SP = s; S2 = s2; X2 = x2; P[0] = 0; respawn(); };
+export let rc = 0; // GIANT> respawn count: the page resets the giant when it changes (giantw.frame)
+export const respawn = () => { rc++; const s = S2 && P[0] > X2 ? S2 : SP; P.fill(0); [P[0], P[1], P[2]] = s; P[11] = P[1] + EYE; };
 respawn();
 const cp = (a, b) => P.copyWithin(a, b, b + 6); // copy position+velocity between P slots (13.. and 19.. are scratch for save/restore)
 let gc, lw = WK; // gc: touched walkable ground this move; lw: walkable normal.y (looser while probing for ground under the feet)
@@ -38,6 +40,8 @@ const mv = (x, y, z, s) => {
   const n = mceil(mhypot(x, y, z) / 0.1);
   for (let i = 0; i < n && !(s && gc); i++) { P[0] += x / n; P[1] += y / n; P[2] += z / n; res(); }
 };
+// the stone giant pushed the walker (giantw.js): resolve against the world again; 1 = a sphere is still inside rock (the caller restores the last valid spot and freezes the giant). v1 player.js:41-43; no caller yet.
+export const settle = () => { gc = 0; res(); for (let m = 0; m < 3; m++) if (sdf(P[0], P[1] + H[m], P[2]) - R < -2e-3) return 1; return 0; };
 // ground probe / snap: move down up to d; keep it only if it ends on walkable ground
 const drop = (d, l = 0.4) => {
   cp(19, 0);
@@ -79,7 +83,7 @@ export const step = (fw, rt, yaw, jump, sprint, dt) => {
   const c = mcos(yaw), s = msin(yaw), m = mmax(1, mhypot(fw, rt));
   P[8] = 0; P[9] += mmin(dt, 0.05);
   for (; P[9] >= DT; P[9] -= DT) sub((c * fw - s * rt) / m, (s * fw + c * rt) / m, jump, sprint);
-  for (let i = 0; i < 3; i++) if (P[i] < BOUNDS[0][i] || P[i] > BOUNDS[1][i]) { respawn(); break; }
+  for (let i = 0; i < 3; i++) if (P[i] < BD[0][i] || P[i] > BD[1][i]) { respawn(); break; }
   P[10] = mhypot(P[3], P[5]);
   const d = P[1] + EYE - P[11];
   P[11] += mabs(d) > 1 ? d : d * mmin(1, dt * 14);
