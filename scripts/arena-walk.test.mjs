@@ -94,9 +94,9 @@ const run = async (t) => {
     let free = { E: 0, N: 0, S: 0, bot: 0, top: 0 }, out = 0;
     for (let j = 0; j < as.dims[1]; j++) for (let k = 0; k < as.dims[2]; k++) { const y = Y0 + j * 0.5, z = Z0 + k * 0.5; if (sdf(X1 - 1e-4, y, z) > R) { free.E++; out += sdf(X1 + 0.01, y, z) < 0 ? 0 : 1; } }
     for (let i = AS + 1; i < as.dims[0]; i++) for (let j = 0; j < as.dims[1]; j++) { const x = X0 + i * 0.5 - (i == as.dims[0] - 1 ? 1e-4 : 0), y = Y0 + j * 0.5; if (sdf(x, y, Z0) > R) { free.N++; out += sdf(x, y, Z0 - 0.01) < 0 ? 0 : 1; } if (sdf(x, y, Z1) > R) { free.S++; out += sdf(x, y, Z1 + 0.01) < 0 ? 0 : 1; } }
-    for (let i = AS + 1; i < as.dims[0]; i++) for (let k = 0; k < as.dims[2]; k++) { const x = X0 + i * 0.5, z = Z0 + k * 0.5; if (sdf(x, Y0, z) > R) { free.bot++; out += sdf(x, Y0 - 0.01, z) < 0 ? 0 : 1; } if (sdf(x, Y1, z) > R) free.top++; }
+    for (let i = AS + 1; i < as.dims[0]; i++) for (let k = 0; k < as.dims[2]; k++) { const x = X0 + i * 0.5, z = Z0 + k * 0.5; if (sdf(x, Y0, z) > R) free.bot++; if (sdf(x, Y1, z) > R) free.top++; }
     console.log(`     A faces with a free sphere centre on the last plane: east ${free.E}, north ${free.N}, south ${free.S}, bottom ${free.bot}, top ${free.top} (open sky); every free side cell has a wall 1 cm past it: ${out == 0}`);
-    assert.equal(out, 0, 'solid one hair past every free side and bottom cell (the bottom outside the wall is air now: nothing stands there, the sdf rule closes it);'); assert.ok(free.top > 1000, 'the top is the open sky');
+    assert.equal(out, 0, 'solid one hair past every free side cell'); assert.equal(free.bot, 0); assert.ok(free.top > 1000, 'the top is the open sky');
   });
   await t('arena: RESPAWN (v1 player.js:10): a walker leaving the world box beyond hall-local x 60 lands on the arena pose (SECTOR.A.rs), one leaving at x < 60 on the maze spawn; one-point worlds (setWorld with 2 args) unchanged', () => {
     const { m } = S[0], w = world(m, 2), D = w.D, rs = respawnA(m), SP = [3, 1, 4];

@@ -10,7 +10,7 @@ import { bakeOpenG, gate } from '../src/stream.js';
 import { OPEN_STEP } from '../src/quality.js';
 
 const drain = (g) => { let x; while (!(x = g.next()).done); return x.value; }, DG = decorGeo(), PGV = plantGeo().v;
-const PIN = [['a2f2a590d9521180d0ce6e7e55b4820cba6e036a', [36, 290, 85, 0, 0, 0]], ['a7b09d92f1d405388a12a749142d449cbc4409bc', [64, 870, 255, 11, 0, 0]]]; // part 1 (undercroft), part 2 (arena): [sha1 of the hall-local rows rounded to 1 cm, counts: rubble | grass, ferns, flowers, vines, fungi]
+const PIN = [['a2f2a590d9521180d0ce6e7e55b4820cba6e036a', [36, 290, 85, 0, 0, 0]], ['3225a0daa97cd3b9a3bccedf991e67f5f71eb7f6',[64, 870, 255, 9, 0, 0]]]; // part 2 re-dealt: the rock shelf outside the wall (96 rows) is gone and the sequential stream deals the rest again (654 inside rows moved, 450 kept; flowers 11 -> 9, rows 1200 -> 1198; was a7b09d92f1d405388a12a749142d449cbc4409bc, 64 / 870 / 255 / 11); part 1 (undercroft), part 2 (arena): [sha1 of the hall-local rows rounded to 1 cm, counts: rubble | grass, ferns, flowers, vines, fungi]
 
 export default async (t) => {
   const grow = (seed, part) => {
